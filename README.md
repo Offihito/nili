@@ -77,5 +77,6 @@ every file in the repository.
 | stage | Nili version |
 |---|---|
 | lexer, parser, checker, ir (`-t`, `-p`, `-c`, `-i`) | done, identical output |
-| code generation through the LLVM C API | next |
+| code generation through the LLVM C API (`-l`) | done, identical output |
+| `build`: object files and linking | next |
 | bootstrap, the compiler builds itself | planned |

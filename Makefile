@@ -64,6 +64,8 @@ TARGET = build/nili$(EXE)
 # the compiler written in nili, built by the c one
 STAGE1 = build/nili-stage1$(EXE)
 STAGE1_SRC = $(shell find src -name '*.nili')
+# stage1 drives llvm through its c api, so it links the shared libLLVM
+STAGE1_LIBS = $(patsubst -l%.dll,-l%,$(filter -L% -l%,$(shell $(LLVM_CONFIG) --link-shared --ldflags --libs core)))
 TEST_LEXER = build/test_lexer$(EXE)
 TEST_PARSER = build/test_parser$(EXE)
 TEST_SEMA = build/test_sema$(EXE)
@@ -89,7 +91,7 @@ $(CORE_INC): runtime/core.nili
 	awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); print "\"" $$0 "\\n\"" }' runtime/core.nili > $(CORE_INC)
 
 $(STAGE1): $(TARGET) $(STAGE1_SRC)
-	./$(TARGET) build src/main.nili -o $(STAGE1)
+	./$(TARGET) build src/main.nili -o $(STAGE1) $(STAGE1_LIBS)
 
 test: $(TARGET) $(STAGE1) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
 	./$(TEST_LEXER)

@@ -5,6 +5,7 @@ import parser.ast;
 import parser.parser;
 import sema.sema;
 import ir.lower;
+import codegen.codegen;
 
 extern func write(fd: i32, data: *u8, size: u64) -> i64;
 extern func isatty(fd: i32) -> i32;
@@ -268,17 +269,39 @@ func print_tree(path: str) -> int {
 }
 
 // -c checks the program and prints every error sema found, -i prints the ir of a program that passes
-func check(path: str, lowers: bool) -> int {
+// mode is c (check), i (ir) or l (llvm ir)
+func check(path: str, mode: str) -> int {
     match load(path) {
         Ok(tree) => {
             mut s = sema.new(tree);
             if s.check() {
-                if lowers {
-                    mut l = lower.new(s);
-                    l.program();
-                    put(1, l.text());
+                if mode == "c" {
+                    return 0;
                 }
-                return 0;
+                mut l = lower.new(s);
+                l.program();
+                if mode == "i" {
+                    put(1, l.text());
+                    return 0;
+                }
+                mut g = codegen.new(l, path, false);
+                ok = g.build();
+                if ok {
+                    put(1, g.text());
+                } else if g.error_line > 0 {
+                    f = g.error_file;
+                    report(g.l.s.tree.files[f].path, g.l.s.tree.files[f].source, g.error_line, g.error_column, g.error,
+                           "");
+                } else {
+                    put(2, "error: ");
+                    put(2, g.error);
+                    put(2, "\n");
+                }
+                g.dispose();
+                if ok {
+                    return 0;
+                }
+                return 1;
             }
             for i in 0..len(s.errors) {
                 m = s.errors[i].module;
@@ -295,16 +318,16 @@ func check(path: str, lowers: bool) -> int {
 
 func main() -> int {
     mode = arg(1);
-    if arg_count() != 3 || (mode != "-t" && mode != "-p" && mode != "-c" && mode != "-i") {
-        print("usage: nili -t|-p|-c|-i <file>");
+    if arg_count() != 3 || (mode != "-t" && mode != "-p" && mode != "-c" && mode != "-i" && mode != "-l") {
+        print("usage: nili -t|-p|-c|-i|-l <file>");
         return 1;
     }
     path = arg(2);
     if mode == "-p" {
         return print_tree(path);
     }
-    if mode == "-c" || mode == "-i" {
-        return check(path, mode == "-i");
+    if mode == "-c" || mode == "-i" || mode == "-l" {
+        return check(path, mode.slice(1, 2));
     }
     match read_file(path) {
         Ok(source) => {

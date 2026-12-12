@@ -1,0 +1,2305 @@
+// turns the ir into llvm through its c api, call for call like src/codegen/codegen.c, so -l prints the same module.
+// llvm names a second "ok" block ok1 and a second "str" global str.1, so the calls keep the c order exactly
+import sema.type;
+import ir.ir;
+import ir.lower;
+import codegen.llvm;
+
+// a pointer and a length, from a vec, a slice or a key
+struct Parts {
+    ptr: *u8,
+    length: *u8,
+}
+
+// the elem type and the parts of an array address, a vec address or a slice
+struct Seq {
+    elem: int,
+    ptr: *u8,
+    length: *u8,
+}
+
+// a counting loop the drop code is in: the phi, the body block and the block after
+struct Counting {
+    index: *u8,
+    body: *u8,
+    done: *u8,
+}
+
+pub struct Codegen {
+    l: lower.Lowerer,
+    // the main file, panics name it
+    source: String,
+    // no libc, no runtime and no c main: an object for a kernel to link
+    freestanding: bool,
+    // the first error, and where it is when line > 0
+    error: String,
+    error_line: int,
+    error_column: int,
+    error_file: int,
+    nothing: *u8,
+
+    context: *u8,
+    module: *u8,
+    builder: *u8,
+    str_type: *u8,
+    printf_type: *u8,
+    printf_func: *u8,
+    memcmp_type: *u8,
+    memcmp_func: *u8,
+    panic_type: *u8,
+    panic_func: *u8,
+    panic_index_type: *u8,
+    panic_index_func: *u8,
+    panic_slice_type: *u8,
+    panic_slice_func: *u8,
+    slice_type: *u8,
+    string_type: *u8,
+    vec_type: *u8,
+    format_float_type: *u8,
+    format_float_func: *u8,
+    malloc_type: *u8,
+    malloc_func: *u8,
+    free_type: *u8,
+    free_func: *u8,
+    // one drop function per owned type, made the first time it is needed
+    drop_types: Vec[int],
+    drop_funcs: Vec[*u8],
+    source_name: *u8,
+    funcs: Vec[*u8],
+    func_types: Vec[*u8],
+    globals: Vec[*u8],
+
+    // per function state
+    cur: *u8,
+    slots: Vec[*u8],
+    temps: Vec[*u8],
+    // addresses inside a packed struct, what goes through them may sit on any byte
+    unaligned: Vec[bool],
+    blocks: Vec[*u8],
+}
+
+func one(a: *u8) -> Vec[*u8] {
+    mut v: Vec[*u8] = Vec.new();
+    v.push(a);
+    return v;
+}
+
+func two(a: *u8, b: *u8) -> Vec[*u8] {
+    mut v = one(a);
+    v.push(b);
+    return v;
+}
+
+func three(a: *u8, b: *u8, c: *u8) -> Vec[*u8] {
+    mut v = two(a, b);
+    v.push(c);
+    return v;
+}
+
+// the bytes of a string literal with its escapes read
+func decode(raw: &String) -> String {
+    cs = raw.chars();
+    mut out = String.new();
+    mut i = 0;
+    while i < len(cs) {
+        c = cs[i];
+        if c != '\\' {
+            out.push_char(c);
+            i += 1;
+        } else {
+            e = cs[i + 1];
+            i += 2;
+            if e == 'n' {
+                out.push_char('\n');
+            } else if e == 't' {
+                out.push_char('\t');
+            } else if e == 'r' {
+                out.push_char('\r');
+            } else if e == '0' {
+                out.push_char('\0');
+            } else if e == 'u' {
+                // \u{1f600}
+                mut value: u32 = 0;
+                i += 1;
+                while cs[i] != '}' {
+                    d = cs[i];
+                    mut digit = u32(d) - 48;
+                    if d >= 'a' && d <= 'f' {
+                        digit = u32(d) - 87;
+                    } else if d >= 'A' && d <= 'F' {
+                        digit = u32(d) - 55;
+                    }
+                    value = value * 16 + digit;
+                    i += 1;
+                }
+                i += 1;
+                out.push_char(char(value));
+            } else {
+                out.push_char(e);
+            }
+        }
+    }
+    return out;
+}
+
+func name_of(prefix: str, name: &String) -> String {
+    mut out = String.from(prefix);
+    out.push(name);
+    return out;
+}
+
+ikwid func null_ptr() -> *u8 {
+    return ptr_from(0);
+}
+
+pub func new(l: lower.Lowerer, source: str, freestanding: bool) -> Codegen {
+    nothing = null_ptr();
+    mut g = Codegen {
+        l: l,
+        source: String.from(source),
+        freestanding: freestanding,
+        error: String.new(),
+        error_line: 0,
+        error_column: 0,
+        error_file: 0,
+        nothing: nothing,
+        context: nothing,
+        module: nothing,
+        builder: nothing,
+        str_type: nothing,
+        printf_type: nothing,
+        printf_func: nothing,
+        memcmp_type: nothing,
+        memcmp_func: nothing,
+        panic_type: nothing,
+        panic_func: nothing,
+        panic_index_type: nothing,
+        panic_index_func: nothing,
+        panic_slice_type: nothing,
+        panic_slice_func: nothing,
+        slice_type: nothing,
+        string_type: nothing,
+        vec_type: nothing,
+        format_float_type: nothing,
+        format_float_func: nothing,
+        malloc_type: nothing,
+        malloc_func: nothing,
+        free_type: nothing,
+        free_func: nothing,
+        drop_types: Vec.new(),
+        drop_funcs: Vec.new(),
+        source_name: nothing,
+        funcs: Vec.new(),
+        func_types: Vec.new(),
+        globals: Vec.new(),
+        cur: nothing,
+        slots: Vec.new(),
+        temps: Vec.new(),
+        unaligned: Vec.new(),
+        blocks: Vec.new(),
+    };
+    g.start();
+    return g;
+}
+
+impl Codegen {
+    func start(mut self) {
+        ikwid {
+            self.context = llvm.LLVMContextCreate();
+            self.module = llvm.LLVMModuleCreateWithNameInContext("nili", self.context);
+            self.builder = llvm.LLVMCreateBuilderInContext(self.context);
+        }
+    }
+
+    func dispose(mut self) {
+        ikwid {
+            llvm.LLVMDisposeBuilder(self.builder);
+            llvm.LLVMDisposeModule(self.module);
+            llvm.LLVMContextDispose(self.context);
+        }
+    }
+
+    func fail(mut self, message: str) -> bool {
+        if self.error == "" {
+            self.error = String.from(message);
+        }
+        return false;
+    }
+
+    func place_error(mut self, at: ir.Instr) {
+        if self.error == "" {
+            self.error_file = at.file;
+            self.error_line = at.line;
+            self.error_column = at.column;
+        }
+    }
+
+    func failed(&self) -> bool {
+        return self.error != "";
+    }
+
+    // types
+
+    func elem(&self, t: int) -> int {
+        return self.l.s.types.infos[t - type.FIRST_COMPOUND].elem;
+    }
+
+    func kind(&self, t: int) -> type.Kind {
+        return self.l.s.types.kind(t);
+    }
+
+    func owned(&self, t: int) -> bool {
+        return self.l.s.types.owned(t);
+    }
+
+    func at(&self, t: int) -> int {
+        return t - type.FIRST_COMPOUND;
+    }
+
+    func i64_type(&self) -> *u8 {
+        ikwid {
+            return llvm.LLVMInt64TypeInContext(self.context);
+        }
+    }
+
+    func i32_type(&self) -> *u8 {
+        ikwid {
+            return llvm.LLVMInt32TypeInContext(self.context);
+        }
+    }
+
+    func ptr_type(&self) -> *u8 {
+        ikwid {
+            return llvm.LLVMPointerTypeInContext(self.context, 0);
+        }
+    }
+
+    func void_type(&self) -> *u8 {
+        ikwid {
+            return llvm.LLVMVoidTypeInContext(self.context);
+        }
+    }
+
+    func const_int(&self, ty: *u8, value: u64) -> *u8 {
+        ikwid {
+            return llvm.LLVMConstInt(ty, value, 0);
+        }
+    }
+
+    func i32_const(&self, value: int) -> *u8 {
+        return self.const_int(self.i32_type(), u64(value));
+    }
+
+    func i64_const(&self, value: int) -> *u8 {
+        return self.const_int(self.i64_type(), u64(value));
+    }
+
+    // made once per module and found again by name, struct names are unique in a program
+    func struct_type(mut self, t: int) -> *u8 {
+        ikwid {
+            a = self.at(t);
+            name = name_of("nili.", &self.l.s.types.infos[a].name);
+            // an enum starts with its tag
+            mut skip = 0;
+            if self.l.s.types.infos[a].kind == type.Kind.Enum {
+                skip = 1;
+            }
+            mut ty = llvm.LLVMGetTypeByName2(self.context, name);
+            if is_null(ty) {
+                ty = llvm.LLVMStructCreateNamed(self.context, name);
+                mut fields: Vec[*u8] = Vec.new();
+                if skip == 1 {
+                    fields.push(self.i64_type());
+                }
+                field_types = self.l.s.types.infos[a].field_types.clone();
+                for i in 0..len(field_types) {
+                    fields.push(self.llvm_type(field_types[i]));
+                }
+                mut packed = 0;
+                if self.l.s.types.infos[a].is_packed {
+                    packed = 1;
+                }
+                llvm.LLVMStructSetBody(ty, fields.as_ptr(), u32(len(field_types) + skip), i32(packed));
+            }
+            return ty;
+        }
+    }
+
+    func llvm_type(mut self, t: int) -> *u8 {
+        ikwid {
+            c = self.context;
+            if t == type.INT || t == type.UINT {
+                return llvm.LLVMInt64TypeInContext(c);
+            }
+            if t == type.FLOAT {
+                return llvm.LLVMDoubleTypeInContext(c);
+            }
+            if t == type.F32 {
+                return llvm.LLVMFloatTypeInContext(c);
+            }
+            if t == type.I8 || t == type.U8 {
+                return llvm.LLVMInt8TypeInContext(c);
+            }
+            if t == type.I16 || t == type.U16 {
+                return llvm.LLVMInt16TypeInContext(c);
+            }
+            if t == type.I32 || t == type.U32 || t == type.CHAR {
+                return llvm.LLVMInt32TypeInContext(c);
+            }
+            if t == type.BOOL {
+                return llvm.LLVMInt1TypeInContext(c);
+            }
+            if t == type.STR {
+                return self.str_type;
+            }
+            if t == type.STRING {
+                return self.string_type;
+            }
+            if !self.l.s.types.is_compound(t) {
+                return llvm.LLVMVoidTypeInContext(c);
+            }
+            k = self.kind(t);
+            if k == type.Kind.Array {
+                length = self.l.s.types.infos[self.at(t)].length;
+                return llvm.LLVMArrayType2(self.llvm_type(self.elem(t)), u64(length));
+            }
+            if k == type.Kind.Ptr || k == type.Kind.Box || k == type.Kind.Ref {
+                return llvm.LLVMPointerTypeInContext(c, 0);
+            }
+            if k == type.Kind.Slice {
+                return self.slice_type;
+            }
+            // a map has the same three fields, entries instead of items
+            if k == type.Kind.Vec || k == type.Kind.Map {
+                return self.vec_type;
+            }
+            // shortcut: variants do not share storage, an enum is as big as all its values together.
+            // move to a union of bytes once enum sizes matter
+            if k == type.Kind.Struct || k == type.Kind.Enum {
+                return self.struct_type(t);
+            }
+            return llvm.LLVMVoidTypeInContext(c);
+        }
+    }
+
+    // constants
+
+    func const_str(mut self, bytes: &Vec[u8]) -> *u8 {
+        ikwid {
+            data = llvm.LLVMConstStringInContext2(self.context, bytes.as_ptr(), u64(len(bytes)), 1);
+            global = llvm.LLVMAddGlobal(self.module, llvm.LLVMTypeOf(data), "str");
+            llvm.LLVMSetInitializer(global, data);
+            llvm.LLVMSetGlobalConstant(global, 1);
+            llvm.LLVMSetLinkage(global, i32(llvm.PRIVATE_LINKAGE));
+            llvm.LLVMSetUnnamedAddress(global, i32(llvm.GLOBAL_UNNAMED_ADDR));
+            fields = two(global, self.i64_const(len(bytes)));
+            return llvm.LLVMConstNamedStruct(self.str_type, fields.as_ptr(), 2);
+        }
+    }
+
+    // c strings for printf, they need the trailing zero
+    func const_cstr(mut self, text: str) -> *u8 {
+        ikwid {
+            bytes = text.bytes();
+            data = llvm.LLVMConstStringInContext2(self.context, bytes.as_ptr(), u64(len(bytes)), 0);
+            global = llvm.LLVMAddGlobal(self.module, llvm.LLVMTypeOf(data), "fmt");
+            llvm.LLVMSetInitializer(global, data);
+            llvm.LLVMSetGlobalConstant(global, 1);
+            llvm.LLVMSetLinkage(global, i32(llvm.PRIVATE_LINKAGE));
+            llvm.LLVMSetUnnamedAddress(global, i32(llvm.GLOBAL_UNNAMED_ADDR));
+            return global;
+        }
+    }
+
+    func operand(mut self, o: ir.Operand) -> *u8 {
+        ikwid {
+            match o.kind {
+                ir.OperandKind.NoOperand => {
+                    return self.nothing;
+                }
+                ir.OperandKind.Temp => {
+                    return self.temps[o.index];
+                }
+                ir.OperandKind.Param => {
+                    return llvm.LLVMGetParam(self.cur, u32(o.index));
+                }
+                // llvm keeps bits above the width it is given, and folding later reads them, so they are cut here
+                ir.OperandKind.Int => {
+                    mut bits = type.bits(o.ty);
+                    if o.ty == type.CHAR {
+                        bits = 32;
+                    }
+                    mut value = o.bits;
+                    if bits < 64 {
+                        value = value & ((u64(1) << u64(bits)) - 1);
+                    }
+                    return llvm.LLVMConstInt(self.llvm_type(o.ty), value, 0);
+                }
+                ir.OperandKind.Float => {
+                    return llvm.LLVMConstReal(self.llvm_type(o.ty), o.value);
+                }
+                ir.OperandKind.Bool => {
+                    mut value: u64 = 0;
+                    if o.flag {
+                        value = 1;
+                    }
+                    return llvm.LLVMConstInt(self.llvm_type(type.BOOL), value, 0);
+                }
+                ir.OperandKind.Zero => {
+                    return llvm.LLVMConstNull(self.llvm_type(o.ty));
+                }
+                ir.OperandKind.Str => {
+                    text = decode(&self.l.m.texts[o.text]);
+                    bytes = text.bytes();
+                    return self.const_str(&bytes);
+                }
+            }
+        }
+    }
+
+    func slot_ptr(&self, r: ir.SlotRef) -> *u8 {
+        if r.is_global {
+            return self.globals[r.index];
+        }
+        return self.slots[r.index];
+    }
+
+    func slot_type(mut self, f: int, r: ir.SlotRef) -> *u8 {
+        mut t = 0;
+        if r.is_global {
+            t = self.l.m.globals[r.index].ty;
+        } else {
+            t = self.l.m.funcs[f].slots[r.index].ty;
+        }
+        return self.llvm_type(t);
+    }
+
+    // comparing
+
+    func str_equal(mut self, a: *u8, b: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            a_ptr = llvm.LLVMBuildExtractValue(bu, a, 0, "");
+            a_len = llvm.LLVMBuildExtractValue(bu, a, 1, "");
+            b_ptr = llvm.LLVMBuildExtractValue(bu, b, 0, "");
+            b_len = llvm.LLVMBuildExtractValue(bu, b, 1, "");
+
+            // memcmp only runs over the bytes when the lengths match, otherwise over zero bytes
+            same_len = llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), a_len, b_len, "");
+            zero = self.i64_const(0);
+            count = llvm.LLVMBuildSelect(bu, same_len, a_len, zero, "");
+            args = three(a_ptr, b_ptr, count);
+            result = llvm.LLVMBuildCall2(bu, self.memcmp_type, self.memcmp_func, args.as_ptr(), 3, "");
+            same_bytes = llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), result, self.i32_const(0), "");
+            return llvm.LLVMBuildAnd(bu, same_len, same_bytes, "");
+        }
+    }
+
+    // below, at or above 0 like memcmp, by bytes, and a string that starts the other one comes first
+    func str_order(mut self, a: *u8, b: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            a_len = llvm.LLVMBuildExtractValue(bu, a, 1, "");
+            b_len = llvm.LLVMBuildExtractValue(bu, b, 1, "");
+            a_shorter = llvm.LLVMBuildICmp(bu, i32(llvm.INT_SLT), a_len, b_len, "");
+            shorter = llvm.LLVMBuildSelect(bu, a_shorter, a_len, b_len, "");
+            args = three(llvm.LLVMBuildExtractValue(bu, a, 0, ""), llvm.LLVMBuildExtractValue(bu, b, 0, ""), shorter);
+            mut bytes = llvm.LLVMBuildCall2(bu, self.memcmp_type, self.memcmp_func, args.as_ptr(), 3, "");
+            bytes = llvm.LLVMBuildSExt(bu, bytes, t64, "");
+            by_length = llvm.LLVMBuildSub(bu, a_len, b_len, "");
+            same = llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), bytes, llvm.LLVMConstInt(t64, 0, 0), "");
+            return llvm.LLVMBuildSelect(bu, same, by_length, bytes, "");
+        }
+    }
+
+    func compare(mut self, op: ir.Op, t_in: int, a_in: *u8, b_in: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            mut t = t_in;
+            mut a = a_in;
+            mut b = b_in;
+            if (t == type.STR || t == type.STRING) && (op == ir.Op.Eq || op == ir.Op.Ne) {
+                equal = self.str_equal(a, b);
+                if op == ir.Op.Eq {
+                    return equal;
+                }
+                return llvm.LLVMBuildNot(bu, equal, "");
+            }
+            if t == type.STR || t == type.STRING {
+                a = self.str_order(a, b);
+                b = self.i64_const(0);
+                t = type.INT;
+            }
+
+            // an enum whose variants hold nothing is only its tag
+            if self.kind(t) == type.Kind.Enum {
+                a = llvm.LLVMBuildExtractValue(bu, a, 0, "");
+                b = llvm.LLVMBuildExtractValue(bu, b, 0, "");
+            }
+
+            if type.is_float(t) {
+                // une so nan != nan is true like everywhere else
+                mut p = llvm.REAL_OGE;
+                if op == ir.Op.Eq { p = llvm.REAL_OEQ; }
+                if op == ir.Op.Ne { p = llvm.REAL_UNE; }
+                if op == ir.Op.Lt { p = llvm.REAL_OLT; }
+                if op == ir.Op.Le { p = llvm.REAL_OLE; }
+                if op == ir.Op.Gt { p = llvm.REAL_OGT; }
+                return llvm.LLVMBuildFCmp(bu, i32(p), a, b, "");
+            }
+
+            signed = type.is_signed(t);
+            mut p = llvm.INT_UGE;
+            if signed { p = llvm.INT_SGE; }
+            if op == ir.Op.Eq { p = llvm.INT_EQ; }
+            if op == ir.Op.Ne { p = llvm.INT_NE; }
+            if op == ir.Op.Lt {
+                p = llvm.INT_ULT;
+                if signed { p = llvm.INT_SLT; }
+            }
+            if op == ir.Op.Le {
+                p = llvm.INT_ULE;
+                if signed { p = llvm.INT_SLE; }
+            }
+            if op == ir.Op.Gt {
+                p = llvm.INT_UGT;
+                if signed { p = llvm.INT_SGT; }
+            }
+            return llvm.LLVMBuildICmp(bu, i32(p), a, b, "");
+        }
+    }
+
+    // llvm leaves x / 0 and INT_MIN / -1 undefined, so both panic before the division runs
+    func check_division(mut self, at: ir.Instr, t: int, a: *u8, b: *u8) {
+        ikwid {
+            bu = self.builder;
+            ty = llvm.LLVMTypeOf(a);
+            self.emit_check(at, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), b, llvm.LLVMConstInt(ty, 0, 0), ""),
+                            "division by zero");
+            if type.is_signed(t) {
+                min = u64(1) << u64(type.bits(t) - 1);
+                is_min = llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), a, llvm.LLVMConstInt(ty, min, 0), "");
+                is_minus_one = llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), b, llvm.LLVMConstAllOnes(ty), "");
+                self.emit_check(at, llvm.LLVMBuildAnd(bu, is_min, is_minus_one, ""), "division overflow");
+            }
+        }
+    }
+
+    // +, - and * panic when the result does not fit, the same as rust in debug builds
+    func checked(mut self, at: ir.Instr, name: str, a: *u8, b: *u8) -> *u8 {
+        ikwid {
+            types = one(llvm.LLVMTypeOf(a));
+            args = two(a, b);
+            pair = self.call_intrinsic(name, &types, &args);
+            self.emit_check(at, llvm.LLVMBuildExtractValue(self.builder, pair, 1, ""), "integer overflow");
+            return llvm.LLVMBuildExtractValue(self.builder, pair, 0, "");
+        }
+    }
+
+    func arithmetic(mut self, at: ir.Instr, op: ir.Op, t: int, a: *u8, b: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            if type.is_float(t) {
+                if op == ir.Op.Add { return llvm.LLVMBuildFAdd(bu, a, b, ""); }
+                if op == ir.Op.Sub { return llvm.LLVMBuildFSub(bu, a, b, ""); }
+                if op == ir.Op.Mul { return llvm.LLVMBuildFMul(bu, a, b, ""); }
+                if op == ir.Op.Div { return llvm.LLVMBuildFDiv(bu, a, b, ""); }
+                return llvm.LLVMBuildFRem(bu, a, b, "");
+            }
+
+            signed = type.is_signed(t);
+            if op == ir.Op.Div || op == ir.Op.Rem {
+                self.check_division(at, t, a, b);
+            }
+
+            // llvm makes shifting by the width or more poison, and a negative count is just as wrong
+            if op == ir.Op.Shl || op == ir.Op.Shr {
+                width = llvm.LLVMConstInt(llvm.LLVMTypeOf(b), u64(type.bits(t)), 0);
+                self.emit_check(at, llvm.LLVMBuildICmp(bu, i32(llvm.INT_UGE), b, width, ""),
+                                "shift by the width of the type or more");
+            }
+
+            if op == ir.Op.WrapAdd { return llvm.LLVMBuildAdd(bu, a, b, ""); }
+            if op == ir.Op.WrapSub { return llvm.LLVMBuildSub(bu, a, b, ""); }
+            if op == ir.Op.WrapMul { return llvm.LLVMBuildMul(bu, a, b, ""); }
+            if op == ir.Op.And { return llvm.LLVMBuildAnd(bu, a, b, ""); }
+            if op == ir.Op.Or { return llvm.LLVMBuildOr(bu, a, b, ""); }
+            if op == ir.Op.Xor { return llvm.LLVMBuildXor(bu, a, b, ""); }
+            if op == ir.Op.Shl { return llvm.LLVMBuildShl(bu, a, b, ""); }
+            if op == ir.Op.Shr {
+                if signed {
+                    return llvm.LLVMBuildAShr(bu, a, b, "");
+                }
+                return llvm.LLVMBuildLShr(bu, a, b, "");
+            }
+            if op == ir.Op.Add {
+                if signed {
+                    return self.checked(at, "llvm.sadd.with.overflow", a, b);
+                }
+                return self.checked(at, "llvm.uadd.with.overflow", a, b);
+            }
+            if op == ir.Op.Sub {
+                if signed {
+                    return self.checked(at, "llvm.ssub.with.overflow", a, b);
+                }
+                return self.checked(at, "llvm.usub.with.overflow", a, b);
+            }
+            if op == ir.Op.Mul {
+                if signed {
+                    return self.checked(at, "llvm.smul.with.overflow", a, b);
+                }
+                return self.checked(at, "llvm.umul.with.overflow", a, b);
+            }
+            if op == ir.Op.Div {
+                if signed {
+                    return llvm.LLVMBuildSDiv(bu, a, b, "");
+                }
+                return llvm.LLVMBuildUDiv(bu, a, b, "");
+            }
+            if signed {
+                return llvm.LLVMBuildSRem(bu, a, b, "");
+            }
+            return llvm.LLVMBuildURem(bu, a, b, "");
+        }
+    }
+
+    // allocas go to the top of the entry block so a loop does not grow the stack
+    func entry_alloca(mut self, ty: *u8) -> *u8 {
+        ikwid {
+            entry = llvm.LLVMGetEntryBasicBlock(self.cur);
+            bu = llvm.LLVMCreateBuilderInContext(self.context);
+            first = llvm.LLVMGetFirstInstruction(entry);
+            if !is_null(first) {
+                llvm.LLVMPositionBuilderBefore(bu, first);
+            } else {
+                llvm.LLVMPositionBuilderAtEnd(bu, entry);
+            }
+            slot = llvm.LLVMBuildAlloca(bu, ty, "");
+            llvm.LLVMDisposeBuilder(bu);
+            return slot;
+        }
+    }
+
+    // writes the utf-8 bytes of a char into a 4 byte buffer and returns the byte count
+    func emit_utf8(mut self, value: *u8, buffer: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t32 = self.i32_type();
+            t8 = llvm.LLVMInt8TypeInContext(self.context);
+            uge = i32(llvm.INT_UGE);
+            eq = i32(llvm.INT_EQ);
+
+            extra2 = llvm.LLVMBuildZExt(bu, llvm.LLVMBuildICmp(bu, uge, value, self.i32_const(128), ""), t32, "");
+            extra3 = llvm.LLVMBuildZExt(bu, llvm.LLVMBuildICmp(bu, uge, value, self.i32_const(2048), ""), t32, "");
+            extra4 = llvm.LLVMBuildZExt(bu, llvm.LLVMBuildICmp(bu, uge, value, self.i32_const(65536), ""), t32, "");
+            length = llvm.LLVMBuildAdd(bu, self.i32_const(1),
+                llvm.LLVMBuildAdd(bu, extra2, llvm.LLVMBuildAdd(bu, extra3, extra4, ""), ""), "");
+
+            // byte 0 is a length prefix plus the highest bits
+            prefix = llvm.LLVMBuildSelect(bu, llvm.LLVMBuildICmp(bu, eq, length, self.i32_const(1), ""), self.i32_const(0),
+                llvm.LLVMBuildSelect(bu, llvm.LLVMBuildICmp(bu, eq, length, self.i32_const(2), ""), self.i32_const(192),
+                llvm.LLVMBuildSelect(bu, llvm.LLVMBuildICmp(bu, eq, length, self.i32_const(3), ""), self.i32_const(224),
+                                     self.i32_const(240), ""), ""), "");
+            shift0 = llvm.LLVMBuildMul(bu, llvm.LLVMBuildSub(bu, length, self.i32_const(1), ""), self.i32_const(6), "");
+            mut bytes: Vec[*u8] = Vec.new();
+            bytes.push(llvm.LLVMBuildOr(bu, prefix, llvm.LLVMBuildLShr(bu, value, shift0, ""), ""));
+
+            // the other bytes carry six bits each, bytes past the length are never printed
+            for k in 1..4 {
+                left = llvm.LLVMBuildSub(bu, length, self.i32_const(1 + k), "");
+                positive = llvm.LLVMBuildICmp(bu, i32(llvm.INT_SGT), left, self.i32_const(0), "");
+                shift = llvm.LLVMBuildSelect(bu, positive, llvm.LLVMBuildMul(bu, left, self.i32_const(6), ""),
+                                             self.i32_const(0), "");
+                bits = llvm.LLVMBuildAnd(bu, llvm.LLVMBuildLShr(bu, value, shift, ""), self.i32_const(63), "");
+                bytes.push(llvm.LLVMBuildOr(bu, bits, self.i32_const(128), ""));
+            }
+
+            for k in 0..4 {
+                index = one(self.i64_const(k));
+                at = llvm.LLVMBuildGEP2(bu, t8, buffer, index.as_ptr(), 1, "");
+                llvm.LLVMBuildStore(bu, llvm.LLVMBuildTrunc(bu, bytes[k], t8, ""), at);
+            }
+            return length;
+        }
+    }
+
+    func emit_panic(mut self, at: ir.Instr, message: *u8, length: *u8) {
+        ikwid {
+            mut args = three(self.source_name, self.i32_const(at.line), self.i32_const(at.column));
+            args.push(message);
+            args.push(length);
+            llvm.LLVMBuildCall2(self.builder, self.panic_type, self.panic_func, args.as_ptr(), 5, "");
+        }
+    }
+
+    // the items pointer and the length of the vec at address vec
+    func vec_parts(mut self, vec: *u8) -> Parts {
+        ikwid {
+            bu = self.builder;
+            p = llvm.LLVMBuildLoad2(bu, self.ptr_type(), llvm.LLVMBuildStructGEP2(bu, self.vec_type, vec, 0, ""), "");
+            n = llvm.LLVMBuildLoad2(bu, self.i64_type(), llvm.LLVMBuildStructGEP2(bu, self.vec_type, vec, 1, ""), "");
+            return Parts { ptr: p, length: n };
+        }
+    }
+
+    // the first element and the length of an array address, a vec address or a slice
+    func sequence(mut self, t: int, value: *u8) -> Seq {
+        ikwid {
+            if self.kind(t) == type.Kind.Slice {
+                p = llvm.LLVMBuildExtractValue(self.builder, value, 0, "");
+                n = llvm.LLVMBuildExtractValue(self.builder, value, 1, "");
+                return Seq { elem: self.elem(t), ptr: p, length: n };
+            }
+            inner = self.elem(t);
+            if self.kind(inner) == type.Kind.Vec {
+                parts = self.vec_parts(value);
+                return Seq { elem: self.elem(inner), ptr: parts.ptr, length: parts.length };
+            }
+            n = self.i64_const(self.l.s.types.infos[self.at(inner)].length);
+            return Seq { elem: self.elem(inner), ptr: value, length: n };
+        }
+    }
+
+    func call_panic(mut self, ty: *u8, f: *u8, args: &Vec[*u8]) {
+        ikwid {
+            llvm.LLVMBuildCall2(self.builder, ty, f, args.as_ptr(), u32(len(args)), "");
+            llvm.LLVMBuildUnreachable(self.builder);
+        }
+    }
+
+    // branches to a fresh panic block when failed is true and returns it, the builder goes on in the ok block
+    func split_on(mut self, failed: *u8) -> *u8 {
+        ikwid {
+            panic_block = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "bounds");
+            ok_block = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "ok");
+            llvm.LLVMBuildCondBr(self.builder, failed, panic_block, ok_block);
+            llvm.LLVMPositionBuilderAtEnd(self.builder, ok_block);
+            return panic_block;
+        }
+    }
+
+    func is_int_flag(&self, t: int) -> int {
+        if t == type.INT {
+            return 1;
+        }
+        return 0;
+    }
+
+    // the pointer to an element, after checking that the index is inside.
+    // a negative int looks huge when compared unsigned, so one compare covers both ends
+    func emit_index(mut self, at: ir.Instr, base: *u8, index: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            s = self.sequence(at.a.ty, base);
+            panic_block = self.split_on(llvm.LLVMBuildICmp(bu, i32(llvm.INT_UGE), index, s.length, ""));
+            ok_block = llvm.LLVMGetInsertBlock(bu);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, panic_block);
+            mut args = three(self.source_name, self.i32_const(at.line), self.i32_const(at.column));
+            args.push(index);
+            args.push(self.i32_const(self.is_int_flag(at.b.ty)));
+            args.push(s.length);
+            self.call_panic(self.panic_index_type, self.panic_index_func, &args);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, ok_block);
+            indices = one(index);
+            return llvm.LLVMBuildGEP2(bu, self.llvm_type(s.elem), s.ptr, indices.as_ptr(), 1, "");
+        }
+    }
+
+    // start <= end <= length, compared unsigned for the same reason as emit_index
+    func emit_slice(mut self, at: ir.Instr, base: *u8, first: *u8, last: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            s = self.sequence(at.a.ty, base);
+            bad_start = llvm.LLVMBuildICmp(bu, i32(llvm.INT_UGT), first, last, "");
+            bad_end = llvm.LLVMBuildICmp(bu, i32(llvm.INT_UGT), last, s.length, "");
+            panic_block = self.split_on(llvm.LLVMBuildOr(bu, bad_start, bad_end, ""));
+            ok_block = llvm.LLVMGetInsertBlock(bu);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, panic_block);
+            mut args = three(self.source_name, self.i32_const(at.line), self.i32_const(at.column));
+            args.push(first);
+            args.push(self.i32_const(self.is_int_flag(at.b.ty)));
+            args.push(last);
+            args.push(self.i32_const(self.is_int_flag(at.c.ty)));
+            args.push(s.length);
+            self.call_panic(self.panic_slice_type, self.panic_slice_func, &args);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, ok_block);
+            mut slice = llvm.LLVMGetPoison(self.slice_type);
+            indices = one(first);
+            slice = llvm.LLVMBuildInsertValue(bu, slice,
+                llvm.LLVMBuildGEP2(bu, self.llvm_type(s.elem), s.ptr, indices.as_ptr(), 1, ""), 0, "");
+            return llvm.LLVMBuildInsertValue(bu, slice, llvm.LLVMBuildSub(bu, last, first, ""), 1, "");
+        }
+    }
+
+    // dropping
+
+    func drop_type(&self) -> *u8 {
+        ikwid {
+            params = one(self.ptr_type());
+            return llvm.LLVMFunctionType(self.void_type(), params.as_ptr(), 1, 0);
+        }
+    }
+
+    func call_drop(mut self, t: int, at: *u8) {
+        ikwid {
+            f = self.drop_func(t);
+            if !is_null(f) {
+                args = one(at);
+                llvm.LLVMBuildCall2(self.builder, self.drop_type(), f, args.as_ptr(), 1, "");
+            }
+        }
+    }
+
+    // for each index in 0..count, the builder sits in the loop body with the index
+    func loop_start(mut self) -> Counting {
+        ikwid {
+            t64 = self.i64_type();
+            before = llvm.LLVMGetInsertBlock(self.builder);
+            body = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.each");
+            done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.done");
+            llvm.LLVMBuildBr(self.builder, body);
+
+            llvm.LLVMPositionBuilderAtEnd(self.builder, body);
+            index = llvm.LLVMBuildPhi(self.builder, t64, "");
+            values = one(llvm.LLVMConstInt(t64, 0, 0));
+            froms = one(before);
+            llvm.LLVMAddIncoming(index, values.as_ptr(), froms.as_ptr(), 1);
+            return Counting { index: index, body: body, done: done };
+        }
+    }
+
+    func loop_end(mut self, count: int, index: *u8, done: *u8) {
+        ikwid {
+            t64 = self.i64_type();
+            next = llvm.LLVMBuildAdd(self.builder, index, llvm.LLVMConstInt(t64, 1, 0), "");
+            from = llvm.LLVMGetInsertBlock(self.builder);
+            values = one(next);
+            froms = one(from);
+            llvm.LLVMAddIncoming(index, values.as_ptr(), froms.as_ptr(), 1);
+            llvm.LLVMBuildCondBr(self.builder,
+                llvm.LLVMBuildICmp(self.builder, i32(llvm.INT_EQ), next, llvm.LLVMConstInt(t64, u64(count), 0), ""),
+                done, llvm.LLVMGetInstructionParent(index));
+            llvm.LLVMPositionBuilderAtEnd(self.builder, done);
+        }
+    }
+
+    // drops count items of type elem from data on, count is only known when the program runs
+    func drop_items(mut self, elem: int, data: *u8, count: *u8) {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            zero = llvm.LLVMConstInt(t64, 0, 0);
+            before = llvm.LLVMGetInsertBlock(bu);
+            body = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.item");
+            done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.items");
+            llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), count, zero, ""), done, body);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, body);
+            index = llvm.LLVMBuildPhi(bu, t64, "");
+            indices = one(index);
+            item = llvm.LLVMBuildGEP2(bu, self.llvm_type(elem), data, indices.as_ptr(), 1, "");
+            self.call_drop(elem, item);
+            next = llvm.LLVMBuildAdd(bu, index, llvm.LLVMConstInt(t64, 1, 0), "");
+            last = llvm.LLVMGetInsertBlock(bu);
+            llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), next, count, ""), done, body);
+
+            values = two(zero, next);
+            froms = two(before, last);
+            llvm.LLVMAddIncoming(index, values.as_ptr(), froms.as_ptr(), 2);
+            llvm.LLVMPositionBuilderAtEnd(bu, done);
+        }
+    }
+
+    // a map entry is {used, key, value}, the runtime finds the key at byte 8
+    func entry_type(mut self, map: int) -> *u8 {
+        ikwid {
+            a = self.at(map);
+            key = self.l.s.types.infos[a].key;
+            value = self.l.s.types.infos[a].elem;
+            fields = three(self.i64_type(), self.llvm_type(key), self.llvm_type(value));
+            return llvm.LLVMStructTypeInContext(self.context, fields.as_ptr(), 3, 0);
+        }
+    }
+
+    // drops the keys and values of every used entry, then the entries themselves
+    func drop_map(mut self, map: int, at: *u8) {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            a = self.at(map);
+            key = self.l.s.types.infos[a].key;
+            value = self.l.s.types.infos[a].elem;
+            parts = self.vec_parts(at);
+            entries = parts.ptr;
+            cap = llvm.LLVMBuildLoad2(bu, t64, llvm.LLVMBuildStructGEP2(bu, self.vec_type, at, 2, ""), "");
+
+            if self.owned(key) || self.owned(value) {
+                entry = self.entry_type(map);
+                zero = llvm.LLVMConstInt(t64, 0, 0);
+                before = llvm.LLVMGetInsertBlock(bu);
+                body = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.entry");
+                used = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.used");
+                step = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.step");
+                done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.entries");
+                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), cap, zero, ""), done, body);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, body);
+                index = llvm.LLVMBuildPhi(bu, t64, "");
+                indices = one(index);
+                here = llvm.LLVMBuildGEP2(bu, entry, entries, indices.as_ptr(), 1, "");
+                flag = llvm.LLVMBuildLoad2(bu, t64, llvm.LLVMBuildStructGEP2(bu, entry, here, 0, ""), "");
+                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), flag, zero, ""), used, step);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, used);
+                if self.owned(key) {
+                    self.call_drop(key, llvm.LLVMBuildStructGEP2(bu, entry, here, 1, ""));
+                }
+                if self.owned(value) {
+                    self.call_drop(value, llvm.LLVMBuildStructGEP2(bu, entry, here, 2, ""));
+                }
+                llvm.LLVMBuildBr(bu, step);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, step);
+                next = llvm.LLVMBuildAdd(bu, index, llvm.LLVMConstInt(t64, 1, 0), "");
+                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), next, cap, ""), done, body);
+                values = two(zero, next);
+                froms = two(before, step);
+                llvm.LLVMAddIncoming(index, values.as_ptr(), froms.as_ptr(), 2);
+                llvm.LLVMPositionBuilderAtEnd(bu, done);
+            }
+
+            args = one(entries);
+            llvm.LLVMBuildCall2(bu, self.free_type, self.free_func, args.as_ptr(), 1, "");
+        }
+    }
+
+    func free(mut self, value: *u8) {
+        ikwid {
+            args = one(value);
+            llvm.LLVMBuildCall2(self.builder, self.free_type, self.free_func, args.as_ptr(), 1, "");
+        }
+    }
+
+    // frees everything the value at ptr owns, by kind
+    func emit_drop_body(mut self, t: int, at: *u8) {
+        ikwid {
+            bu = self.builder;
+            ty = self.llvm_type(t);
+
+            // an empty String has a null ptr, which free takes fine
+            if t == type.STRING {
+                bytes = llvm.LLVMBuildLoad2(bu, self.ptr_type(), at, "");
+                self.free(bytes);
+                return;
+            }
+
+            k = self.kind(t);
+            a = self.at(t);
+            if k == type.Kind.Box {
+                // an all zero box comes from a global that was never set, it owns nothing
+                inner = llvm.LLVMBuildLoad2(bu, self.ptr_type(), at, "");
+                some = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.box");
+                done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.done");
+                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildIsNull(bu, inner, ""), done, some);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, some);
+                if self.owned(self.elem(t)) {
+                    self.call_drop(self.elem(t), inner);
+                }
+                self.free(inner);
+                llvm.LLVMBuildBr(bu, done);
+                llvm.LLVMPositionBuilderAtEnd(bu, done);
+            } else if k == type.Kind.Array {
+                length = self.l.s.types.infos[a].length;
+                if length == 0 {
+                    return;
+                }
+                c = self.loop_start();
+                indices = two(self.i64_const(0), c.index);
+                item = llvm.LLVMBuildGEP2(bu, ty, at, indices.as_ptr(), 2, "");
+                self.call_drop(self.elem(t), item);
+                self.loop_end(length, c.index, c.done);
+            } else if k == type.Kind.Vec {
+                parts = self.vec_parts(at);
+                if self.owned(self.elem(t)) {
+                    self.drop_items(self.elem(t), parts.ptr, parts.length);
+                }
+                self.free(parts.ptr);
+            } else if k == type.Kind.Map {
+                self.drop_map(t, at);
+            } else if k == type.Kind.Struct {
+                field_types = self.l.s.types.infos[a].field_types.clone();
+                for i in 0..len(field_types) {
+                    if self.owned(field_types[i]) {
+                        self.call_drop(field_types[i], llvm.LLVMBuildStructGEP2(bu, ty, at, u32(i), ""));
+                    }
+                }
+            } else if k == type.Kind.Enum {
+                // only the fields of the variant the tag names hold anything
+                tag = llvm.LLVMBuildLoad2(bu, self.i64_type(), llvm.LLVMBuildStructGEP2(bu, ty, at, 0, ""), "");
+                field_types = self.l.s.types.infos[a].field_types.clone();
+                starts = self.l.s.types.infos[a].variant_starts.clone();
+                sizes = self.l.s.types.infos[a].variant_sizes.clone();
+                for v in 0..len(sizes) {
+                    mut owns = false;
+                    for f in 0..sizes[v] {
+                        owns = owns || self.owned(field_types[starts[v] + f]);
+                    }
+                    if !owns {
+                        continue;
+                    }
+                    here = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.variant");
+                    next = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "drop.next");
+                    is_this = llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), tag, self.i64_const(v), "");
+                    llvm.LLVMBuildCondBr(bu, is_this, here, next);
+
+                    llvm.LLVMPositionBuilderAtEnd(bu, here);
+                    for f in 0..sizes[v] {
+                        field = starts[v] + f;
+                        if self.owned(field_types[field]) {
+                            self.call_drop(field_types[field], llvm.LLVMBuildStructGEP2(bu, ty, at, u32(field + 1), ""));
+                        }
+                    }
+                    llvm.LLVMBuildBr(bu, next);
+                    llvm.LLVMPositionBuilderAtEnd(bu, next);
+                }
+            }
+        }
+    }
+
+    // the function goes into the cache before its body is made, so a type that drops itself through a box calls it
+    func drop_func(mut self, t: int) -> *u8 {
+        ikwid {
+            for i in 0..len(self.drop_types) {
+                if self.drop_types[i] == t {
+                    return self.drop_funcs[i];
+                }
+            }
+
+            f = llvm.LLVMAddFunction(self.module, "nili.drop", self.drop_type());
+            llvm.LLVMSetLinkage(f, i32(llvm.INTERNAL_LINKAGE));
+            self.drop_types.push(t);
+            self.drop_funcs.push(f);
+
+            // the body is made with its own builder, the function being emitted keeps its place
+            saved_builder = self.builder;
+            saved_func = self.cur;
+            self.builder = llvm.LLVMCreateBuilderInContext(self.context);
+            self.cur = f;
+
+            llvm.LLVMPositionBuilderAtEnd(self.builder, llvm.LLVMAppendBasicBlockInContext(self.context, f, ""));
+            self.emit_drop_body(t, llvm.LLVMGetParam(f, 0));
+            llvm.LLVMBuildRetVoid(self.builder);
+
+            llvm.LLVMDisposeBuilder(self.builder);
+            self.builder = saved_builder;
+            self.cur = saved_func;
+            return f;
+        }
+    }
+
+    // malloc never fails quietly, running out of memory panics where the box was made
+    func emit_box(mut self, at: ir.Instr, value: *u8) -> *u8 {
+        ikwid {
+            ty = self.llvm_type(at.a.ty);
+            size = one(llvm.LLVMSizeOf(ty));
+            p = llvm.LLVMBuildCall2(self.builder, self.malloc_type, self.malloc_func, size.as_ptr(), 1, "");
+            self.emit_check(at, llvm.LLVMBuildIsNull(self.builder, p, ""), "out of memory");
+            llvm.LLVMBuildStore(self.builder, value, p);
+            return p;
+        }
+    }
+
+    // a c runtime function, declared the first time it is used with the types of its arguments
+    func call_runtime(mut self, name: str, result: *u8, args: &Vec[*u8]) -> *u8 {
+        ikwid {
+            mut types: Vec[*u8] = Vec.new();
+            for i in 0..len(args) {
+                types.push(llvm.LLVMTypeOf(args[i]));
+            }
+            ty = llvm.LLVMFunctionType(result, types.as_ptr(), u32(len(args)), 0);
+            mut f = llvm.LLVMGetNamedFunction(self.module, name);
+            if is_null(f) {
+                f = llvm.LLVMAddFunction(self.module, name, ty);
+            }
+            return llvm.LLVMBuildCall2(self.builder, ty, f, args.as_ptr(), u32(len(args)), "");
+        }
+    }
+
+    // true when the vec at address vec holds an item equal to value, one compare per item
+    func vec_contains(mut self, elem: int, vec: *u8, value: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            t1 = llvm.LLVMInt1TypeInContext(self.context);
+            zero = llvm.LLVMConstInt(t64, 0, 0);
+            parts = self.vec_parts(vec);
+
+            before = llvm.LLVMGetInsertBlock(bu);
+            looping = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "contains");
+            step = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "contains.next");
+            done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "contains.done");
+            llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), parts.length, zero, ""), done, looping);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, looping);
+            index = llvm.LLVMBuildPhi(bu, t64, "");
+            indices = one(index);
+            item_type = self.llvm_type(elem);
+            item = llvm.LLVMBuildLoad2(bu, item_type,
+                llvm.LLVMBuildGEP2(bu, self.llvm_type(elem), parts.ptr, indices.as_ptr(), 1, ""), "");
+            equal = self.compare(ir.Op.Eq, elem, item, value);
+            found = llvm.LLVMGetInsertBlock(bu);
+            llvm.LLVMBuildCondBr(bu, equal, done, step);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, step);
+            next = llvm.LLVMBuildAdd(bu, index, llvm.LLVMConstInt(t64, 1, 0), "");
+            llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), next, parts.length, ""), done, looping);
+
+            values = two(zero, next);
+            froms = two(before, step);
+            llvm.LLVMAddIncoming(index, values.as_ptr(), froms.as_ptr(), 2);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, done);
+            result = llvm.LLVMBuildPhi(bu, t1, "");
+            results = three(llvm.LLVMConstInt(t1, 0, 0), llvm.LLVMConstInt(t1, 1, 0), llvm.LLVMConstInt(t1, 0, 0));
+            result_from = three(before, found, step);
+            llvm.LLVMAddIncoming(result, results.as_ptr(), result_from.as_ptr(), 3);
+            return result;
+        }
+    }
+
+    // the vec ops, the runtime moves the bytes and the items are stored and loaded here
+    func emit_vec(mut self, at: ir.Instr, a: *u8, b: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            p = self.ptr_type();
+            void = self.void_type();
+            mut vec = self.elem(at.a.ty);
+            if at.op == ir.Op.VecFrom {
+                vec = at.dst.ty;
+            }
+            elem = self.elem(vec);
+            item = self.llvm_type(elem);
+            size = llvm.LLVMSizeOf(item);
+            file = self.source_name;
+            line = self.i32_const(at.line);
+            column = self.i32_const(at.column);
+            is_signed = llvm.LLVMConstInt(t64, u64(self.is_int_flag(at.b.ty)), 0);
+
+            if at.op == ir.Op.VecPush {
+                mut args = three(file, line, column);
+                args.push(a);
+                args.push(size);
+                llvm.LLVMBuildStore(bu, b, self.call_runtime("nili_vec_push", p, &args));
+                return self.nothing;
+            }
+            if at.op == ir.Op.VecPop {
+                slot = self.entry_alloca(item);
+                llvm.LLVMBuildStore(bu, llvm.LLVMConstNull(item), slot);
+                args = three(a, size, slot);
+                got = self.call_runtime("nili_vec_pop", t64, &args);
+
+                option = self.llvm_type(at.dst.ty);
+                mut some = llvm.LLVMBuildInsertValue(bu, llvm.LLVMGetPoison(option), llvm.LLVMConstInt(t64, 1, 0), 0, "");
+                some = llvm.LLVMBuildInsertValue(bu, some, llvm.LLVMBuildLoad2(bu, item, slot, ""), 1, "");
+                has = llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), got, llvm.LLVMConstInt(t64, 0, 0), "");
+                return llvm.LLVMBuildSelect(bu, has, some, llvm.LLVMConstNull(option), "");
+            }
+            if at.op == ir.Op.VecInsert {
+                value = self.operand(at.c);
+                mut args = three(file, line, column);
+                args.push(a);
+                args.push(size);
+                args.push(b);
+                args.push(is_signed);
+                llvm.LLVMBuildStore(bu, value, self.call_runtime("nili_vec_insert", p, &args));
+                return self.nothing;
+            }
+            if at.op == ir.Op.VecRemove {
+                slot = self.entry_alloca(item);
+                mut args = three(file, line, column);
+                args.push(a);
+                args.push(size);
+                args.push(b);
+                args.push(is_signed);
+                args.push(slot);
+                self.call_runtime("nili_vec_remove", void, &args);
+                return llvm.LLVMBuildLoad2(bu, item, slot, "");
+            }
+            if at.op == ir.Op.VecClear {
+                parts = self.vec_parts(a);
+                if self.owned(elem) {
+                    self.drop_items(elem, parts.ptr, parts.length);
+                }
+                llvm.LLVMBuildStore(bu, llvm.LLVMConstInt(t64, 0, 0), llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 1, ""));
+                return self.nothing;
+            }
+            if at.op == ir.Op.VecContains {
+                return self.vec_contains(elem, a, b);
+            }
+            if at.op == ir.Op.VecFrom || at.op == ir.Op.VecClone {
+                // from copies an array value, clone the items of another vec
+                mut data = self.nothing;
+                mut length = self.nothing;
+                if at.op == ir.Op.VecFrom {
+                    data = self.entry_alloca(llvm.LLVMTypeOf(a));
+                    llvm.LLVMBuildStore(bu, a, data);
+                    length = llvm.LLVMConstInt(t64, u64(self.l.s.types.infos[self.at(at.a.ty)].length), 0);
+                } else {
+                    parts = self.vec_parts(a);
+                    data = parts.ptr;
+                    length = parts.length;
+                }
+                result = self.entry_alloca(self.vec_type);
+                mut args = three(file, line, column);
+                args.push(result);
+                args.push(data);
+                args.push(length);
+                args.push(size);
+                self.call_runtime("nili_vec_copy", void, &args);
+                return llvm.LLVMBuildLoad2(bu, self.vec_type, result, "");
+            }
+            self.fail("not a vec op");
+            return self.nothing;
+        }
+    }
+
+    // the bytes the runtime hashes for a key: the text of a string, or the key itself in a stack slot
+    func key_bytes(mut self, key: int, value: *u8) -> Parts {
+        ikwid {
+            if key == type.STRING || key == type.STR {
+                p = llvm.LLVMBuildExtractValue(self.builder, value, 0, "");
+                n = llvm.LLVMBuildExtractValue(self.builder, value, 1, "");
+                return Parts { ptr: p, length: n };
+            }
+            data = self.entry_alloca(self.llvm_type(key));
+            llvm.LLVMBuildStore(self.builder, value, data);
+            return Parts { ptr: data, length: llvm.LLVMSizeOf(self.llvm_type(key)) };
+        }
+    }
+
+    // Some(value) or None from an entry pointer that may be null, the value is only read when it is there
+    func entry_option(mut self, entry: *u8, found: *u8, option: int, value: int) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            ty = self.llvm_type(option);
+            slot = self.entry_alloca(ty);
+            llvm.LLVMBuildStore(bu, llvm.LLVMConstNull(ty), slot);
+
+            some = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "map.some");
+            done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "map.done");
+            llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildIsNull(bu, found, ""), done, some);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, some);
+            value_type = self.llvm_type(value);
+            inside = llvm.LLVMBuildLoad2(bu, value_type, llvm.LLVMBuildStructGEP2(bu, entry, found, 2, ""), "");
+            made = llvm.LLVMBuildInsertValue(bu, llvm.LLVMGetPoison(ty), llvm.LLVMConstInt(t64, 1, 0), 0, "");
+            llvm.LLVMBuildStore(bu, llvm.LLVMBuildInsertValue(bu, made, inside, 1, ""), slot);
+            llvm.LLVMBuildBr(bu, done);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, done);
+            return llvm.LLVMBuildLoad2(bu, ty, slot, "");
+        }
+    }
+
+    // the map ops, the runtime finds the entries and the keys and values are stored and loaded here
+    func emit_map(mut self, at: ir.Instr, a: *u8, b: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            p = self.ptr_type();
+            map = self.elem(at.a.ty);
+            key = self.l.s.types.infos[self.at(map)].key;
+            value_type = self.l.s.types.infos[self.at(map)].elem;
+            entry = self.entry_type(map);
+            size = llvm.LLVMSizeOf(entry);
+            mut key_kind: u64 = 0;
+            if key == type.STRING {
+                key_kind = 1;
+            } else if key == type.STR {
+                key_kind = 2;
+            }
+            kind = llvm.LLVMConstInt(t64, key_kind, 0);
+            key_size = llvm.LLVMSizeOf(self.llvm_type(key));
+            file = self.source_name;
+            line = self.i32_const(at.line);
+            column = self.i32_const(at.column);
+
+            mut data = self.nothing;
+            mut length = self.nothing;
+            if at.b.kind != ir.OperandKind.NoOperand {
+                parts = self.key_bytes(key, b);
+                data = parts.ptr;
+                length = parts.length;
+            }
+
+            // a new key goes into a fresh entry, an old entry keeps its key and lets go of the new one and the old value
+            if at.op == ir.Op.MapInsert {
+                value = self.operand(at.c);
+                fresh = self.entry_alloca(t64);
+                mut args = three(file, line, column);
+                args.push(a);
+                args.push(size);
+                args.push(kind);
+                args.push(key_size);
+                args.push(data);
+                args.push(length);
+                args.push(fresh);
+                slot = self.call_runtime("nili_map_slot", p, &args);
+
+                put_key = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "map.new");
+                replace = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "map.old");
+                store = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "map.store");
+                is_fresh = llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), llvm.LLVMBuildLoad2(bu, t64, fresh, ""),
+                                              llvm.LLVMConstInt(t64, 0, 0), "");
+                llvm.LLVMBuildCondBr(bu, is_fresh, put_key, replace);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, put_key);
+                llvm.LLVMBuildStore(bu, b, llvm.LLVMBuildStructGEP2(bu, entry, slot, 1, ""));
+                llvm.LLVMBuildBr(bu, store);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, replace);
+                if self.owned(key) {
+                    spare = self.entry_alloca(self.llvm_type(key));
+                    llvm.LLVMBuildStore(bu, b, spare);
+                    self.call_drop(key, spare);
+                }
+                if self.owned(value_type) {
+                    self.call_drop(value_type, llvm.LLVMBuildStructGEP2(bu, entry, slot, 2, ""));
+                }
+                llvm.LLVMBuildBr(bu, store);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, store);
+                llvm.LLVMBuildStore(bu, value, llvm.LLVMBuildStructGEP2(bu, entry, slot, 2, ""));
+                return self.nothing;
+            }
+
+            if at.op == ir.Op.MapGet || at.op == ir.Op.MapContains || at.op == ir.Op.MapAt {
+                mut args = three(a, size, kind);
+                args.push(key_size);
+                args.push(data);
+                args.push(length);
+                found = self.call_runtime("nili_map_find", p, &args);
+                if at.op == ir.Op.MapContains {
+                    return llvm.LLVMBuildIsNotNull(bu, found, "");
+                }
+                if at.op == ir.Op.MapGet {
+                    return self.entry_option(entry, found, at.dst.ty, value_type);
+                }
+                self.emit_check(at, llvm.LLVMBuildIsNull(bu, found, ""), "key not found in map");
+                return llvm.LLVMBuildStructGEP2(self.builder, entry, found, 2, "");
+            }
+
+            // the removed entry lands in a zeroed slot, so dropping its key is fine even when nothing was there
+            if at.op == ir.Op.MapRemove {
+                slot = self.entry_alloca(entry);
+                llvm.LLVMBuildStore(bu, llvm.LLVMConstNull(entry), slot);
+                mut args = three(a, size, kind);
+                args.push(key_size);
+                args.push(data);
+                args.push(length);
+                args.push(slot);
+                got = self.call_runtime("nili_map_remove", t64, &args);
+                if self.owned(key) {
+                    self.call_drop(key, llvm.LLVMBuildStructGEP2(bu, entry, slot, 1, ""));
+                }
+
+                option = self.llvm_type(at.dst.ty);
+                inside_type = self.llvm_type(value_type);
+                inside = llvm.LLVMBuildLoad2(bu, inside_type, llvm.LLVMBuildStructGEP2(bu, entry, slot, 2, ""), "");
+                mut some = llvm.LLVMBuildInsertValue(bu, llvm.LLVMGetPoison(option), llvm.LLVMConstInt(t64, 1, 0), 0, "");
+                some = llvm.LLVMBuildInsertValue(bu, some, inside, 1, "");
+                has = llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), got, llvm.LLVMConstInt(t64, 0, 0), "");
+                return llvm.LLVMBuildSelect(bu, has, some, llvm.LLVMConstNull(option), "");
+            }
+
+            if at.op == ir.Op.MapKeys {
+                result = self.entry_alloca(self.vec_type);
+                mut args = three(file, line, column);
+                args.push(result);
+                args.push(a);
+                args.push(size);
+                args.push(kind);
+                args.push(key_size);
+                self.call_runtime("nili_map_keys", self.void_type(), &args);
+                return llvm.LLVMBuildLoad2(bu, self.vec_type, result, "");
+            }
+
+            if at.op == ir.Op.MapClear {
+                self.drop_map(map, a);
+                llvm.LLVMBuildStore(bu, llvm.LLVMConstNull(self.vec_type), a);
+                return self.nothing;
+            }
+            self.fail("not a map op");
+            return self.nothing;
+        }
+    }
+
+    // arrays and structs, item i goes to position i
+    func emit_aggregate(mut self, at: ir.Instr) -> *u8 {
+        ikwid {
+            mut whole = llvm.LLVMGetPoison(self.llvm_type(at.dst.ty));
+            for i in 0..at.arg_count {
+                item = self.operand(self.l.m.args[at.args + i]);
+                whole = llvm.LLVMBuildInsertValue(self.builder, whole, item, u32(i), "");
+            }
+            return whole;
+        }
+    }
+
+    // a loop stores the value into a stack array, so [0; 100000] does not become 100000 instructions
+    func emit_fill(mut self, at: ir.Instr, value: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            t64 = self.i64_type();
+            ty = self.llvm_type(at.dst.ty);
+            length = self.l.s.types.infos[self.at(at.dst.ty)].length;
+            if length == 0 {
+                return llvm.LLVMConstNull(ty);
+            }
+
+            buffer = self.entry_alloca(ty);
+            before = llvm.LLVMGetInsertBlock(bu);
+            looping = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "fill");
+            done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "filled");
+            llvm.LLVMBuildBr(bu, looping);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, looping);
+            counter = llvm.LLVMBuildPhi(bu, t64, "");
+            indices = two(llvm.LLVMConstInt(t64, 0, 0), counter);
+            llvm.LLVMBuildStore(bu, value, llvm.LLVMBuildGEP2(bu, ty, buffer, indices.as_ptr(), 2, ""));
+            next = llvm.LLVMBuildAdd(bu, counter, llvm.LLVMConstInt(t64, 1, 0), "");
+            llvm.LLVMBuildCondBr(bu,
+                llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), next, llvm.LLVMConstInt(t64, u64(length), 0), ""), done, looping);
+
+            values = two(llvm.LLVMConstInt(t64, 0, 0), next);
+            froms = two(before, looping);
+            llvm.LLVMAddIncoming(counter, values.as_ptr(), froms.as_ptr(), 2);
+
+            llvm.LLVMPositionBuilderAtEnd(bu, done);
+            return llvm.LLVMBuildLoad2(bu, ty, buffer, "");
+        }
+    }
+
+    // panics with message when failed is true, then goes on in a fresh block
+    func emit_check(mut self, at: ir.Instr, failed: *u8, message: str) {
+        ikwid {
+            panic_block = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "panic");
+            ok_block = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "ok");
+            llvm.LLVMBuildCondBr(self.builder, failed, panic_block, ok_block);
+
+            llvm.LLVMPositionBuilderAtEnd(self.builder, panic_block);
+            length = self.i64_const(len(message));
+            self.emit_panic(at, self.const_cstr(message), length);
+            llvm.LLVMBuildUnreachable(self.builder);
+
+            llvm.LLVMPositionBuilderAtEnd(self.builder, ok_block);
+        }
+    }
+
+    func call_intrinsic(mut self, name: str, types: &Vec[*u8], args: &Vec[*u8]) -> *u8 {
+        ikwid {
+            id = llvm.LLVMLookupIntrinsicID(name, u64(len(name)));
+            f = llvm.LLVMGetIntrinsicDeclaration(self.module, id, types.as_ptr(), u64(len(types)));
+            ty = llvm.LLVMIntrinsicGetType(self.context, id, types.as_ptr(), u64(len(types)));
+            return llvm.LLVMBuildCall2(self.builder, ty, f, args.as_ptr(), u32(len(args)), "");
+        }
+    }
+
+    // ints keep their low bits or extend by their sign, float -> int saturates and nan becomes 0, like rust's `as`
+    func convert(mut self, at: ir.Instr, from: int, to: int, value_in: *u8) -> *u8 {
+        ikwid {
+            bu = self.builder;
+            target = self.llvm_type(to);
+            mut from_signed = 0;
+            if type.is_signed(from) {
+                from_signed = 1;
+            }
+            if self.kind(from) == type.Kind.Ptr {
+                return llvm.LLVMBuildPtrToInt(bu, value_in, target, "");
+            }
+            if self.kind(to) == type.Kind.Ptr {
+                return llvm.LLVMBuildIntToPtr(bu, value_in, target, "");
+            }
+
+            // a char must be a unicode scalar, the unsigned compare also catches negative ints
+            if to == type.CHAR {
+                t64 = self.i64_type();
+                value = llvm.LLVMBuildIntCast2(bu, value_in, t64, i32(from_signed), "");
+                too_big = llvm.LLVMBuildICmp(bu, i32(llvm.INT_UGT), value, llvm.LLVMConstInt(t64, 1114111, 0), "");
+                offset = llvm.LLVMBuildSub(bu, value, llvm.LLVMConstInt(t64, 55296, 0), "");
+                surrogate = llvm.LLVMBuildICmp(bu, i32(llvm.INT_ULT), offset, llvm.LLVMConstInt(t64, 2048, 0), "");
+                self.emit_check(at, llvm.LLVMBuildOr(bu, too_big, surrogate, ""), "invalid char value");
+                return llvm.LLVMBuildTrunc(bu, value, target, "");
+            }
+
+            if type.is_float(to) {
+                if type.is_float(from) {
+                    return llvm.LLVMBuildFPCast(bu, value_in, target, "");
+                }
+                if from_signed == 1 {
+                    return llvm.LLVMBuildSIToFP(bu, value_in, target, "");
+                }
+                return llvm.LLVMBuildUIToFP(bu, value_in, target, "");
+            }
+
+            if type.is_float(from) {
+                types = two(target, self.llvm_type(from));
+                args = one(value_in);
+                if type.is_signed(to) {
+                    return self.call_intrinsic("llvm.fptosi.sat", &types, &args);
+                }
+                return self.call_intrinsic("llvm.fptoui.sat", &types, &args);
+            }
+            return llvm.LLVMBuildIntCast2(bu, value_in, target, i32(from_signed), "");
+        }
+    }
+
+    // print writes its arguments separated by spaces and ends the line, like one printf call.
+    // a freestanding build has the runtime core and nothing that needs an os
+    func needs_os(mut self, at: ir.Instr, what: str) -> bool {
+        self.place_error(at);
+        mut message = String.from(what);
+        message.push(" needs an os, which a freestanding build does not have");
+        return self.fail(message);
+    }
+
+    func emit_print(mut self, at: ir.Instr) -> bool {
+        ikwid {
+            if self.freestanding {
+                return self.needs_os(at, "print");
+            }
+            bu = self.builder;
+            mut args: Vec[*u8] = Vec.new();
+            args.push(self.nothing);
+            mut format = String.new();
+
+            for i in 0..at.arg_count {
+                o = self.l.m.args[at.args + i];
+                mut value = self.operand(o);
+                if i > 0 {
+                    format.push(" ");
+                }
+
+                // sized numbers print through their 64 bit kin
+                mut t = o.ty;
+                if type.is_float(t) && t != type.FLOAT {
+                    value = llvm.LLVMBuildFPExt(bu, value, self.llvm_type(type.FLOAT), "");
+                    t = type.FLOAT;
+                } else if type.is_integer(t) && type.bits(t) < 64 {
+                    mut signed = 0;
+                    if type.is_signed(t) {
+                        signed = 1;
+                    }
+                    value = llvm.LLVMBuildIntCast2(bu, value, self.llvm_type(type.INT), i32(signed), "");
+                    if type.is_signed(t) {
+                        t = type.INT;
+                    } else {
+                        t = type.UINT;
+                    }
+                }
+
+                if t == type.INT {
+                    format.push("%lld");
+                    args.push(value);
+                } else if t == type.UINT {
+                    format.push("%llu");
+                    args.push(value);
+                } else if t == type.FLOAT {
+                    format.push("%.*s");
+                    buffer = self.entry_alloca(llvm.LLVMArrayType2(llvm.LLVMInt8TypeInContext(self.context), 32));
+                    format_args = two(buffer, value);
+                    length = llvm.LLVMBuildCall2(bu, self.format_float_type, self.format_float_func,
+                                                 format_args.as_ptr(), 2, "");
+                    args.push(llvm.LLVMBuildTrunc(bu, length, self.i32_type(), ""));
+                    args.push(buffer);
+                } else if t == type.BOOL {
+                    format.push("%s");
+                    args.push(llvm.LLVMBuildSelect(bu, value, self.const_cstr("true"), self.const_cstr("false"), ""));
+                } else if t == type.STR || t == type.STRING {
+                    // shortcut: %.*s takes an int length, strings over 2gb get cut
+                    format.push("%.*s");
+                    length = llvm.LLVMBuildExtractValue(bu, value, 1, "");
+                    args.push(llvm.LLVMBuildTrunc(bu, length, self.i32_type(), ""));
+                    args.push(llvm.LLVMBuildExtractValue(bu, value, 0, ""));
+                } else if t == type.CHAR {
+                    format.push("%.*s");
+                    buffer = self.entry_alloca(llvm.LLVMArrayType2(llvm.LLVMInt8TypeInContext(self.context), 4));
+                    args.push(self.emit_utf8(value, buffer));
+                    args.push(buffer);
+                } else {
+                    mut message = String.from("printing ");
+                    message.push(self.l.s.types.name(o.ty));
+                    message.push(" is not supported yet");
+                    return self.fail(message);
+                }
+            }
+
+            format.push("\n");
+            args[0] = self.const_cstr(format);
+            llvm.LLVMBuildCall2(bu, self.printf_type, self.printf_func, args.as_ptr(), u32(len(args)), "");
+            return true;
+        }
+    }
+
+    // runtime functions take the position, then an out pointer for anything bigger than a number, then the
+    // arguments. text goes as ptr and len, because passing c structs by value depends on the platform
+    func emit_runtime(mut self, at: ir.Instr) -> bool {
+        ikwid {
+            // what the core has is declared by now, the rest is io
+            if self.freestanding && is_null(llvm.LLVMGetNamedFunction(self.module, at.runtime)) {
+                return self.needs_os(at, at.runtime.slice(5, len(at.runtime)));
+            }
+            bu = self.builder;
+            t64 = self.i64_type();
+            dst = at.dst.ty;
+            makes_string = dst != type.VOID && (dst == type.STRING || self.kind(dst) != type.Kind.Basic);
+
+            mut args = three(self.source_name, self.i32_const(at.line), self.i32_const(at.column));
+            mut out = self.nothing;
+            if makes_string {
+                out = self.entry_alloca(self.llvm_type(dst));
+                args.push(out);
+            }
+            for i in 0..at.arg_count {
+                o = self.l.m.args[at.args + i];
+                value = self.operand(o);
+                if o.ty == type.STR || o.ty == type.STRING {
+                    args.push(llvm.LLVMBuildExtractValue(bu, value, 0, ""));
+                    args.push(llvm.LLVMBuildExtractValue(bu, value, 1, ""));
+                } else if o.ty == type.BOOL {
+                    // c has no t1, so a bool goes as a whole number
+                    args.push(llvm.LLVMBuildZExt(bu, value, t64, ""));
+                } else {
+                    args.push(value);
+                }
+            }
+
+            mut types: Vec[*u8] = Vec.new();
+            for i in 0..len(args) {
+                types.push(llvm.LLVMTypeOf(args[i]));
+            }
+            returns = !makes_string && at.dst.ty != type.VOID;
+            mut result_type = self.void_type();
+            if returns {
+                result_type = t64;
+            }
+            ty = llvm.LLVMFunctionType(result_type, types.as_ptr(), u32(len(args)), 0);
+            mut f = llvm.LLVMGetNamedFunction(self.module, at.runtime);
+            if is_null(f) {
+                f = llvm.LLVMAddFunction(self.module, at.runtime, ty);
+            }
+            mut result = llvm.LLVMBuildCall2(bu, ty, f, args.as_ptr(), u32(len(args)), "");
+
+            // numbers come back as an t64
+            if makes_string {
+                result = llvm.LLVMBuildLoad2(bu, self.llvm_type(dst), out, "");
+            } else if dst == type.BOOL {
+                result = llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), result, llvm.LLVMConstInt(t64, 0, 0), "");
+            }
+            if at.dst.kind == ir.OperandKind.Temp {
+                self.temps[at.dst.index] = result;
+            }
+            return true;
+        }
+    }
+
+    // at&t syntax like gcc, side effects so it is never dropped or moved
+    func build_asm(mut self, bu: *u8, at: ir.Instr, args: &Vec[*u8]) -> *u8 {
+        ikwid {
+            code = decode(&self.l.m.texts[at.a.text]).bytes();
+            constraints = decode(&self.l.m.texts[at.b.text]).bytes();
+            mut params: Vec[*u8] = Vec.new();
+            for i in 0..len(args) {
+                params.push(llvm.LLVMTypeOf(args[i]));
+            }
+            mut result = self.void_type();
+            if at.dst.kind == ir.OperandKind.Temp {
+                result = self.llvm_type(at.dst.ty);
+            }
+            ty = llvm.LLVMFunctionType(result, params.as_ptr(), u32(len(args)), 0);
+            asm_value = llvm.LLVMGetInlineAsm(ty, code.as_ptr(), u64(len(code)), constraints.as_ptr(),
+                                              u64(len(constraints)), 1, 0, i32(llvm.DIALECT_ATT), 0);
+            return llvm.LLVMBuildCall2(bu, ty, asm_value, args.as_ptr(), u32(len(args)), "");
+        }
+    }
+
+    func emit_asm(mut self, at: ir.Instr) -> bool {
+        mut args: Vec[*u8] = Vec.new();
+        for i in 0..at.arg_count {
+            args.push(self.operand(self.l.m.args[at.args + i]));
+        }
+        result = self.build_asm(self.builder, at, &args);
+        if at.dst.kind == ir.OperandKind.Temp {
+            self.temps[at.dst.index] = result;
+        }
+        return true;
+    }
+
+    func emit_call(mut self, at: ir.Instr) -> bool {
+        ikwid {
+            bu = self.builder;
+            if at.is_builtin && at.builtin == ir.Builtin.Panic {
+                message = self.operand(self.l.m.args[at.args]);
+                self.emit_panic(at, llvm.LLVMBuildExtractValue(bu, message, 0, ""),
+                                llvm.LLVMBuildExtractValue(bu, message, 1, ""));
+                return true;
+            }
+            if at.is_builtin && at.builtin == ir.Builtin.Runtime {
+                return self.emit_runtime(at);
+            }
+            if at.is_builtin {
+                return self.emit_print(at);
+            }
+
+            // c wants a nul at the end of a str, so it gets a copy that is freed once the call returns
+            callee = at.target;
+            is_extern = self.l.m.funcs[callee].is_extern;
+            p = self.ptr_type();
+            mut args: Vec[*u8] = Vec.new();
+            for i in 0..at.arg_count {
+                o = self.l.m.args[at.args + i];
+                mut value = self.operand(o);
+                param = self.l.m.funcs[callee].params[i];
+                // a String lent to a str passes its text, ptr and len come first in both
+                if o.ty == type.STRING && param == type.STR {
+                    mut text = llvm.LLVMGetUndef(self.str_type);
+                    for part in 0..2 {
+                        text = llvm.LLVMBuildInsertValue(bu, text, llvm.LLVMBuildExtractValue(bu, value, u32(part), ""),
+                                                         u32(part), "");
+                    }
+                    value = text;
+                }
+                if is_extern && param == type.STR {
+                    mut parts = three(self.source_name, self.i32_const(at.line), self.i32_const(at.column));
+                    parts.push(llvm.LLVMBuildExtractValue(bu, value, 0, ""));
+                    parts.push(llvm.LLVMBuildExtractValue(bu, value, 1, ""));
+                    value = self.call_runtime("nili_c_text", p, &parts);
+                }
+                args.push(value);
+            }
+
+            result = llvm.LLVMBuildCall2(bu, self.func_types[callee], self.funcs[callee], args.as_ptr(),
+                                         u32(at.arg_count), "");
+            if is_extern {
+                for i in 0..at.arg_count {
+                    if self.l.m.funcs[callee].params[i] == type.STR {
+                        self.free(args[i]);
+                    }
+                }
+            }
+            if at.dst.kind == ir.OperandKind.Temp {
+                self.temps[at.dst.index] = result;
+            }
+            return true;
+        }
+    }
+
+    // align(n) only ever raises a variable above what its type needs
+    func raise_align(mut self, value: *u8, t: int, align: int) {
+        ikwid {
+            layout = llvm.LLVMGetModuleDataLayout(self.module);
+            if u32(align) > llvm.LLVMABIAlignmentOfType(layout, self.llvm_type(t)) {
+                llvm.LLVMSetAlignment(value, u32(align));
+            }
+        }
+    }
+
+    func is_unaligned(&self, o: ir.Operand) -> bool {
+        return o.kind == ir.OperandKind.Temp && self.unaligned[o.index];
+    }
+
+    func emit_instr(mut self, f: int, at: ir.Instr) -> bool {
+        ikwid {
+            bu = self.builder;
+            a = self.operand(at.a);
+            b = self.operand(at.b);
+            mut result = self.nothing;
+            op = at.op;
+
+            if op == ir.Op.Load {
+                result = llvm.LLVMBuildLoad2(bu, self.slot_type(f, at.slot), self.slot_ptr(at.slot), "");
+            } else if op == ir.Op.Store {
+                llvm.LLVMBuildStore(bu, a, self.slot_ptr(at.slot));
+            } else if op == ir.Op.Neg {
+                if type.is_float(at.a.ty) {
+                    result = llvm.LLVMBuildFNeg(bu, a, "");
+                } else {
+                    result = self.checked(at, "llvm.ssub.with.overflow", llvm.LLVMConstInt(llvm.LLVMTypeOf(a), 0, 0), a);
+                }
+            } else if op == ir.Op.Not {
+                result = llvm.LLVMBuildNot(bu, a, "");
+            } else if op == ir.Op.Convert {
+                result = self.convert(at, at.a.ty, at.dst.ty, a);
+            } else if op == ir.Op.Add || op == ir.Op.Sub || op == ir.Op.Mul || op == ir.Op.Div || op == ir.Op.Rem ||
+                      op == ir.Op.And || op == ir.Op.Or || op == ir.Op.Xor || op == ir.Op.Shl || op == ir.Op.Shr ||
+                      op == ir.Op.WrapAdd || op == ir.Op.WrapSub || op == ir.Op.WrapMul {
+                result = self.arithmetic(at, op, at.a.ty, a, b);
+            } else if op == ir.Op.Eq || op == ir.Op.Ne || op == ir.Op.Lt || op == ir.Op.Le || op == ir.Op.Gt ||
+                      op == ir.Op.Ge {
+                result = self.compare(op, at.a.ty, a, b);
+            } else if op == ir.Op.Addr {
+                result = self.slot_ptr(at.slot);
+            } else if op == ir.Op.Index {
+                result = self.emit_index(at, a, b);
+                self.unaligned[at.dst.index] = self.is_unaligned(at.a);
+            } else if op == ir.Op.Read {
+                result = llvm.LLVMBuildLoad2(bu, self.llvm_type(at.dst.ty), a, "");
+                if self.is_unaligned(at.a) {
+                    llvm.LLVMSetAlignment(result, 1);
+                }
+            } else if op == ir.Op.PtrRead {
+                // volatile so a device register is read and written each time the code says so
+                result = llvm.LLVMBuildLoad2(bu, self.llvm_type(at.dst.ty), a, "");
+                llvm.LLVMSetVolatile(result, 1);
+            } else if op == ir.Op.PtrWrite {
+                llvm.LLVMSetVolatile(llvm.LLVMBuildStore(bu, b, a), 1);
+            } else if op == ir.Op.PtrOffset {
+                // no inbounds, a raw address may point anywhere
+                elem = self.llvm_type(self.elem(at.a.ty));
+                indices = one(b);
+                result = llvm.LLVMBuildGEP2(bu, elem, a, indices.as_ptr(), 1, "");
+            } else if op == ir.Op.SizeOf {
+                result = llvm.LLVMSizeOf(self.llvm_type(at.a.ty));
+            } else if op == ir.Op.AlignOf {
+                result = llvm.LLVMAlignOf(self.llvm_type(at.a.ty));
+            } else if op == ir.Op.Asm {
+                return self.emit_asm(at);
+            } else if op == ir.Op.FuncAddr {
+                result = llvm.LLVMBuildPtrToInt(bu, self.funcs[at.target], self.i64_type(), "");
+            } else if op == ir.Op.Write {
+                store = llvm.LLVMBuildStore(bu, b, a);
+                if self.is_unaligned(at.a) {
+                    llvm.LLVMSetAlignment(store, 1);
+                }
+            } else if op == ir.Op.Field {
+                owner = self.elem(at.a.ty);
+                result = llvm.LLVMBuildStructGEP2(bu, self.llvm_type(owner), a, u32(at.b.bits), "");
+                self.unaligned[at.dst.index] = self.is_unaligned(at.a) ||
+                                               self.l.s.types.infos[self.at(owner)].is_packed;
+            } else if op == ir.Op.Array || op == ir.Op.Struct {
+                result = self.emit_aggregate(at);
+            } else if op == ir.Op.Fill {
+                result = self.emit_fill(at, a);
+            } else if op == ir.Op.Slice {
+                c = self.operand(at.c);
+                result = self.emit_slice(at, a, b, c);
+            } else if op == ir.Op.Len {
+                result = llvm.LLVMBuildExtractValue(bu, a, 1, "");
+            } else if op == ir.Op.Box {
+                result = self.emit_box(at, a);
+            } else if op == ir.Op.Drop {
+                self.call_drop(self.elem(at.a.ty), a);
+            } else if op == ir.Op.VecPush || op == ir.Op.VecPop || op == ir.Op.VecInsert || op == ir.Op.VecRemove ||
+                      op == ir.Op.VecClear || op == ir.Op.VecContains || op == ir.Op.VecFrom || op == ir.Op.VecClone {
+                result = self.emit_vec(at, a, b);
+            } else if op == ir.Op.VecPtr {
+                // a Vec, a String and a str all start with their pointer
+                result = self.vec_parts(a).ptr;
+            } else if op == ir.Op.MapInsert || op == ir.Op.MapGet || op == ir.Op.MapContains || op == ir.Op.MapRemove ||
+                      op == ir.Op.MapKeys || op == ir.Op.MapClear || op == ir.Op.MapAt {
+                result = self.emit_map(at, a, b);
+            } else if op == ir.Op.Call {
+                return self.emit_call(at);
+            } else if op == ir.Op.Ret {
+                if !is_null(a) {
+                    llvm.LLVMBuildRet(bu, a);
+                } else {
+                    llvm.LLVMBuildRetVoid(bu);
+                }
+            } else if op == ir.Op.Jmp {
+                llvm.LLVMBuildBr(bu, self.blocks[at.then_block]);
+            } else if op == ir.Op.Br {
+                llvm.LLVMBuildCondBr(bu, a, self.blocks[at.then_block], self.blocks[at.else_block]);
+            } else if op == ir.Op.Unreachable {
+                llvm.LLVMBuildUnreachable(bu);
+            }
+
+            if at.dst.kind == ir.OperandKind.Temp {
+                self.temps[at.dst.index] = result;
+            }
+            return true;
+        }
+    }
+
+    func emit_func(mut self, index: int) -> bool {
+        ikwid {
+            self.cur = self.funcs[index];
+            self.slots.clear();
+            self.temps.clear();
+            self.unaligned.clear();
+            self.blocks.clear();
+            for i in 0..self.l.m.funcs[index].temp_count {
+                self.temps.push(self.nothing);
+                self.unaligned.push(false);
+            }
+
+            block_count = len(self.l.m.funcs[index].blocks);
+            for b in 0..block_count {
+                self.blocks.push(llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, ""));
+            }
+
+            // every slot is an alloca in the entry block so mem2reg can turn them into registers
+            if block_count > 0 {
+                llvm.LLVMPositionBuilderAtEnd(self.builder, self.blocks[0]);
+                for s in 0..len(self.l.m.funcs[index].slots) {
+                    t = self.l.m.funcs[index].slots[s].ty;
+                    slot = llvm.LLVMBuildAlloca(self.builder, self.llvm_type(t), "");
+                    self.slots.push(slot);
+                    self.raise_align(slot, t, self.l.m.funcs[index].slots[s].align);
+                }
+            }
+
+            for b in 0..block_count {
+                llvm.LLVMPositionBuilderAtEnd(self.builder, self.blocks[b]);
+                for i in 0..len(self.l.m.funcs[index].blocks[b].instrs) {
+                    if !self.emit_instr(index, self.l.m.funcs[index].blocks[b].instrs[i]) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
+    // c callers widen small numbers and bools, and callees may count on it
+    func c_extensions(mut self, f: *u8, index: int) {
+        ikwid {
+            sign = llvm.LLVMGetEnumAttributeKindForName("signext", 7);
+            zero = llvm.LLVMGetEnumAttributeKindForName("zeroext", 7);
+            count = len(self.l.m.funcs[index].params);
+            for p in 0..count + 1 {
+                // index 0 is the return value, params start at 1
+                mut t = self.l.m.funcs[index].return_type;
+                if p > 0 {
+                    t = self.l.m.funcs[index].params[p - 1];
+                }
+                small = t == type.BOOL || (type.is_integer(t) && type.bits(t) < 32);
+                if small {
+                    mut kind = zero;
+                    if type.is_signed(t) {
+                        kind = sign;
+                    }
+                    llvm.LLVMAddAttributeAtIndex(f, u32(p), llvm.LLVMCreateEnumAttribute(self.context, kind, 0));
+                }
+            }
+        }
+    }
+
+    func declare_funcs(mut self) -> bool {
+        ikwid {
+            for i in 0..len(self.l.m.funcs) {
+                is_extern = self.l.m.funcs[i].is_extern;
+                mut params: Vec[*u8] = Vec.new();
+                count = len(self.l.m.funcs[i].params);
+                for p in 0..count {
+                    t = self.l.m.funcs[i].params[p];
+                    if is_extern && t == type.STR {
+                        params.push(self.ptr_type());
+                    } else {
+                        params.push(self.llvm_type(t));
+                    }
+                }
+                ret = self.llvm_type(self.l.m.funcs[i].return_type);
+                ty = llvm.LLVMFunctionType(ret, params.as_ptr(), u32(count), 0);
+                self.func_types.push(ty);
+
+                name = self.l.m.funcs[i].name.clone();
+                if is_extern || self.l.m.funcs[i].is_export {
+                    // two externs of the same c function share one declaration
+                    mut f = llvm.LLVMGetNamedFunction(self.module, name);
+                    if is_null(f) {
+                        f = llvm.LLVMAddFunction(self.module, name, ty);
+                    }
+                    self.funcs.push(f);
+                    self.c_extensions(f, i);
+                } else {
+                    f = llvm.LLVMAddFunction(self.module, name_of("nili.", &name), ty);
+                    llvm.LLVMSetLinkage(f, i32(llvm.INTERNAL_LINKAGE));
+                    self.funcs.push(f);
+                }
+            }
+
+            for i in 0..len(self.l.m.globals) {
+                t = self.l.m.globals[i].ty;
+                ty = self.llvm_type(t);
+                global = llvm.LLVMAddGlobal(self.module, ty, name_of("nili.", &self.l.m.globals[i].name));
+                llvm.LLVMSetInitializer(global, llvm.LLVMConstNull(ty));
+                llvm.LLVMSetLinkage(global, i32(llvm.INTERNAL_LINKAGE));
+                self.globals.push(global);
+                self.raise_align(global, t, self.l.m.globals[i].align);
+            }
+            return true;
+        }
+    }
+
+    // the c main runs .init first, then the nili main, and turns its result into the exit code
+    func emit_entry(mut self) -> bool {
+        ikwid {
+            count = len(self.l.m.funcs);
+            mut main_index = count;
+            mut init_index = count;
+            for i in 0..count {
+                if self.l.m.funcs[i].is_init {
+                    init_index = i;
+                } else if self.l.m.funcs[i].name == "main" {
+                    main_index = i;
+                }
+            }
+            if main_index == count {
+                return self.fail("missing func main");
+            }
+            ret = self.l.m.funcs[main_index].return_type;
+            if len(self.l.m.funcs[main_index].params) != 0 || (ret != type.VOID && ret != type.INT) {
+                return self.fail("main must take no parameters and return int or nothing");
+            }
+
+            t32 = self.i32_type();
+            params = two(t32, self.ptr_type());
+            entry = llvm.LLVMAddFunction(self.module, "main", llvm.LLVMFunctionType(t32, params.as_ptr(), 2, 0));
+            llvm.LLVMPositionBuilderAtEnd(self.builder, llvm.LLVMAppendBasicBlockInContext(self.context, entry, ""));
+
+            // arg() reads them later
+            set_args_type = llvm.LLVMFunctionType(self.void_type(), params.as_ptr(), 2, 0);
+            set_args = llvm.LLVMAddFunction(self.module, "nili_set_args", set_args_type);
+            args = two(llvm.LLVMGetParam(entry, 0), llvm.LLVMGetParam(entry, 1));
+            llvm.LLVMBuildCall2(self.builder, set_args_type, set_args, args.as_ptr(), 2, "");
+
+            none: Vec[*u8] = Vec.new();
+            if init_index != count {
+                llvm.LLVMBuildCall2(self.builder, self.func_types[init_index], self.funcs[init_index], none.as_ptr(), 0, "");
+            }
+            result = llvm.LLVMBuildCall2(self.builder, self.func_types[main_index], self.funcs[main_index],
+                                         none.as_ptr(), 0, "");
+
+            // exit codes are one byte, so 256 would silently become 0
+            if ret == type.INT {
+                mut where = ir.instr(ir.Op.Ret);
+                where.line = self.l.m.funcs[main_index].line;
+                where.column = self.l.m.funcs[main_index].column;
+                self.cur = entry;
+                too_big = llvm.LLVMBuildICmp(self.builder, i32(llvm.INT_UGT), result, self.i64_const(255), "");
+                self.emit_check(where, too_big, "main returned an exit code outside 0..255");
+                llvm.LLVMBuildRet(self.builder, llvm.LLVMBuildTrunc(self.builder, result, t32, ""));
+            } else {
+                llvm.LLVMBuildRet(self.builder, llvm.LLVMConstInt(t32, 0, 0));
+            }
+            return true;
+        }
+    }
+
+    // with no runtime, every panic goes to the program's own ikwid func panic(message: str), and stays there
+    // if it ever returns
+    func emit_panics(mut self) -> bool {
+        ikwid {
+            count = len(self.l.m.funcs);
+            mut user = count;
+            for i in 0..count {
+                if self.l.m.funcs[i].name == "panic" && !self.l.m.funcs[i].is_extern &&
+                   len(self.l.m.funcs[i].params) == 1 && self.l.m.funcs[i].params[0] == type.STR {
+                    user = i;
+                }
+            }
+            if user == count {
+                return self.fail("a freestanding build needs an ikwid func panic(message: str) for things that go wrong");
+            }
+
+            panics = three(self.panic_func, self.panic_index_func, self.panic_slice_func);
+            for p in 0..3 {
+                llvm.LLVMSetLinkage(panics[p], i32(llvm.INTERNAL_LINKAGE));
+                llvm.LLVMPositionBuilderAtEnd(self.builder, llvm.LLVMAppendBasicBlockInContext(self.context, panics[p], ""));
+                mut message = self.nothing;
+                if p == 0 {
+                    message = llvm.LLVMGetUndef(self.str_type);
+                    message = llvm.LLVMBuildInsertValue(self.builder, message, llvm.LLVMGetParam(panics[p], 3), 0, "");
+                    message = llvm.LLVMBuildInsertValue(self.builder, message, llvm.LLVMGetParam(panics[p], 4), 1, "");
+                } else if p == 1 {
+                    bytes = "index out of bounds".bytes();
+                    message = self.const_str(&bytes);
+                } else {
+                    bytes = "slice out of bounds".bytes();
+                    message = self.const_str(&bytes);
+                }
+                args = one(message);
+                llvm.LLVMBuildCall2(self.builder, self.func_types[user], self.funcs[user], args.as_ptr(), 1, "");
+                stay = llvm.LLVMAppendBasicBlockInContext(self.context, panics[p], "");
+                llvm.LLVMBuildBr(self.builder, stay);
+                llvm.LLVMPositionBuilderAtEnd(self.builder, stay);
+                llvm.LLVMBuildBr(self.builder, stay);
+            }
+            return true;
+        }
+    }
+
+    // .init goes where the linker collects constructors, the optimizer then folds the values it can work out
+    // into the globals themselves
+    func add_init(mut self) {
+        ikwid {
+            for i in 0..len(self.l.m.funcs) {
+                if !self.l.m.funcs[i].is_init {
+                    continue;
+                }
+                p = self.ptr_type();
+                t32 = self.i32_type();
+                fields = three(t32, p, p);
+                entry = llvm.LLVMStructTypeInContext(self.context, fields.as_ptr(), 3, 0);
+                values = three(llvm.LLVMConstInt(t32, 65535, 0), self.funcs[i], llvm.LLVMConstNull(p));
+                first = one(llvm.LLVMConstNamedStruct(entry, values.as_ptr(), 3));
+                ctors = llvm.LLVMAddGlobal(self.module, llvm.LLVMArrayType2(entry, 1), "llvm.global_ctors");
+                llvm.LLVMSetInitializer(ctors, llvm.LLVMConstArray2(entry, first.as_ptr(), 1));
+                llvm.LLVMSetLinkage(ctors, i32(llvm.APPENDING_LINKAGE));
+            }
+        }
+    }
+
+    // whatever is still only declared and named like the runtime has nothing to link against
+    func no_runtime_left(mut self) -> bool {
+        ikwid {
+            mut f = llvm.LLVMGetFirstFunction(self.module);
+            while !is_null(f) {
+                mut length: Vec[u64] = Vec.new();
+                length.push(0);
+                name = from_c(llvm.LLVMGetValueName2(f, length.as_ptr()));
+                runtime = (len(name) > 5 && name.slice(0, 5) == "nili_") || name == "printf";
+                // only a guard, the calls that need an os were already reported where they are
+                if runtime && llvm.LLVMIsDeclaration(f) != 0 && !is_null(llvm.LLVMGetFirstUse(f)) {
+                    mut message = String.from("this program needs ");
+                    message.push(name);
+                    message.push(" from the runtime, which a freestanding build does not have; ");
+                    message.push("String, Vec, Map, print and the io builtins need it");
+                    return self.fail(message);
+                }
+                f = llvm.LLVMGetNextFunction(f);
+            }
+            return true;
+        }
+    }
+
+    func named_struct(mut self, name: str, fields: &Vec[*u8]) -> *u8 {
+        ikwid {
+            ty = llvm.LLVMStructCreateNamed(self.context, name);
+            llvm.LLVMStructSetBody(ty, fields.as_ptr(), u32(len(fields)), 0);
+            return ty;
+        }
+    }
+
+    func noreturn(mut self, f: *u8) {
+        ikwid {
+            kind = llvm.LLVMGetEnumAttributeKindForName("noreturn", 8);
+            llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, llvm.LLVMCreateEnumAttribute(self.context, kind, 0));
+        }
+    }
+
+    func build(mut self) -> bool {
+        ikwid {
+            c = self.context;
+            p = self.ptr_type();
+            t32 = self.i32_type();
+            t64 = self.i64_type();
+            void = self.void_type();
+
+            str_fields = two(p, t64);
+            self.str_type = self.named_struct("str", &str_fields);
+            self.slice_type = self.named_struct("slice", &str_fields);
+            // ptr and len come first like in str, so code that reads text takes either
+            string_fields = three(p, t64, t64);
+            self.string_type = self.named_struct("String", &string_fields);
+            self.vec_type = self.named_struct("Vec", &string_fields);
+
+            printf_params = one(p);
+            self.printf_type = llvm.LLVMFunctionType(t32, printf_params.as_ptr(), 1, 1);
+            self.printf_func = llvm.LLVMAddFunction(self.module, "printf", self.printf_type);
+
+            memcmp_params = three(p, p, t64);
+            self.memcmp_type = llvm.LLVMFunctionType(t32, memcmp_params.as_ptr(), 3, 0);
+            self.memcmp_func = llvm.LLVMAddFunction(self.module, "memcmp", self.memcmp_type);
+
+            format_params = two(p, llvm.LLVMDoubleTypeInContext(c));
+            self.format_float_type = llvm.LLVMFunctionType(t64, format_params.as_ptr(), 2, 0);
+            self.format_float_func = llvm.LLVMAddFunction(self.module, "nili_format_float", self.format_float_type);
+
+            malloc_params = one(t64);
+            self.malloc_type = llvm.LLVMFunctionType(p, malloc_params.as_ptr(), 1, 0);
+            self.malloc_func = llvm.LLVMAddFunction(self.module, "malloc", self.malloc_type);
+            free_params = one(p);
+            self.free_type = llvm.LLVMFunctionType(void, free_params.as_ptr(), 1, 0);
+            self.free_func = llvm.LLVMAddFunction(self.module, "free", self.free_type);
+
+            mut panic_params = three(p, t32, t32);
+            panic_params.push(p);
+            panic_params.push(t64);
+            self.panic_type = llvm.LLVMFunctionType(void, panic_params.as_ptr(), 5, 0);
+            self.panic_func = llvm.LLVMAddFunction(self.module, "nili_panic", self.panic_type);
+            self.noreturn(self.panic_func);
+            self.source_name = self.const_cstr(self.source);
+
+            mut index_params = three(p, t32, t32);
+            index_params.push(t64);
+            index_params.push(t32);
+            index_params.push(t64);
+            self.panic_index_type = llvm.LLVMFunctionType(void, index_params.as_ptr(), 6, 0);
+            self.panic_index_func = llvm.LLVMAddFunction(self.module, "nili_panic_index", self.panic_index_type);
+            self.noreturn(self.panic_index_func);
+
+            mut slice_params = three(p, t32, t32);
+            slice_params.push(t64);
+            slice_params.push(t32);
+            slice_params.push(t64);
+            slice_params.push(t32);
+            slice_params.push(t64);
+            self.panic_slice_type = llvm.LLVMFunctionType(void, slice_params.as_ptr(), 8, 0);
+            self.panic_slice_func = llvm.LLVMAddFunction(self.module, "nili_panic_slice", self.panic_slice_type);
+            self.noreturn(self.panic_slice_func);
+
+            if !self.declare_funcs() {
+                return false;
+            }
+            for i in 0..len(self.l.m.funcs) {
+                if !self.l.m.funcs[i].is_extern && !self.emit_func(i) {
+                    return false;
+                }
+                if self.failed() {
+                    return false;
+                }
+            }
+
+            if self.freestanding {
+                if !self.emit_panics() || !self.no_runtime_left() {
+                    return false;
+                }
+                self.add_init();
+            } else if !self.emit_entry() {
+                return false;
+            }
+
+            mut message: Vec[*u8] = Vec.new();
+            message.push(self.nothing);
+            broken = llvm.LLVMVerifyModule(self.module, i32(llvm.RETURN_STATUS_ACTION), message.as_ptr());
+            if broken != 0 {
+                mut text = String.from("llvm verify failed: ");
+                text.push(from_c(message[0]));
+                llvm.LLVMDisposeMessage(message[0]);
+                return self.fail(text);
+            }
+            llvm.LLVMDisposeMessage(message[0]);
+            return true;
+        }
+    }
+
+    // the module as llvm prints it, after build worked
+    func text(&self) -> String {
+        ikwid {
+            raw = llvm.LLVMPrintModuleToString(self.module);
+            out = from_c(raw);
+            llvm.LLVMDisposeMessage(raw);
+            return out;
+        }
+    }
+}

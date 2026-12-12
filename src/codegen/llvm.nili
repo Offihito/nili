@@ -1,20 +1,168 @@
-// the llvm c api, opaque llvm handles are *u8
+// the llvm c api, opaque llvm handles are *u8. LLVMBool is i32, unsigned is u32, size_t and uint64_t are u64.
+// names go as str, which the call copies into a c string. bytes that may hold a zero go as *u8 and a length
+
+// llvm-c/Core.h enums
+pub EXTERNAL_LINKAGE = 0;
+pub APPENDING_LINKAGE = 7;
+pub INTERNAL_LINKAGE = 8;
+pub PRIVATE_LINKAGE = 9;
+pub GLOBAL_UNNAMED_ADDR = 2;
+pub INT_EQ = 32;
+pub INT_NE = 33;
+pub INT_UGT = 34;
+pub INT_UGE = 35;
+pub INT_ULT = 36;
+pub INT_ULE = 37;
+pub INT_SGT = 38;
+pub INT_SGE = 39;
+pub INT_SLT = 40;
+pub INT_SLE = 41;
+pub REAL_OEQ = 1;
+pub REAL_OGT = 2;
+pub REAL_OGE = 3;
+pub REAL_OLT = 4;
+pub REAL_OLE = 5;
+pub REAL_UNE = 14;
+// llvm-c/Analysis.h
+pub RETURN_STATUS_ACTION = 2;
+pub FUNCTION_INDEX: u32 = 4294967295;
+pub DIALECT_ATT = 0;
+// llvm-c/TargetMachine.h
+pub CODEGEN_LEVEL_DEFAULT = 2;
+pub RELOC_PIC = 2;
+pub CODE_MODEL_DEFAULT = 0;
+pub OBJECT_FILE = 1;
+pub DS_ERROR = 0;
+
 pub extern func LLVMContextCreate() -> *u8;
 pub extern func LLVMContextDispose(context: *u8);
 pub extern func LLVMModuleCreateWithNameInContext(name: str, context: *u8) -> *u8;
 pub extern func LLVMDisposeModule(module: *u8);
-pub extern func LLVMInt32TypeInContext(context: *u8) -> *u8;
-pub extern func LLVMFunctionType(ret: *u8, params: **u8, count: u32, vararg: i32) -> *u8;
-pub extern func LLVMAddFunction(module: *u8, name: str, type: *u8) -> *u8;
-pub extern func LLVMGetParam(function: *u8, index: u32) -> *u8;
-pub extern func LLVMAppendBasicBlockInContext(context: *u8, function: *u8, name: str) -> *u8;
 pub extern func LLVMCreateBuilderInContext(context: *u8) -> *u8;
 pub extern func LLVMDisposeBuilder(builder: *u8);
-pub extern func LLVMPositionBuilderAtEnd(builder: *u8, block: *u8);
-pub extern func LLVMBuildAdd(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
-pub extern func LLVMBuildRet(builder: *u8, value: *u8) -> *u8;
-pub extern func LLVMBuildCall2(builder: *u8, type: *u8, function: *u8, args: **u8, count: u32, name: str) -> *u8;
-pub extern func LLVMConstInt(type: *u8, value: u64, sign_extend: i32) -> *u8;
-pub extern func LLVMVerifyModule(module: *u8, action: i32, message: **u8) -> i32;
 pub extern func LLVMPrintModuleToString(module: *u8) -> *u8;
 pub extern func LLVMDisposeMessage(message: *u8);
+pub extern func LLVMCreateMessage(message: str) -> *u8;
+pub extern func LLVMVerifyModule(module: *u8, action: i32, message: **u8) -> i32;
+
+// types
+pub extern func LLVMInt1TypeInContext(context: *u8) -> *u8;
+pub extern func LLVMInt8TypeInContext(context: *u8) -> *u8;
+pub extern func LLVMInt16TypeInContext(context: *u8) -> *u8;
+pub extern func LLVMInt32TypeInContext(context: *u8) -> *u8;
+pub extern func LLVMInt64TypeInContext(context: *u8) -> *u8;
+pub extern func LLVMFloatTypeInContext(context: *u8) -> *u8;
+pub extern func LLVMDoubleTypeInContext(context: *u8) -> *u8;
+pub extern func LLVMVoidTypeInContext(context: *u8) -> *u8;
+pub extern func LLVMPointerTypeInContext(context: *u8, space: u32) -> *u8;
+pub extern func LLVMArrayType2(elem: *u8, count: u64) -> *u8;
+pub extern func LLVMStructCreateNamed(context: *u8, name: str) -> *u8;
+pub extern func LLVMGetTypeByName2(context: *u8, name: str) -> *u8;
+pub extern func LLVMStructSetBody(ty: *u8, fields: **u8, count: u32, packed: i32);
+pub extern func LLVMStructTypeInContext(context: *u8, fields: **u8, count: u32, packed: i32) -> *u8;
+pub extern func LLVMFunctionType(ret: *u8, params: **u8, count: u32, vararg: i32) -> *u8;
+pub extern func LLVMTypeOf(value: *u8) -> *u8;
+pub extern func LLVMGlobalGetValueType(global: *u8) -> *u8;
+pub extern func LLVMGetArrayLength2(ty: *u8) -> u64;
+pub extern func LLVMLookupIntrinsicID(name: str, length: u64) -> u32;
+pub extern func LLVMGetIntrinsicDeclaration(module: *u8, id: u32, types: **u8, count: u64) -> *u8;
+pub extern func LLVMIntrinsicGetType(context: *u8, id: u32, types: **u8, count: u64) -> *u8;
+
+// constants and globals
+pub extern func LLVMConstInt(ty: *u8, value: u64, sign_extend: i32) -> *u8;
+pub extern func LLVMConstReal(ty: *u8, value: float) -> *u8;
+pub extern func LLVMConstNull(ty: *u8) -> *u8;
+pub extern func LLVMConstAllOnes(ty: *u8) -> *u8;
+pub extern func LLVMConstStringInContext2(context: *u8, bytes: *u8, length: u64, no_nul: i32) -> *u8;
+pub extern func LLVMConstNamedStruct(ty: *u8, values: **u8, count: u32) -> *u8;
+pub extern func LLVMConstArray2(ty: *u8, values: **u8, count: u64) -> *u8;
+pub extern func LLVMGetPoison(ty: *u8) -> *u8;
+pub extern func LLVMGetUndef(ty: *u8) -> *u8;
+pub extern func LLVMSizeOf(ty: *u8) -> *u8;
+pub extern func LLVMAlignOf(ty: *u8) -> *u8;
+pub extern func LLVMAddGlobal(module: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMGetNamedGlobal(module: *u8, name: str) -> *u8;
+pub extern func LLVMSetInitializer(global: *u8, value: *u8);
+pub extern func LLVMSetGlobalConstant(global: *u8, constant: i32);
+pub extern func LLVMSetLinkage(global: *u8, linkage: i32);
+pub extern func LLVMSetUnnamedAddress(global: *u8, kind: i32);
+pub extern func LLVMSetAlignment(value: *u8, bytes: u32);
+pub extern func LLVMSetVolatile(value: *u8, volatile: i32);
+pub extern func LLVMGetModuleDataLayout(module: *u8) -> *u8;
+pub extern func LLVMABIAlignmentOfType(layout: *u8, ty: *u8) -> u32;
+
+// functions and attributes
+pub extern func LLVMAddFunction(module: *u8, name: str, ty: *u8) -> *u8;
+pub extern func LLVMGetNamedFunction(module: *u8, name: str) -> *u8;
+pub extern func LLVMGetParam(function: *u8, index: u32) -> *u8;
+pub extern func LLVMGetFirstFunction(module: *u8) -> *u8;
+pub extern func LLVMGetNextFunction(function: *u8) -> *u8;
+pub extern func LLVMIsDeclaration(global: *u8) -> i32;
+pub extern func LLVMGetFirstUse(value: *u8) -> *u8;
+pub extern func LLVMGetValueName2(value: *u8, length: *u64) -> *u8;
+pub extern func LLVMGetEnumAttributeKindForName(name: str, length: u64) -> u32;
+pub extern func LLVMCreateEnumAttribute(context: *u8, kind: u32, value: u64) -> *u8;
+pub extern func LLVMCreateStringAttribute(context: *u8, key: str, key_length: u32, value: str, value_length: u32) -> *u8;
+pub extern func LLVMAddAttributeAtIndex(function: *u8, index: u32, attribute: *u8);
+pub extern func LLVMGetInlineAsm(ty: *u8, code: *u8, code_length: u64, constraints: *u8, constraints_length: u64,
+                                 side_effects: i32, align_stack: i32, dialect: i32, can_throw: i32) -> *u8;
+
+// blocks and the builder
+pub extern func LLVMAppendBasicBlockInContext(context: *u8, function: *u8, name: str) -> *u8;
+pub extern func LLVMGetEntryBasicBlock(function: *u8) -> *u8;
+pub extern func LLVMGetFirstInstruction(block: *u8) -> *u8;
+pub extern func LLVMGetInsertBlock(builder: *u8) -> *u8;
+pub extern func LLVMGetInstructionParent(instruction: *u8) -> *u8;
+pub extern func LLVMPositionBuilderAtEnd(builder: *u8, block: *u8);
+pub extern func LLVMPositionBuilderBefore(builder: *u8, instruction: *u8);
+pub extern func LLVMAddIncoming(phi: *u8, values: **u8, blocks: **u8, count: u32);
+
+pub extern func LLVMBuildAlloca(builder: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildLoad2(builder: *u8, ty: *u8, ptr: *u8, name: str) -> *u8;
+pub extern func LLVMBuildStore(builder: *u8, value: *u8, ptr: *u8) -> *u8;
+pub extern func LLVMBuildGEP2(builder: *u8, ty: *u8, ptr: *u8, indices: **u8, count: u32, name: str) -> *u8;
+pub extern func LLVMBuildStructGEP2(builder: *u8, ty: *u8, ptr: *u8, index: u32, name: str) -> *u8;
+pub extern func LLVMBuildExtractValue(builder: *u8, aggregate: *u8, index: u32, name: str) -> *u8;
+pub extern func LLVMBuildInsertValue(builder: *u8, aggregate: *u8, value: *u8, index: u32, name: str) -> *u8;
+pub extern func LLVMBuildICmp(builder: *u8, predicate: i32, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFCmp(builder: *u8, predicate: i32, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildSelect(builder: *u8, cond: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildCall2(builder: *u8, ty: *u8, function: *u8, args: **u8, count: u32, name: str) -> *u8;
+pub extern func LLVMBuildPhi(builder: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildAdd(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildSub(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildMul(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildSDiv(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildUDiv(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildSRem(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildURem(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildAnd(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildOr(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildXor(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildShl(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildAShr(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildLShr(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFAdd(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFSub(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFMul(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFDiv(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFRem(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFNeg(builder: *u8, a: *u8, name: str) -> *u8;
+pub extern func LLVMBuildNot(builder: *u8, a: *u8, name: str) -> *u8;
+pub extern func LLVMBuildSExt(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildZExt(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildTrunc(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildIntCast2(builder: *u8, value: *u8, ty: *u8, is_signed: i32, name: str) -> *u8;
+pub extern func LLVMBuildFPExt(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildFPCast(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildSIToFP(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildUIToFP(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildPtrToInt(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildIntToPtr(builder: *u8, value: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildIsNull(builder: *u8, value: *u8, name: str) -> *u8;
+pub extern func LLVMBuildIsNotNull(builder: *u8, value: *u8, name: str) -> *u8;
+pub extern func LLVMBuildBr(builder: *u8, block: *u8) -> *u8;
+pub extern func LLVMBuildCondBr(builder: *u8, cond: *u8, then_block: *u8, else_block: *u8) -> *u8;
+pub extern func LLVMBuildRet(builder: *u8, value: *u8) -> *u8;
+pub extern func LLVMBuildRetVoid(builder: *u8) -> *u8;
+pub extern func LLVMBuildUnreachable(builder: *u8) -> *u8;
