@@ -479,7 +479,7 @@ impl Lowerer {
         global = self.scope_depth == 0;
         text = self.s.tree.toks[name].text.clone();
         v = self.version(global, text);
-        slot = ir.Slot { name: text, version: v, ty: t, align: 0 };
+        slot = ir.Slot { name: text, version: v, ty: t, align: 0, is_extern: false, outside: false };
         mut r = ir.SlotRef { is_global: global, index: 0 };
         if global {
             r.index = len(self.m.globals);
@@ -499,7 +499,8 @@ impl Lowerer {
     // a hidden slot in the current function, used when a value has to cross blocks
     func hidden_slot(mut self, t: int) -> ir.SlotRef {
         v = self.version(false, ".tmp");
-        self.m.funcs[self.cur].slots.push(ir.Slot { name: String.from(".tmp"), version: v, ty: t, align: 0 });
+        hidden = ir.Slot { name: String.from(".tmp"), version: v, ty: t, align: 0, is_extern: false, outside: false };
+        self.m.funcs[self.cur].slots.push(hidden);
         return ir.SlotRef { is_global: false, index: len(self.m.funcs[self.cur].slots) - 1 };
     }
 
@@ -1515,6 +1516,9 @@ impl Lowerer {
 
         // the value is lowered first so `mut x = x + 1` reads the outer x
         slot = self.declare_slot(name, t);
+        if slot.is_global && self.s.tree.extern_vars.contains(s) {
+            self.m.globals[slot.index].is_extern = true;
+        }
         if align >= 0 {
             n = int(sema.int_value(self.s.tree.toks[align].text).unwrap_or(0));
             if slot.is_global {
@@ -2225,6 +2229,15 @@ impl Lowerer {
                 for k in 0..self.impl_count(s) {
                     self.lower_func(self.list(start + k));
                 }
+            } else if self.is_outside_var(s) {
+                // only a name for a symbol defined elsewhere, there is nothing to run
+                self.declare_outside(s);
+            } else if len(self.s.module_asm(s)) > 0 {
+                texts = self.s.module_asm(s);
+                for k in 0..len(texts) {
+                    raw = self.s.tree.toks[texts[k]].text.clone();
+                    self.m.asm_texts.push(raw.slice(1, len(raw) - 1));
+                }
             } else if !self.is_type_or_import(s) {
                 self.enter_init();
                 self.lower_stmt(s);
@@ -2242,6 +2255,31 @@ impl Lowerer {
         if self.has_init {
             self.enter_init();
             self.finish_func();
+        }
+    }
+
+    func is_outside_var(&self, s: int) -> bool {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Var(is_pub, is_mut, name, t, value, align) => {
+                return value < 0;
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
+    func declare_outside(mut self, s: int) {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Var(is_pub, is_mut, name, t, value, align) => {
+                slot = self.declare_slot(name, self.s.stmt_ty[s]);
+                self.m.globals[slot.index].is_extern = true;
+                self.m.globals[slot.index].outside = true;
+                if align >= 0 {
+                    self.m.globals[slot.index].align = int(sema.int_value(self.s.tree.toks[align].text).unwrap_or(0));
+                }
+            }
+            _ => {}
         }
     }
 

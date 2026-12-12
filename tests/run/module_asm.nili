@@ -1,0 +1,18 @@
+// nili only: assembly for the whole program, and globals it defines. its asm is x86_64
+ikwid {
+    asm(".globl add_two");
+    asm("add_two:\n lea 2(%rdi), %rax\n ret");
+    asm(".data\n.globl table\ntable: .quad 7, 8, 9\n.text");
+}
+
+extern func add_two(x: int) -> int;
+// only declared, the asm above defines it
+extern mut table: [u64; 3];
+
+func main() {
+    ikwid {
+        print(add_two(40));
+        table[1] += 100;
+        print(table[0], table[1], table[2]);
+    }
+}

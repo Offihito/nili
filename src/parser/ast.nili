@@ -147,6 +147,8 @@ pub struct Tree {
     // each import statement and the file it found
     imports: Vec[int],
     import_files: Vec[int],
+    // the `extern mut` globals, which c, assembly or a boot loader also read and write
+    extern_vars: Vec[int],
 }
 
 pub func new_tree() -> Tree {
@@ -167,6 +169,7 @@ pub func new_tree() -> Tree {
         top_file: Vec.new(),
         imports: Vec.new(),
         import_files: Vec.new(),
+        extern_vars: Vec.new(),
     };
 }
 
@@ -449,6 +452,9 @@ impl Printer {
                 if is_pub {
                     self.out.push("pub ");
                 }
+                if t.extern_vars.contains(at) {
+                    self.out.push("extern ");
+                }
                 if is_mut {
                     self.out.push("mut ");
                 } else {
@@ -464,7 +470,9 @@ impl Printer {
                     self.tok(t, align_tok);
                 }
                 self.out.push("\n");
-                self.expr(t, value, depth + 1);
+                if value >= 0 {
+                    self.expr(t, value, depth + 1);
+                }
             }
             Stmt.Enum(is_pub, name, tp, tp_count, start, count) => {
                 if is_pub {

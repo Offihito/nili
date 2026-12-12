@@ -2100,9 +2100,18 @@ impl Codegen {
             for i in 0..len(self.l.m.globals) {
                 t = self.l.m.globals[i].ty;
                 ty = self.llvm_type(t);
-                global = llvm.LLVMAddGlobal(self.module, ty, name_of("nili.", &self.l.m.globals[i].name));
-                llvm.LLVMSetInitializer(global, llvm.LLVMConstNull(ty));
-                llvm.LLVMSetLinkage(global, i32(llvm.INTERNAL_LINKAGE));
+                // an extern one is the c symbol of the same name, the rest are this program's own
+                mut global = self.nothing;
+                if self.l.m.globals[i].outside {
+                    global = llvm.LLVMAddGlobal(self.module, ty, self.l.m.globals[i].name);
+                } else if self.l.m.globals[i].is_extern {
+                    global = llvm.LLVMAddGlobal(self.module, ty, self.l.m.globals[i].name);
+                    llvm.LLVMSetInitializer(global, llvm.LLVMConstNull(ty));
+                } else {
+                    global = llvm.LLVMAddGlobal(self.module, ty, name_of("nili.", &self.l.m.globals[i].name));
+                    llvm.LLVMSetInitializer(global, llvm.LLVMConstNull(ty));
+                    llvm.LLVMSetLinkage(global, i32(llvm.INTERNAL_LINKAGE));
+                }
                 self.globals.push(global);
                 self.raise_align(global, t, self.l.m.globals[i].align);
             }
@@ -2330,6 +2339,10 @@ impl Codegen {
 
             if !self.declare_funcs() {
                 return false;
+            }
+            for i in 0..len(self.l.m.asm_texts) {
+                code = decode(&self.l.m.asm_texts[i]).bytes();
+                llvm.LLVMAppendModuleInlineAsm(self.module, code.as_ptr(), u64(len(code)));
             }
             for i in 0..len(self.l.m.funcs) {
                 if !self.l.m.funcs[i].is_extern && !self.emit_func(i) {

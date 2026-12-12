@@ -1,0 +1,6 @@
+// nili only: a template alone only works at the top of a file
+func main() {
+    ikwid {
+        asm("nop");
+    }
+}

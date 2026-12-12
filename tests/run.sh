@@ -12,8 +12,8 @@ for source in tests/run/*.nili examples/*.nili; do
     base=${source%.nili}
     name=$(basename "$base")
     exe="$tmp/$(echo "$base" | tr / _)"
-    # its asm is x86_64
-    if [ "$name" = asm ] && [ "$(uname -m)" != x86_64 ]; then
+    # their asm is x86_64
+    if { [ "$name" = asm ] || [ "$name" = module_asm ]; } && [ "$(uname -m)" != x86_64 ]; then
         continue
     fi
 

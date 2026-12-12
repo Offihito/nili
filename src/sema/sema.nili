@@ -486,6 +486,63 @@ impl Sema {
         return self.tree.toks[a].text == self.tree.toks[b].text;
     }
 
+    // the string token of asm("text") alone as a statement, -1 for anything else
+    func asm_text(&self, s: int) -> int {
+        match self.tree.stmts[s] {
+            ast.Stmt.Expr(e) => {
+                match self.tree.exprs[e] {
+                    ast.Expr.Call(callee, start, count) => {
+                        if count != 1 {
+                            return -1;
+                        }
+                        mut is_asm = false;
+                        match self.tree.exprs[callee] {
+                            ast.Expr.Ident(t) => {
+                                is_asm = self.is_word(t, "asm");
+                            }
+                            _ => {}
+                        }
+                        match self.tree.exprs[self.list(start)] {
+                            ast.Expr.Literal(t) => {
+                                if is_asm && self.tree.toks[t].kind == token.Kind.String {
+                                    return t;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return -1;
+    }
+
+    // ikwid { asm("..."); } at the top of a file is assembly for the whole program, like isr stubs or a
+    // trampoline. the string tokens, or none when s is anything else
+    func module_asm(&self, s: int) -> Vec[int] {
+        mut texts: Vec[int] = Vec.new();
+        match self.tree.stmts[s] {
+            ast.Stmt.Ikwid(body) => {
+                match self.tree.stmts[body] {
+                    ast.Stmt.Block(start, count) => {
+                        for i in 0..count {
+                            t = self.asm_text(self.list(start + i));
+                            if t < 0 {
+                                return Vec.new();
+                            }
+                            texts.push(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return texts;
+    }
+
     func is_word(&self, t: int, word: str) -> bool {
         return self.tree.toks[t].text == word;
     }
@@ -1775,7 +1832,8 @@ impl Sema {
             return false;
         }
         if count < 2 {
-            return self.fail_expr(e, String.from("asm takes a template and constraints, like `asm(\"hlt\", \"\")`"));
+            self.fail_expr(e, String.from("asm takes a template and constraints, like `asm(\"hlt\", \"\")`"));
+            return self.help(String.from("a template alone is assembly for the whole program, written at the top of a file in ikwid { }"));
         }
         for i in 0..2 {
             mut is_text = false;
@@ -4002,6 +4060,26 @@ impl Sema {
 
     func check_var_decl(mut self, scope: int, s: int, is_pub: bool, is_mut: bool, name: int, type_at: int,
                         value: int) -> bool {
+        // extern mut name: T; is defined outside the program, there is no value to check
+        if value < 0 {
+            t = self.resolve_type(scope, type_at);
+            if t == FAIL {
+                return false;
+            }
+            if self.types.owned(t) {
+                return self.fail_tok(name, f1("extern variable '", self.text(name), "' cannot own memory"));
+            }
+            self.stmt_ty[s] = t;
+            mut sym = symbol(name, t);
+            sym.is_mutable = true;
+            added = self.scope_add_symbol(scope, sym);
+            if added < 0 {
+                return false;
+            }
+            self.symbols[added].is_global = true;
+            self.symbols[added].is_pub = is_pub;
+            return true;
+        }
         // plain `x = ...` on a visible name is an assignment, a lent loop variable is always new
         lends = self.notes[value].lends;
         if !lends && !is_mut && type_at < 0 {
@@ -4052,6 +4130,10 @@ impl Sema {
         }
         if type_at < 0 {
             t = self.ty(value);
+        }
+        // c sees the bytes as they are, nothing would ever drop what an extern global owns
+        if self.tree.extern_vars.contains(s) && self.types.owned(t) {
+            return self.fail_tok(name, f1("extern variable '", self.text(name), "' cannot own memory"));
         }
         self.stmt_ty[s] = t;
         mut sym = symbol(name, t);
@@ -5306,12 +5388,15 @@ impl Sema {
                         declares = false;
                     }
                 }
+                // module assembly declares symbols and runs nothing, so it needs no more checks
+                is_asm = len(self.module_asm(s)) > 0;
+                declares = declares || is_asm;
                 // an imported file only declares things, its globals are set up before main in import order
                 if self.module != 0 && !declares {
                     self.fail_stmt(s, String.from("an imported file can only declare functions, structs, enums, impls and variables"));
                     ok = false;
                 }
-                ok = ok && self.check_stmt(self.module_scope(self.module), s, type.UNKNOWN);
+                ok = ok && (is_asm || self.check_stmt(self.module_scope(self.module), s, type.UNKNOWN));
 
                 // functions do not lean on each other's bodies, so checking goes on with the next one.
                 // a broken global would only bring a flood of unknown names, so that stops it

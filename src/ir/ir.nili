@@ -135,6 +135,10 @@ pub struct Slot {
     ty: int,
     // align(n) from the declaration, 0 for the type's own
     align: int,
+    // an `extern mut` global keeps its own name and is never folded, others may change it
+    is_extern: bool,
+    // `extern mut x: T;` with no value, c, assembly or the linker define it
+    outside: bool,
 }
 
 pub struct Function {
@@ -156,12 +160,14 @@ pub struct Function {
 pub struct Module {
     funcs: Vec[Function],
     globals: Vec[Slot],
+    // module assembly as written between the quotes, escapes still in
+    asm_texts: Vec[String],
     args: Vec[Operand],
     texts: Vec[String],
 }
 
 pub func new_module() -> Module {
-    return Module { funcs: Vec.new(), globals: Vec.new(), args: Vec.new(), texts: Vec.new() };
+    return Module { funcs: Vec.new(), globals: Vec.new(), asm_texts: Vec.new(), args: Vec.new(), texts: Vec.new() };
 }
 
 func op_name(op: Op) -> str {
@@ -454,6 +460,11 @@ impl Printer {
     }
 
     func module(mut self, m: &Module, types: &type.Types) {
+        for i in 0..len(m.asm_texts) {
+            self.out.push("asm \"");
+            self.out.push(m.asm_texts[i]);
+            self.out.push("\"\n");
+        }
         for i in 0..len(m.globals) {
             self.out.push("global @");
             self.slot_name(&m.globals[i]);
@@ -463,10 +474,16 @@ impl Printer {
                 self.out.push(" align ");
                 self.out.push(to_string(m.globals[i].align));
             }
+            if m.globals[i].is_extern {
+                self.out.push(" extern");
+            }
+            if m.globals[i].outside {
+                self.out.push(" outside");
+            }
             self.out.push_char('\n');
         }
         for i in 0..len(m.funcs) {
-            if i > 0 || len(m.globals) > 0 {
+            if i > 0 || len(m.globals) > 0 || len(m.asm_texts) > 0 {
                 self.out.push_char('\n');
             }
             self.function(m, types, i);

@@ -1,0 +1,5 @@
+tests/errors/asm_alone.nili:4:12: error: asm takes a template and constraints, like `asm("hlt", "")`
+ 4 |         asm("nop");
+   |            ^
+   = help: a template alone is assembly for the whole program, written at the top of a file in ikwid { }
+exit 1

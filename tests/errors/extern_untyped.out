@@ -1,0 +1,4 @@
+tests/errors/extern_untyped.nili:2:17: error: an extern variable defined elsewhere needs its type, like `extern mut x: u64;`
+ 2 | extern mut table;
+   |                 ^
+exit 1

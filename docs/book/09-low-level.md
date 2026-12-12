@@ -110,6 +110,30 @@ ikwid func read_cr3() -> u64 {
 These are x86_64 instructions, so this example only builds there. A mistake in the assembly is an error at the
 line of the `asm`, like any other.
 
+Some code cannot live inside a function at all, like the first instructions an interrupt runs. An `ikwid { }`
+block at the top of a file with only `asm("...")` calls in it is assembly for the whole program. What it defines
+is reached by name: functions through `extern func`, data through `extern mut` with a type and no value.
+
+```
+ikwid {
+    asm(".globl add_two");
+    asm("add_two:\n lea 2(%rdi), %rax\n ret");
+    asm(".data\n.globl primes\nprimes: .quad 2, 3, 5, 7\n.text");
+}
+
+extern func add_two(x: int) -> int;
+extern mut primes: [u64; 4];
+
+func main() {
+    ikwid {
+        print(add_two(40), primes[3]);
+    }
+}
+```
+
+This prints `42 7`, on x86_64 only, like the example before it. `extern mut` with a value goes the other way. It puts a global under its own C name, for a boot loader or C code
+that reads and writes it, and the optimizer never assumes it still holds what it was given.
+
 ## A kernel
 
 `--freestanding` builds an object with no C library under it, for a kernel or firmware to link:

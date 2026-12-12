@@ -1,0 +1,4 @@
+tests/errors/extern_owned.nili:2:12: error: extern variable 'name' cannot own memory
+ 2 | extern mut name = String.new();
+   |            ^
+exit 1

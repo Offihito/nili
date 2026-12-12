@@ -307,6 +307,16 @@ extern func kmain(info: *u8) -> u32 {
 }
 ```
 
+Globals can be shared the same way. `extern mut name: T = value;` is a global with the C symbol `name`, which C,
+assembly or a boot loader may read and write behind Nili's back, so the optimizer never folds it. With no value,
+`extern mut name: T;` only declares it, for a symbol defined in C, in assembly or by the linker script. Neither
+can own memory, since nothing would drop it.
+
+```
+extern mut limine_base_revision: [u64; 3] = [0xf9562b2d5c95a6c8, 0x6a7b384944536bdc, 3];
+extern mut kernel_end: u8;
+```
+
 ## Raw pointers
 
 A `*T` is an address and nothing more. Nili does not know what is there, so reading and writing need `ikwid`:
@@ -355,6 +365,19 @@ constraints in LLVM's form, one per value and comma separated:
 
 The values and the result are numbers, `bool`, `char` or raw pointers. Assembly is never moved or dropped by
 the optimizer. Bad assembly is an error at the line of the `asm`.
+
+An `ikwid { }` block at the top of a file that holds only `asm("...")` calls with the code alone is assembly for
+the whole program, outside any function. It is the place for interrupt entry points and anything else that needs
+to control every instruction. What it defines is reached with `extern func` and `extern mut` declarations.
+
+```
+ikwid {
+    asm(".globl isr_divide");
+    asm("isr_divide:\n pushq $0\n pushq $0\n jmp isr_common");
+}
+
+extern func isr_divide();
+```
 
 ## Freestanding builds
 

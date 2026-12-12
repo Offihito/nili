@@ -8,6 +8,8 @@ trap 'rm -rf "$tmp"' EXIT
 failed=0
 
 for source in $(find tests examples src runtime -name '*.nili' | sort); do
+    # a feature the seed does not have, only nili has to get it right
+    head -n 1 "$source" | grep -q '^// nili only' && continue
     for mode in -t -p -c -i -l; do
         "$c" $mode "$source" > "$tmp/want" 2>&1
         echo "exit $?" >> "$tmp/want"

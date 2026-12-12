@@ -1,0 +1,17 @@
+// nili only: an extern mut global is the c symbol of the same name, never folded, since others may change it
+extern mut counter: int = 5;
+extern mut flags: [u8; 4] = [1, 2, 3, 4];
+
+struct Request {
+    id: u64,
+    response: *u8,
+}
+
+extern mut request = Request { id: 0xc7b1dd30df4c8b88, response: ptr_from(0) };
+
+func main() {
+    counter += 1;
+    flags[3] = 40;
+    print(counter, flags[0], flags[3]);
+    print(request.id, is_null(request.response));
+}

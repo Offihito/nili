@@ -1,0 +1,3 @@
+// nili only: an extern global defined outside needs its type
+extern mut table;
+func main() {}

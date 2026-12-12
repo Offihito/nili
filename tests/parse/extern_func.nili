@@ -1,1 +1,2 @@
+// nili only: the seed has neither extern mut nor module assembly
 extern struct P {}
