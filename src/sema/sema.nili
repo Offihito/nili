@@ -32,7 +32,7 @@ pub struct Error {
     help: String,
 }
 
-struct Symbol {
+pub struct Symbol {
     // a token, builtins get one made for them
     name: int,
     is_mutable: bool,
@@ -110,7 +110,7 @@ struct Scope {
 }
 
 // a generic declaration copied for one set of types
-struct Instance {
+pub struct Instance {
     origin: int,
     // in the pool
     args: int,
@@ -142,7 +142,7 @@ struct Lend {
 }
 
 // what sema found out about one expression
-struct Note {
+pub struct Note {
     ty: int,
     // module.name turned into an ident: the module token and its file
     module_tok: int,
@@ -153,11 +153,28 @@ struct Note {
     builtin_len: bool,
     // the &items[for.index] a for loop over owned items lends to its variable
     lends: bool,
+    // for lowering: the function stmt a call goes to or uint(f) names, -1 for builtins
+    target: int,
+    // for lowering: the type size_of or align_of measures
+    resolved: int,
+    // for lowering: which builtin helper a call is, and the variant a variant or is_some and friends mean
+    helper: Helper,
+    variant: int,
+}
+
+pub enum Helper {
+    NoHelper,
+    Is,
+    Unwrap,
+    UnwrapOr,
+    Vec,
+    Map,
+    Ptr,
 }
 
 func note() -> Note {
     return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
-                  lends: false };
+                  lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0 };
 }
 
 // the moved flags of every visible variable, so branches can be checked from the same start
@@ -210,6 +227,11 @@ pub struct Sema {
     stmt_module: Vec[int],
     // the type a method belongs to, per func
     func_owner: Vec[int],
+    // the symbol with a function's resolved signature, per func, -1 for generic ones
+    func_sym: Vec[int],
+    // for lowering, per stmt: the type a variable gets, and whether it is an assignment or a match through a &
+    stmt_ty: Vec[int],
+    stmt_flag: Vec[bool],
     // the token a file is called by, from the last import that found it
     module_names: Vec[int],
 }
@@ -240,6 +262,9 @@ pub func new(tree: ast.Tree) -> Sema {
         prog_module: Vec.new(),
         stmt_module: Vec.new(),
         func_owner: Vec.new(),
+        func_sym: Vec.new(),
+        stmt_ty: Vec.new(),
+        stmt_flag: Vec.new(),
         module_names: Vec.new(),
     };
     s.setup();
@@ -279,7 +304,7 @@ func digit_value(c: char) -> int {
 }
 
 // the value of an integer token, None when it does not fit in 64 bits
-func int_value(text: str) -> Option[uint] {
+pub func int_value(text: str) -> Option[uint] {
     whole = String.from(text);
     cs = whole.chars();
     mut base: uint = 10;
@@ -366,9 +391,12 @@ impl Sema {
         }
         for i in 0..len(self.tree.stmts) {
             self.stmt_module.push(-1);
+            self.stmt_ty.push(type.UNKNOWN);
+            self.stmt_flag.push(false);
         }
         for i in 0..len(self.tree.funcs) {
             self.func_owner.push(type.UNKNOWN);
+            self.func_sym.push(-1);
         }
         for i in 0..len(self.tree.files) {
             self.module_names.push(-1);
@@ -423,6 +451,8 @@ impl Sema {
         self.tree.stmts.push(s);
         self.tree.stmt_at.push(at);
         self.stmt_module.push(module);
+        self.stmt_ty.push(type.UNKNOWN);
+        self.stmt_flag.push(false);
         return len(self.tree.stmts) - 1;
     }
 
@@ -1556,6 +1586,7 @@ impl Sema {
                     body: body,
                 });
                 self.func_owner.push(self.func_owner[f]);
+                self.func_sym.push(-1);
                 copy = ast.Stmt.Func(len(self.tree.funcs) - 1);
             }
             ast.Stmt.Match(value, start, count) => {
@@ -2112,6 +2143,7 @@ impl Sema {
             }
         }
         self.notes[e].is_variant = true;
+        self.notes[e].variant = v;
         self.notes[e].ty = t;
         return true;
     }
@@ -2150,7 +2182,11 @@ impl Sema {
         if !self.check_value(scope, arg, inner) {
             return false;
         }
+        // None and Ok come first in their enums
         self.notes[e].is_variant = true;
+        if is_some || is_err {
+            self.notes[e].variant = 1;
+        }
         self.notes[e].ty = want;
         return true;
     }
@@ -2175,6 +2211,19 @@ impl Sema {
             wanted = 0;
         } else if self.is_word(name, "unwrap_or") {
             wanted = 1;
+        }
+        // the variant asked about, or the one that means it worked: Some is 1, Ok is 0
+        mut variant = 0;
+        if self.is_word(name, "is_some") || self.is_word(name, "is_err") || (!is_check && is_option) {
+            variant = 1;
+        }
+        self.notes[call].variant = variant;
+        if is_check {
+            self.notes[call].helper = Helper.Is;
+        } else if wanted == 1 {
+            self.notes[call].helper = Helper.UnwrapOr;
+        } else {
+            self.notes[call].helper = Helper.Unwrap;
         }
         if wanted < 0 {
             return self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(self.ty(base)), ""));
@@ -2588,18 +2637,21 @@ impl Sema {
         }
         if !is_static && k == type.Kind.Vec {
             if self.check_vec_method(scope, call, owner) {
+                self.notes[call].helper = Helper.Vec;
                 return DONE;
             }
             return FAIL;
         }
         if !is_static && k == type.Kind.Map {
             if self.check_map_method(scope, call, owner) {
+                self.notes[call].helper = Helper.Map;
                 return DONE;
             }
             return FAIL;
         }
         if !is_static && k == type.Kind.Ptr {
             if self.check_ptr_method(scope, call, owner) {
+                self.notes[call].helper = Helper.Ptr;
                 return DONE;
             }
             return FAIL;
@@ -2842,6 +2894,7 @@ impl Sema {
         }
         self.notes[self.call_callee(e)].ty = type.FUNC;
         self.notes[e].ty = self.symbols[sym].return_type;
+        self.notes[e].target = self.symbols[sym].decl;
         return true;
     }
 
@@ -2926,6 +2979,7 @@ impl Sema {
             builtin_base = self.lookup_ident(scope, static_base) < 0;
         }
         if builtin_base && self.is_word(self.ident_tok(static_base), "Vec") {
+            self.notes[e].helper = Helper.Vec;
             return self.check_vec_static(scope, e, expected);
         }
         if builtin_base && self.is_word(self.ident_tok(static_base), "Map") {
@@ -2938,6 +2992,7 @@ impl Sema {
             }
             self.notes[callee].ty = type.FUNC;
             self.notes[e].ty = expected;
+            self.notes[e].helper = Helper.Map;
             return true;
         }
 
@@ -3172,6 +3227,7 @@ impl Sema {
             return false;
         }
         self.notes[e].ty = s.return_type;
+        self.notes[e].target = s.decl;
         return true;
     }
 
@@ -3207,6 +3263,7 @@ impl Sema {
             }
             self.notes[value].ty = type.FUNC;
             self.notes[e].ty = type.UINT;
+            self.notes[e].target = self.symbols[named].decl;
             return true;
         }
         if !self.check_expr(scope, value, type.UNKNOWN) {
@@ -3477,6 +3534,7 @@ impl Sema {
                                               ename, f1(".", self.text(name), "(...)")));
             }
             self.notes[e].is_variant = true;
+            self.notes[e].variant = v;
             self.notes[e].ty = t;
             return true;
         }
@@ -3617,10 +3675,12 @@ impl Sema {
                 return self.check_cast(scope, e, t, value);
             }
             ast.Expr.SizeOf(name, ty) => {
-                if self.resolve_type(scope, ty) == FAIL {
+                measured = self.resolve_type(scope, ty);
+                if measured == FAIL {
                     return false;
                 }
                 self.notes[e].ty = type.UINT;
+                self.notes[e].resolved = measured;
                 return true;
             }
             ast.Expr.Array(start, count) => {
@@ -3959,6 +4019,8 @@ impl Sema {
                     return false;
                 }
                 self.symbols[existing].moved = false;
+                self.stmt_ty[s] = self.symbols[existing].ty;
+                self.stmt_flag[s] = true;
                 return true;
             }
         }
@@ -3982,6 +4044,7 @@ impl Sema {
         if type_at < 0 {
             t = self.ty(value);
         }
+        self.stmt_ty[s] = t;
         mut sym = symbol(name, t);
         sym.is_mutable = is_mut;
         sym.is_param = lends;
@@ -4484,6 +4547,7 @@ impl Sema {
             return self.fail_expr(value, f1("cannot match on ", self.tname(vt), ""));
         }
         // the arms take the values out, so an owned enum is moved into the match
+        self.stmt_flag[s] = by_ref;
         if !by_ref && (!self.take(scope, value) || !self.not_kept_ref(value)) {
             return false;
         }
@@ -4985,6 +5049,7 @@ impl Sema {
         sym.self_ref = kind == ast.SelfKind.Ref;
         sym.decl = s;
         self.symbols.push(sym);
+        self.func_sym[f] = len(self.symbols) - 1;
         return len(self.symbols) - 1;
     }
 
