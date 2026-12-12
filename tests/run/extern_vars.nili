@@ -9,9 +9,12 @@ struct Request {
 
 extern mut request = Request { id: 0xc7b1dd30df4c8b88, response: ptr_from(0) };
 
+// c or assembly may change them any time, so they are used in ikwid
 func main() {
-    counter += 1;
-    flags[3] = 40;
-    print(counter, flags[0], flags[3]);
-    print(request.id, is_null(request.response));
+    ikwid {
+        counter += 1;
+        flags[3] = 40;
+        print(counter, flags[0], flags[3]);
+        print(request.id, is_null(request.response));
+    }
 }

@@ -1,0 +1,6 @@
+// nili only: changing one needs ikwid too
+extern mut ticks: u64 = 0;
+
+func main() {
+    ticks = 1;
+}

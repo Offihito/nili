@@ -318,7 +318,8 @@ extern func kmain(info: *u8) -> u32 {
 Globals can be shared the same way. `extern mut name: T = value;` is a global with the C symbol `name`, which C,
 assembly or a boot loader may read and write behind Nili's back, so the optimizer never folds it. With no value,
 `extern mut name: T;` only declares it, for a symbol defined in C, in assembly or by the linker script. Neither
-can own memory, since nothing would drop it.
+can own memory, since nothing would drop it. Nili cannot know what the other side does with it, so reading or
+changing one needs `ikwid`, like calling an extern function.
 
 ```
 extern mut limine_base_revision: [u64; 3] = [0xf9562b2d5c95a6c8, 0x6a7b384944536bdc, 3];

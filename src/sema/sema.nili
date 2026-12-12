@@ -47,6 +47,8 @@ pub struct Symbol {
     // a defer reads it when the block ends, so it cannot be moved away before that
     deferred: bool,
     is_global: bool,
+    // extern mut x, which c or assembly may change at any time, so using it needs ikwid
+    is_extern: bool,
     is_type: bool,
     is_pub: bool,
     // methods have the type they belong to as owner and are only found through it
@@ -85,6 +87,7 @@ func symbol(name: int, ty: int) -> Symbol {
         moved: false,
         deferred: false,
         is_global: false,
+        is_extern: false,
         is_type: false,
         is_pub: false,
         owner: type.UNKNOWN,
@@ -3689,6 +3692,9 @@ impl Sema {
             self.fail_tok(name, f1("use of moved value '", self.text(name), "'"));
             return self.help(String.from("it was moved away before, give it a new value first or lend it with & where it moved"));
         }
+        if self.symbols[sym].is_extern && !self.unchecked(e, f1("using extern variable '", self.text(name), "'")) {
+            return false;
+        }
         if self.defer_depth > 0 {
             self.symbols[sym].deferred = true;
         }
@@ -4117,6 +4123,7 @@ impl Sema {
             self.stmt_ty[s] = t;
             mut sym = symbol(name, t);
             sym.is_mutable = true;
+            sym.is_extern = true;
             added = self.scope_add_symbol(scope, sym);
             if added < 0 {
                 return false;
@@ -4142,6 +4149,10 @@ impl Sema {
             }
             if existing >= 0 && !self.not_looped(existing, name) {
                 return false;
+            }
+            if existing >= 0 && self.symbols[existing].is_extern && self.ikwid_depth == 0 {
+                self.fail_tok(name, f1("changing extern variable '", self.text(name), "' needs ikwid { } or an ikwid func"));
+                return self.help(String.from("nili cannot check this, wrap it in ikwid { } once you know it is safe"));
             }
             if existing >= 0 {
                 if !self.check_value(scope, value, self.symbols[existing].ty) {
@@ -4181,6 +4192,7 @@ impl Sema {
         mut sym = symbol(name, t);
         sym.is_mutable = is_mut;
         sym.is_param = lends;
+        sym.is_extern = self.tree.extern_vars.contains(s);
         added = self.scope_add_symbol(scope, sym);
         if added < 0 {
             return false;
@@ -4268,6 +4280,10 @@ impl Sema {
                         self.fail_tok(name, f1("cannot assign to immutable '", self.text(name), "'"));
                     }
                     return self.immutable_help(sym);
+                }
+                if self.symbols[sym].is_extern &&
+                   !self.unchecked(target, f1("changing extern variable '", self.text(name), "'")) {
+                    return false;
                 }
                 self.notes[target].ty = self.symbols[sym].ty;
                 return true;
