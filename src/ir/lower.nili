@@ -1327,6 +1327,98 @@ impl Lowerer {
         return self.emit_addr(slot, self.ty(e));
     }
 
+// structs and arrays compare through their addresses, field by field and item by item
+    func lower_equal_parts(mut self, equal: bool, e: int, left: int, right: int) -> ir.Operand {
+        t = self.ty(left);
+        a = self.lower_address(left);
+        b = self.lower_address(right);
+        mut result = self.equal_at(e, a, b, t);
+        if !equal {
+            mut flip = ir.instr(ir.Op.Not);
+            flip.a = result;
+            flip.dst = self.temp(type.BOOL);
+            self.emit(flip);
+            result = flip.dst;
+        }
+        self.drop_fresh_at(left, a);
+        self.drop_fresh_at(right, b);
+        return result;
+    }
+
+    func equal_at(mut self, e: int, a: ir.Operand, b: ir.Operand, t: int) -> ir.Operand {
+        k = self.kind(t);
+        if k == type.Kind.Struct {
+            mut all = ir.bool_operand(true);
+            for i in 0..self.s.types.field_count(t) {
+                ft = self.s.types.field_type(t, i);
+                mut fa = ir.instr(ir.Op.Field);
+                fa.a = a;
+                fa.b = ir.int_operand(type.INT, uint(i));
+                fa.dst = self.temp(self.ptr(ft));
+                self.emit(fa);
+                mut fb = ir.instr(ir.Op.Field);
+                fb.a = b;
+                fb.b = ir.int_operand(type.INT, uint(i));
+                fb.dst = self.temp(self.ptr(ft));
+                self.emit(fb);
+                same = self.equal_at(e, fa.dst, fb.dst, ft);
+                next = self.temp(type.BOOL);
+                self.op2(ir.Op.And, next, all, same);
+                all = next;
+            }
+            return all;
+        }
+        if k == type.Kind.Array {
+            elem = self.s.types.elem(t);
+            length = self.s.types.infos[self.at(t)].length;
+            all = self.hidden_slot(type.BOOL);
+            self.store(all, ir.bool_operand(true));
+            at = self.hidden_slot(type.INT);
+            self.store(at, ir.int_operand(type.INT, 0));
+            test = self.new_block();
+            body = self.new_block();
+            done = self.new_block();
+            self.jmp(test);
+            self.block = test;
+            i = self.load(at, type.INT);
+            more = self.temp(type.BOOL);
+            self.op2(ir.Op.Lt, more, i, ir.int_operand(type.INT, uint(length)));
+            self.br(more, body, done);
+            self.block = body;
+            mut ia = self.at_expr(ir.Op.Index, e);
+            ia.a = a;
+            ia.b = i;
+            ia.dst = self.temp(self.ptr(elem));
+            self.emit(ia);
+            mut ib = self.at_expr(ir.Op.Index, e);
+            ib.a = b;
+            ib.b = i;
+            ib.dst = self.temp(self.ptr(elem));
+            self.emit(ib);
+            same = self.equal_at(e, ia.dst, ib.dst, elem);
+            next = self.temp(type.BOOL);
+            self.op2(ir.Op.And, next, self.load(all, type.BOOL), same);
+            self.store(all, next);
+            step = self.temp(type.INT);
+            self.op2(ir.Op.Add, step, i, ir.int_operand(type.INT, 1));
+            self.store(at, step);
+            self.jmp(test);
+            self.block = done;
+            return self.load(all, type.BOOL);
+        }
+        mut ra = ir.instr(ir.Op.Read);
+        ra.a = a;
+        ra.dst = self.temp(t);
+        self.emit(ra);
+        mut rb = ir.instr(ir.Op.Read);
+        rb.a = b;
+        rb.dst = self.temp(t);
+        self.emit(rb);
+        result = self.temp(type.BOOL);
+        self.op2(ir.Op.Eq, result, ra.dst, rb.dst);
+        return result;
+    }
+
     // a left out start is 0 and a left out end is the length
     func lower_slice(mut self, e: int, base: int, start: int, end: int) -> ir.Operand {
         mut i = self.at_expr(ir.Op.Slice, e);
@@ -1476,6 +1568,11 @@ impl Lowerer {
             ast.Expr.Binary(op, left, right) => {
                 if op == token.Kind.AndAnd || op == token.Kind.PipePipe {
                     return self.lower_logical(op == token.Kind.AndAnd, left, right);
+                }
+                lk = self.kind(self.ty(left));
+                if (op == token.Kind.EqualEqual || op == token.Kind.BangEqual) &&
+                   (lk == type.Kind.Struct || lk == type.Kind.Array) {
+                    return self.lower_equal_parts(op == token.Kind.EqualEqual, e, left, right);
                 }
                 a = self.lower_expr(left);
                 b = self.lower_expr(right);

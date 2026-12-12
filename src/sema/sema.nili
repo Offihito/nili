@@ -2067,6 +2067,33 @@ impl Sema {
         return true;
     }
 
+    // == works on what holds only such values all the way down: structs and arrays compare item by item.
+    // shortcut: Vec, Map, Box and enums with values compare by hand still
+    func equatable(&self, t: int) -> bool {
+        if t == type.VOID || t == type.FUNC || t == type.UNKNOWN {
+            return false;
+        }
+        k = self.kind(t);
+        if k == type.Kind.Basic || k == type.Kind.Ptr {
+            return true;
+        }
+        if k == type.Kind.Enum {
+            return self.types.field_count(t) == 0;
+        }
+        if k == type.Kind.Array {
+            return self.equatable(self.elem(t));
+        }
+        if k == type.Kind.Struct {
+            for i in 0..self.types.field_count(t) {
+                if !self.equatable(self.types.field_type(t, i)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
     func check_binary(mut self, scope: int, e: int, op: token.Kind, left: int, right: int, expected: int) -> bool {
         if op == token.Kind.AndAnd || op == token.Kind.PipePipe {
             if !self.check_value(scope, left, type.BOOL) || !self.check_value(scope, right, type.BOOL) {
@@ -2121,10 +2148,7 @@ impl Sema {
         } else if is_arithmetic {
             allowed = is_numeric(l);
         } else if is_equality {
-            // shortcut: arrays cannot be compared with == yet, loop over them instead
-            allowed = l != type.VOID && l != type.FUNC &&
-                      (k == type.Kind.Basic || k == type.Kind.Ptr ||
-                       (k == type.Kind.Enum && self.types.field_count(l) == 0));
+            allowed = self.equatable(l);
         } else {
             allowed = is_numeric(l) || l == type.CHAR || is_text;
         }

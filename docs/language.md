@@ -174,8 +174,9 @@ From loosest to tightest:
 - **Bits.** `&`, `|`, `^`, `<<` and `>>` work on integers of the same type, and `!x` flips every bit of an
   integer. They bind tighter than comparisons, so `flags & MASK == 0` tests the masked bits. `>>` keeps the
   sign of a signed integer. Shifting by the width of the type or more stops the program.
-- **Comparing with `==`.** Works on numbers, `bool`, `char`, text, pointers, and enums whose variants hold
-  nothing.
+- **Comparing with `==`.** Works on numbers, `bool`, `char`, text, pointers, enums whose variants hold
+  nothing, and structs and arrays made of those, which compare field by field and item by item. `Vec`, `Map`,
+  `Box` and enums with values are compared by hand.
 - **Text.** `String` and `str` compare with each other in any mix, `<` and `>` included.
 - **Indexes.** An index is an `int` or a `uint`.
 - **Slices.** `a[i..j]`, `a[..j]` and `a[i..]` slice an array or a slice. A slice can't be made inside a `Box`

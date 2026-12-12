@@ -1,0 +1,43 @@
+// nili only: == and != on structs and arrays compare field by field and item by item, text by its bytes
+enum Color {
+    Red,
+    Green,
+}
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+struct Named {
+    name: String,
+    at: Point,
+    color: Color,
+    tags: [char; 2],
+}
+
+func named(name: str, x: int) -> Named {
+    return Named { name: String.from(name), at: Point { x: x, y: 2 }, color: Color.Red, tags: ['a', 'b'] };
+}
+
+func main() {
+    p = Point { x: 1, y: 2 };
+    q = Point { x: 1, y: 2 };
+    r = Point { x: 1, y: 3 };
+    print(p == q, p != q, p == r, p != r);
+
+    grid = [[1, 2], [3, 4]];
+    mut other = [[1, 2], [3, 4]];
+    print(grid == other);
+    other[1][0] = 9;
+    print(grid == other, grid != other);
+
+    a = named("ada", 1);
+    print(a == named("ada", 1), a == named("bob", 1), a == named("ada", 5));
+    mut b = named("ada", 1);
+    b.color = Color.Green;
+    print(a == b, [p, q] == [q, p], [p, r] == [p, q]);
+
+    empty: [int; 0] = [];
+    print(empty == empty);
+}
