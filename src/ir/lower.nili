@@ -377,7 +377,18 @@ impl Lowerer {
         if self.terminated() {
             self.block = self.new_block();
         }
-        self.m.funcs[self.cur].blocks[self.block].instrs.push(i);
+        mut placed = i;
+        placed.file = self.file;
+        self.m.funcs[self.cur].blocks[self.block].instrs.push(placed);
+    }
+
+    // an instruction at where expr e is written, which is where a panic from it points
+    func at_expr(&self, op: ir.Op, e: int) -> ir.Instr {
+        mut i = ir.instr(op);
+        tok = self.s.tree.expr_at[e];
+        i.line = self.s.tree.toks[tok].line;
+        i.column = self.s.tree.toks[tok].column;
+        return i;
     }
 
     // an instruction with a list of operands, which go into the module's args
@@ -701,7 +712,7 @@ impl Lowerer {
             return self.choose(test, a, b, t);
         }
         // negating the smallest int overflows, the usual check panics there
-        mut neg = ir.instr(ir.Op.Neg);
+        mut neg = self.at_expr(ir.Op.Neg, callee);
         neg.a = a;
         neg.dst = self.temp(t);
         self.emit(neg);
@@ -761,7 +772,7 @@ impl Lowerer {
 
         self.block = bad;
         if !has_default {
-            mut fail = ir.instr(ir.Op.Call);
+            mut fail = self.at_expr(ir.Op.Call, callee);
             fail.is_builtin = true;
             fail.builtin = ir.Builtin.Panic;
             mut args: Vec[ir.Operand] = Vec.new();
@@ -805,7 +816,7 @@ impl Lowerer {
     // a vec, map or pointer op: the receiver first, then up to two arguments
     func receiver_op(mut self, e: int, op: ir.Op, changes: bool) -> ir.Instr {
         base = self.field_base(self.call_callee(e));
-        mut i = ir.instr(op);
+        mut i = self.at_expr(op, self.call_callee(e));
         if changes {
             i.a = self.lower_place(base);
         } else {
@@ -833,7 +844,7 @@ impl Lowerer {
             if self.named(name, "new") {
                 return ir.zero(self.ty(e));
             }
-            mut from = ir.instr(ir.Op.VecFrom);
+            mut from = self.at_expr(ir.Op.VecFrom, callee);
             from.dst = self.temp(self.ty(e));
             from.a = self.lower_expr(self.call_arg(e, 0));
             self.emit(from);
@@ -945,7 +956,7 @@ impl Lowerer {
         }
         runtime_self = self_type == type.STRING || self_type == type.STR;
         mut runtime_mut = false;
-        mut instr = ir.instr(ir.Op.Call);
+        mut instr = self.at_expr(ir.Op.Call, callee);
         mut f = -1;
         if is_runtime {
             name = self.field_name(callee);
@@ -975,7 +986,7 @@ impl Lowerer {
                 return dst;
             }
             if self.named(name, "asm") {
-                mut code = ir.instr(ir.Op.Asm);
+                mut code = self.at_expr(ir.Op.Asm, callee);
                 code.a = self.lower_expr(self.call_arg(e, 0));
                 code.b = self.lower_expr(self.call_arg(e, 1));
                 mut args: Vec[ir.Operand] = Vec.new();
@@ -1005,7 +1016,7 @@ impl Lowerer {
                 return dst;
             }
             if self.named(name, "box") {
-                mut b = ir.instr(ir.Op.Box);
+                mut b = self.at_expr(ir.Op.Box, callee);
                 b.a = self.lower_expr(self.call_arg(e, 0));
                 b.dst = self.temp(self.ty(e));
                 self.emit(b);
@@ -1177,7 +1188,7 @@ impl Lowerer {
                 p = self.ptr(t);
                 // a map finds the value for the key and panics when there is none
                 if self.kind(self.ty(base)) == type.Kind.Map {
-                    mut at = ir.instr(ir.Op.MapAt);
+                    mut at = self.at_expr(ir.Op.MapAt, e);
                     at.a = self.lower_address(base);
                     at.b = self.lower_expr(index);
                     at.dst = self.temp(p);
@@ -1185,7 +1196,7 @@ impl Lowerer {
                     self.drop_fresh(index, at.b);
                     return at.dst;
                 }
-                mut i = ir.instr(ir.Op.Index);
+                mut i = self.at_expr(ir.Op.Index, e);
                 i.a = self.lower_sequence(base);
                 i.b = self.lower_expr(index);
                 i.dst = self.temp(p);
@@ -1227,7 +1238,7 @@ impl Lowerer {
 
     // a left out start is 0 and a left out end is the length
     func lower_slice(mut self, e: int, base: int, start: int, end: int) -> ir.Operand {
-        mut i = ir.instr(ir.Op.Slice);
+        mut i = self.at_expr(ir.Op.Slice, e);
         i.a = self.lower_sequence(base);
         i.b = ir.int_operand(type.INT, 0);
         if start >= 0 {
@@ -1362,7 +1373,7 @@ impl Lowerer {
                         _ => {}
                     }
                 }
-                mut i = ir.instr(ir.Op.Neg);
+                mut i = self.at_expr(ir.Op.Neg, e);
                 if op == token.Kind.Bang {
                     i.op = ir.Op.Not;
                 }
@@ -1377,8 +1388,12 @@ impl Lowerer {
                 }
                 a = self.lower_expr(left);
                 b = self.lower_expr(right);
-                dst = self.temp(t);
-                self.op2(binary_op(op), dst, a, b);
+                mut i = self.at_expr(binary_op(op), e);
+                i.a = a;
+                i.b = b;
+                i.dst = self.temp(t);
+                self.emit(i);
+                dst = i.dst;
                 self.drop_fresh(left, a);
                 self.drop_fresh(right, b);
                 return dst;
@@ -1404,7 +1419,7 @@ impl Lowerer {
                     self.emit(addr);
                     return addr.dst;
                 }
-                mut i = ir.instr(ir.Op.Convert);
+                mut i = self.at_expr(ir.Op.Convert, e);
                 i.a = self.lower_expr(value);
                 // a conversion to the same type is a no-op
                 if i.a.ty == t {
@@ -1513,7 +1528,7 @@ impl Lowerer {
     }
 
     // the value runs first, then the target is read for compound ops
-    func lower_assign(mut self, op: token.Kind, target: int, value: int) {
+    func lower_assign(mut self, s: int, op: token.Kind, target: int, value: int) {
         is_var = self.is_ident(target) && !self.is_ref(target);
         t = self.ty(target);
         v = self.lower_expr(value);
@@ -1546,7 +1561,7 @@ impl Lowerer {
             load.slot = slot;
             load.dst = old;
             self.emit(load);
-            self.op2(compound_op(op), changed, old, v);
+            self.compound(s, op, changed, old, v);
             self.store(slot, changed);
             return;
         }
@@ -1554,11 +1569,23 @@ impl Lowerer {
         read.a = ptr;
         read.dst = old;
         self.emit(read);
-        self.op2(compound_op(op), changed, old, v);
+        self.compound(s, op, changed, old, v);
         mut write = ir.instr(ir.Op.Write);
         write.a = ptr;
         write.b = changed;
         self.emit(write);
+    }
+
+    // the op of x += v, a panic from it points at the statement
+    func compound(mut self, s: int, op: token.Kind, dst: ir.Operand, a: ir.Operand, b: ir.Operand) {
+        mut i = ir.instr(compound_op(op));
+        tok = self.s.tree.stmt_at[s];
+        i.line = self.s.tree.toks[tok].line;
+        i.column = self.s.tree.toks[tok].column;
+        i.dst = dst;
+        i.a = a;
+        i.b = b;
+        self.emit(i);
     }
 
     func lower_block(mut self, start: int, count: int) {
@@ -1958,7 +1985,7 @@ impl Lowerer {
                 self.lower_jump(false);
             }
             ast.Stmt.Assign(op, target, value) => {
-                self.lower_assign(op, target, value);
+                self.lower_assign(s, op, target, value);
             }
             // the value is worked out first, it may move a local that would be dropped otherwise
             ast.Stmt.Return(value) => {
@@ -2083,8 +2110,8 @@ impl Lowerer {
             is_extern: is_extern && !has_body,
             is_export: is_extern && has_body,
             return_type: self.s.symbols[sym].return_type,
-            line: 0,
-            column: 0,
+            line: self.s.tree.toks[self.s.tree.funcs[f].name].line,
+            column: self.s.tree.toks[self.s.tree.funcs[f].name].column,
             params: params,
             slots: Vec.new(),
             blocks: Vec.new(),
