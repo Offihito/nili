@@ -101,6 +101,8 @@ pub struct Codegen {
     source: String,
     // no libc, no runtime and no c main: an object for a kernel to link
     freestanding: bool,
+    // 0 to 3 like cc's -O. a kernel always gets 2, its globals only get their values when the optimizer folds them
+    level: int,
     // the first error, and where it is when line > 0
     error: String,
     error_line: int,
@@ -309,6 +311,7 @@ pub func new(l: lower.Lowerer, source: str, freestanding: bool) -> Codegen {
         l: l,
         source: String.from(source),
         freestanding: freestanding,
+        level: 2,
         error: String.new(),
         error_line: 0,
         error_column: 0,
@@ -2699,8 +2702,12 @@ impl Codegen {
                 return self.fail(text);
             }
 
+            mut level = self.level;
+            if self.freestanding {
+                level = 2;
+            }
             machine = llvm.LLVMCreateTargetMachine(target[0], triple, "generic", features,
-                                                   i32(llvm.CODEGEN_LEVEL_DEFAULT), i32(llvm.RELOC_PIC),
+                                                   i32(level), i32(llvm.RELOC_PIC),
                                                    i32(llvm.CODE_MODEL_DEFAULT));
             llvm.LLVMSetTarget(self.module, triple);
             layout = llvm.LLVMCreateTargetDataLayout(machine);
@@ -2712,7 +2719,10 @@ impl Codegen {
 
             if ok {
                 options = llvm.LLVMCreatePassBuilderOptions();
-                failed = llvm.LLVMRunPasses(self.module, "default<O2>", machine, options);
+                mut passes = String.from("default<O");
+                passes.push(to_string(level));
+                passes.push(">");
+                failed = llvm.LLVMRunPasses(self.module, passes, machine, options);
                 llvm.LLVMDisposePassBuilderOptions(options);
                 if !is_null(failed) {
                     text = llvm.LLVMGetErrorMessage(failed);

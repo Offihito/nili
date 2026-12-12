@@ -21,6 +21,8 @@ mut link_flags: Vec[String] = Vec.new();
 mut freestanding = false;
 // --target after --freestanding, empty for this machine's cpu
 mut target_arch = String.new();
+// -O0 to -O3 for build, 2 when not given
+mut opt_level = 2;
 
 // text as it is, print would add a newline. the bytes live until write is done, so this is safe to call
 ikwid func put(fd: int, text: str) {
@@ -440,6 +442,7 @@ func check(path: str, mode: str, out_path: str) -> int {
                     return 0;
                 }
                 mut g = codegen.new(l, path, freestanding && mode == "b");
+                g.level = opt_level;
                 mut status = 0;
                 if mode == "l" {
                     if g.build() {
@@ -558,6 +561,18 @@ func main() -> int {
     if !freestanding {
         for i in 5..count {
             flag = arg(i);
+            mut level = -1;
+            for n in 0..4 {
+                mut name = String.from("-O");
+                name.push(to_string(n));
+                if flag == name {
+                    level = n;
+                }
+            }
+            if level >= 0 {
+                opt_level = level;
+                continue;
+            }
             flags_ok = flags_ok && is_link_input(&flag);
             link_flags.push(flag);
         }
@@ -570,7 +585,7 @@ func main() -> int {
     }
 
     put(2, "usage: nili -t|-p|-c|-i|-l <file>\n");
-    put(2, "       nili build <file> -o <out> [-Ldir -lname -Wl,opt -static lib.a...]\n");
+    put(2, "       nili build <file> -o <out> [-O0..-O3] [-Ldir -lname -Wl,opt -static lib.a...]\n");
     put(2, "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n");
     put(2, "       nili run <file> [args...]\n");
     put(2, "       nili --version\n");

@@ -476,7 +476,7 @@ without `ikwid` is an error.
 ## The compiler
 
 ```
-nili build app.nili -o app [-Ldir -lname -Wl,opt -static lib.a...]
+nili build app.nili -o app [-O0..-O3] [-Ldir -lname -Wl,opt -static lib.a...]
                                            build a program
 nili build k.nili -o k.o --freestanding [--target cpu]
                                            build an object for a kernel
@@ -486,7 +486,8 @@ nili -t | -p | -i | -l app.nili            show the tokens, the tree, the ir or 
 nili --version
 ```
 
-The runtime is compiled once
+A build optimizes like `-O2` unless told otherwise. `-O0` builds about four times faster and keeps every
+check, so it suits trying things out. A kernel object is always built at `-O2`. The runtime is compiled once
 and kept in `$XDG_CACHE_HOME/nili` (or `~/.cache/nili`), so later builds and `nili run` only link it. Windows
 compiles it every time for now.
 
