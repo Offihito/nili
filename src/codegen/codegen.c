@@ -910,9 +910,33 @@ static bool emit_vec(Codegen *gen, const IrInstr *instr, LLVMValueRef a, LLVMVal
     LLVMValueRef is_signed = LLVMConstInt(i64, instr->b.type == TYPE_INT, false);
 
     switch (instr->op) {
+        // with room left the item goes straight in, only a full vec calls the runtime to grow
         case IR_VEC_PUSH: {
+            LLVMValueRef count_at = LLVMBuildStructGEP2(builder, gen->vec_type, a, 1, "");
+            LLVMValueRef count = LLVMBuildLoad2(builder, i64, count_at, "");
+            LLVMValueRef cap = LLVMBuildLoad2(builder, i64, LLVMBuildStructGEP2(builder, gen->vec_type, a, 2, ""), "");
+            LLVMBasicBlockRef room = LLVMAppendBasicBlockInContext(gen->context, gen->func, "push.room");
+            LLVMBasicBlockRef grow = LLVMAppendBasicBlockInContext(gen->context, gen->func, "push.grow");
+            LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(gen->context, gen->func, "push.done");
+            LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntULT, count, cap, ""), room, grow);
+
+            LLVMPositionBuilderAtEnd(builder, room);
+            LLVMValueRef items = LLVMBuildLoad2(builder, ptr, LLVMBuildStructGEP2(builder, gen->vec_type, a, 0, ""), "");
+            LLVMValueRef fast = LLVMBuildGEP2(builder, item, items, &count, 1, "");
+            LLVMBuildStore(builder, LLVMBuildAdd(builder, count, LLVMConstInt(i64, 1, false), ""), count_at);
+            LLVMBuildBr(builder, done);
+
+            LLVMPositionBuilderAtEnd(builder, grow);
             LLVMValueRef args[] = {file, line, column, a, size};
-            LLVMBuildStore(builder, b, call_runtime(gen, "nili_vec_push", ptr, args, 5));
+            LLVMValueRef slow = call_runtime(gen, "nili_vec_push", ptr, args, 5);
+            LLVMBuildBr(builder, done);
+
+            LLVMPositionBuilderAtEnd(builder, done);
+            LLVMValueRef slot = LLVMBuildPhi(builder, ptr, "");
+            LLVMValueRef values[] = {fast, slow};
+            LLVMBasicBlockRef froms[] = {room, grow};
+            LLVMAddIncoming(slot, values, froms, 2);
+            LLVMBuildStore(builder, b, slot);
             return true;
         }
 

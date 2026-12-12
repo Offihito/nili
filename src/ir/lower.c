@@ -1503,7 +1503,9 @@ static bool lower_for(Lowerer *lowerer, const AstStmt *stmt) {
     IrOperand one = {.kind = IR_OPERAND_INT, .type = type};
     one.as.int_value = 1;
     IrInstr reload = {.op = IR_LOAD, .slot = var_slot, .dst = new_temp(lowerer, type)};
-    IrInstr add = {.op = IR_ADD, .a = reload.dst, .b = one, .dst = new_temp(lowerer, type)};
+    // the var is below the end here and cannot change in the body, so adding one never wraps.
+    // no overflow check lets llvm vectorize the loop
+    IrInstr add = {.op = IR_WRAP_ADD, .a = reload.dst, .b = one, .dst = new_temp(lowerer, type)};
     if (!emit(lowerer, reload) || !emit(lowerer, add) ||
         !emit(lowerer, (IrInstr){.op = IR_STORE, .slot = var_slot, .a = add.dst}) ||
         !emit(lowerer, (IrInstr){.op = IR_JMP, .then_block = cond_block}))

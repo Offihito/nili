@@ -1343,11 +1343,36 @@ impl Codegen {
             column = self.i32_const(at.column);
             is_signed = llvm.LLVMConstInt(t64, u64(self.is_int_flag(at.b.ty)), 0);
 
+            // with room left the item goes straight in, only a full vec calls the runtime to grow
             if at.op == ir.Op.VecPush {
+                count_at = llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 1, "");
+                count = llvm.LLVMBuildLoad2(bu, t64, count_at, "");
+                cap = llvm.LLVMBuildLoad2(bu, t64, llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 2, ""), "");
+                room = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "push.room");
+                grow = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "push.grow");
+                done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "push.done");
+                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_ULT), count, cap, ""), room, grow);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, room);
+                items = llvm.LLVMBuildLoad2(bu, p, llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 0, ""), "");
+                indices = one(count);
+                fast = llvm.LLVMBuildGEP2(bu, item, items, indices.as_ptr(), 1, "");
+                llvm.LLVMBuildStore(bu, llvm.LLVMBuildAdd(bu, count, llvm.LLVMConstInt(t64, 1, 0), ""), count_at);
+                llvm.LLVMBuildBr(bu, done);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, grow);
                 mut args = three(file, line, column);
                 args.push(a);
                 args.push(size);
-                llvm.LLVMBuildStore(bu, b, self.call_runtime("nili_vec_push", p, &args));
+                slow = self.call_runtime("nili_vec_push", p, &args);
+                llvm.LLVMBuildBr(bu, done);
+
+                llvm.LLVMPositionBuilderAtEnd(bu, done);
+                slot = llvm.LLVMBuildPhi(bu, p, "");
+                values = two(fast, slow);
+                froms = two(room, grow);
+                llvm.LLVMAddIncoming(slot, values.as_ptr(), froms.as_ptr(), 2);
+                llvm.LLVMBuildStore(bu, b, slot);
                 return self.nothing;
             }
             if at.op == ir.Op.VecPop {

@@ -1989,7 +1989,9 @@ impl Lowerer {
         self.block = inc_block;
         again = self.load(var_slot, t);
         next = self.temp(t);
-        self.op2(ir.Op.Add, next, again, ir.int_operand(t, 1));
+        // the var is below the end here and cannot change in the body, so adding one never wraps.
+        // no overflow check lets llvm vectorize the loop
+        self.op2(ir.Op.WrapAdd, next, again, ir.int_operand(t, 1));
         self.store(var_slot, next);
         self.jmp(cond_block);
         self.block = exit_block;
