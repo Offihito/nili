@@ -1,0 +1,483 @@
+// the ir, like include/nili/ir.h, and the text -i prints, the same as src/ir/ir.c.
+// operands and instrs hold no memory of their own: call arguments live in Module.args and text in Module.texts
+import sema.type;
+import ir.number;
+
+pub enum OperandKind {
+    NoOperand,
+    Temp,
+    Param,
+    Int,
+    Float,
+    Bool,
+    Str,
+    // all zero bits of any type, fills the values of the other variants in an enum
+    Zero,
+}
+
+pub struct Operand {
+    kind: OperandKind,
+    ty: int,
+    // temps and params
+    index: int,
+    bits: uint,
+    value: float,
+    flag: bool,
+    // into Module.texts, the bytes between the quotes with escapes still in
+    text: int,
+}
+
+pub func none() -> Operand {
+    return Operand { kind: OperandKind.NoOperand, ty: type.UNKNOWN, index: 0, bits: 0, value: 0.0, flag: false, text: -1 };
+}
+
+pub func operand(kind: OperandKind, ty: int) -> Operand {
+    mut o = none();
+    o.kind = kind;
+    o.ty = ty;
+    return o;
+}
+
+pub func int_operand(ty: int, bits: uint) -> Operand {
+    mut o = operand(OperandKind.Int, ty);
+    o.bits = bits;
+    return o;
+}
+
+pub func bool_operand(value: bool) -> Operand {
+    mut o = operand(OperandKind.Bool, type.BOOL);
+    o.flag = value;
+    return o;
+}
+
+pub func zero(ty: int) -> Operand {
+    return operand(OperandKind.Zero, ty);
+}
+
+pub enum Op {
+    Load, Store, Neg, Not, Convert,
+    Add, Sub, Mul, Div, Rem,
+    And, Or, Xor, Shl, Shr,
+    WrapAdd, WrapSub, WrapMul,
+    Eq, Ne, Lt, Le, Gt, Ge,
+    Addr, Index, Read, Write, Field,
+    Array, Struct, Fill, Slice, Len, Box, Drop,
+    VecPush, VecPop, VecInsert, VecRemove, VecClear, VecContains, VecFrom, VecClone, VecPtr,
+    PtrRead, PtrWrite, PtrOffset, FuncAddr, SizeOf, AlignOf, Asm,
+    MapInsert, MapGet, MapContains, MapRemove, MapKeys, MapClear, MapAt,
+    Call, Ret, Jmp, Br, Unreachable,
+}
+
+pub struct SlotRef {
+    is_global: bool,
+    index: int,
+}
+
+pub enum Builtin {
+    Print,
+    Panic,
+    // a function from the c runtime, named by runtime
+    Runtime,
+}
+
+pub struct Instr {
+    op: Op,
+    dst: Operand,
+    a: Operand,
+    b: Operand,
+    c: Operand,
+    slot: SlotRef,
+    then_block: int,
+    else_block: int,
+    is_builtin: bool,
+    builtin: Builtin,
+    runtime: str,
+    // the called function, or the one func_addr names
+    target: int,
+    // in Module.args
+    args: int,
+    arg_count: int,
+    line: int,
+    column: int,
+    file: int,
+}
+
+pub func instr(op: Op) -> Instr {
+    return Instr {
+        op: op,
+        dst: none(),
+        a: none(),
+        b: none(),
+        c: none(),
+        slot: SlotRef { is_global: false, index: 0 },
+        then_block: 0,
+        else_block: 0,
+        is_builtin: false,
+        builtin: Builtin.Print,
+        runtime: "",
+        target: 0,
+        args: 0,
+        arg_count: 0,
+        line: 0,
+        column: 0,
+        file: 0,
+    };
+}
+
+pub struct Block {
+    instrs: Vec[Instr],
+}
+
+pub struct Slot {
+    name: String,
+    // counts earlier slots with the same name so shadowed ones print apart
+    version: int,
+    ty: int,
+    // align(n) from the declaration, 0 for the type's own
+    align: int,
+}
+
+pub struct Function {
+    name: String,
+    is_init: bool,
+    // a c function, only declared
+    is_extern: bool,
+    // nili code that c calls by its own name
+    is_export: bool,
+    return_type: int,
+    line: int,
+    column: int,
+    params: Vec[int],
+    slots: Vec[Slot],
+    blocks: Vec[Block],
+    temp_count: int,
+}
+
+pub struct Module {
+    funcs: Vec[Function],
+    globals: Vec[Slot],
+    args: Vec[Operand],
+    texts: Vec[String],
+}
+
+pub func new_module() -> Module {
+    return Module { funcs: Vec.new(), globals: Vec.new(), args: Vec.new(), texts: Vec.new() };
+}
+
+func op_name(op: Op) -> str {
+    match op {
+        Op.Load => { return "load"; }
+        Op.Store => { return "store"; }
+        Op.Neg => { return "neg"; }
+        Op.Not => { return "not"; }
+        Op.Convert => { return "convert"; }
+        Op.Add => { return "add"; }
+        Op.Sub => { return "sub"; }
+        Op.Mul => { return "mul"; }
+        Op.Div => { return "div"; }
+        Op.Rem => { return "rem"; }
+        Op.And => { return "and"; }
+        Op.Or => { return "or"; }
+        Op.Xor => { return "xor"; }
+        Op.Shl => { return "shl"; }
+        Op.Shr => { return "shr"; }
+        Op.WrapAdd => { return "wrap_add"; }
+        Op.WrapSub => { return "wrap_sub"; }
+        Op.WrapMul => { return "wrap_mul"; }
+        Op.Eq => { return "eq"; }
+        Op.Ne => { return "ne"; }
+        Op.Lt => { return "lt"; }
+        Op.Le => { return "le"; }
+        Op.Gt => { return "gt"; }
+        Op.Ge => { return "ge"; }
+        Op.Addr => { return "addr"; }
+        Op.Index => { return "index"; }
+        Op.Read => { return "read"; }
+        Op.Write => { return "write"; }
+        Op.Field => { return "field"; }
+        Op.Array => { return "array"; }
+        Op.Struct => { return "struct"; }
+        Op.Fill => { return "fill"; }
+        Op.Slice => { return "slice"; }
+        Op.Len => { return "len"; }
+        Op.Box => { return "box"; }
+        Op.Drop => { return "drop"; }
+        Op.VecPush => { return "vec.push"; }
+        Op.VecPop => { return "vec.pop"; }
+        Op.VecInsert => { return "vec.insert"; }
+        Op.VecRemove => { return "vec.remove"; }
+        Op.VecClear => { return "vec.clear"; }
+        Op.VecContains => { return "vec.contains"; }
+        Op.VecFrom => { return "vec.from"; }
+        Op.VecClone => { return "vec.clone"; }
+        Op.VecPtr => { return "vec.ptr"; }
+        Op.PtrRead => { return "ptr_read"; }
+        Op.PtrWrite => { return "ptr_write"; }
+        Op.PtrOffset => { return "ptr_offset"; }
+        Op.FuncAddr => { return "func_addr"; }
+        Op.SizeOf => { return "size_of"; }
+        Op.AlignOf => { return "align_of"; }
+        Op.Asm => { return "asm"; }
+        Op.MapInsert => { return "map.insert"; }
+        Op.MapGet => { return "map.get"; }
+        Op.MapContains => { return "map.contains"; }
+        Op.MapRemove => { return "map.remove"; }
+        Op.MapKeys => { return "map.keys"; }
+        Op.MapClear => { return "map.clear"; }
+        Op.MapAt => { return "map.at"; }
+        Op.Call => { return "call"; }
+        Op.Ret => { return "ret"; }
+        Op.Jmp => { return "jmp"; }
+        Op.Br => { return "br"; }
+        Op.Unreachable => { return "unreachable"; }
+    }
+}
+
+pub func is_terminator(op: Op) -> bool {
+    return op == Op.Ret || op == Op.Jmp || op == Op.Br || op == Op.Unreachable;
+}
+
+// writes a module the way src/ir/ir.c prints it
+pub struct Printer {
+    out: String,
+}
+
+impl Printer {
+    func operand(mut self, m: &Module, o: Operand) {
+        match o.kind {
+            OperandKind.NoOperand => {}
+            OperandKind.Temp => {
+                self.out.push_char('%');
+                self.out.push(to_string(o.index));
+            }
+            OperandKind.Param => {
+                self.out.push("arg");
+                self.out.push(to_string(o.index));
+            }
+            OperandKind.Int => {
+                if type.is_signed(o.ty) {
+                    self.out.push(to_string(int(o.bits)));
+                } else {
+                    self.out.push(to_string(o.bits));
+                }
+            }
+            OperandKind.Float => {
+                // keep floats looking like floats so 1.0 doesnt print as 1
+                text = number.g17(o.value);
+                self.out.push(text.clone());
+                if !text.contains(".") && !text.contains("e") && !text.contains("n") && !text.contains("i") {
+                    self.out.push(".0");
+                }
+            }
+            OperandKind.Bool => {
+                if o.flag {
+                    self.out.push("true");
+                } else {
+                    self.out.push("false");
+                }
+            }
+            OperandKind.Str => {
+                self.out.push_char('"');
+                self.out.push(m.texts[o.text].clone());
+                self.out.push_char('"');
+            }
+            OperandKind.Zero => {
+                self.out.push("zero");
+            }
+        }
+    }
+
+    func slot_name(mut self, s: &Slot) {
+        self.out.push(s.name.clone());
+        if s.version > 0 {
+            self.out.push_char('.');
+            self.out.push(to_string(s.version));
+        }
+    }
+
+    func slot(mut self, m: &Module, f: int, r: SlotRef) {
+        if r.is_global {
+            self.out.push_char('@');
+            self.slot_name(&m.globals[r.index]);
+        } else {
+            self.slot_name(&m.funcs[f].slots[r.index]);
+        }
+    }
+
+    func pair(mut self, m: &Module, a: Operand, b: Operand) {
+        self.out.push_char(' ');
+        self.operand(m, a);
+        self.out.push(", ");
+        self.operand(m, b);
+    }
+
+    func instr(mut self, m: &Module, types: &type.Types, f: int, i: Instr) {
+        self.out.push("  ");
+        if i.dst.kind != OperandKind.NoOperand {
+            self.operand(m, i.dst);
+            self.out.push(": ");
+            self.out.push(types.name(i.dst.ty));
+            self.out.push(" = ");
+        }
+        self.out.push(op_name(i.op));
+
+        op = i.op;
+        if op == Op.Load || op == Op.Addr {
+            self.out.push_char(' ');
+            self.slot(m, f, i.slot);
+        } else if op == Op.Store {
+            self.out.push_char(' ');
+            self.slot(m, f, i.slot);
+            self.out.push(", ");
+            self.operand(m, i.a);
+        } else if op == Op.Neg || op == Op.Not || op == Op.Convert || op == Op.Read || op == Op.Fill ||
+                  op == Op.Len || op == Op.Box || op == Op.Drop || op == Op.Ret {
+            if i.a.kind != OperandKind.NoOperand {
+                self.out.push_char(' ');
+                self.operand(m, i.a);
+            }
+        } else if op == Op.Call {
+            if i.is_builtin {
+                self.out.push(" builtin ");
+                if i.builtin == Builtin.Runtime {
+                    self.out.push(i.runtime);
+                } else if i.builtin == Builtin.Panic {
+                    self.out.push("panic");
+                } else {
+                    self.out.push("print");
+                }
+                self.out.push_char('(');
+            } else {
+                self.out.push(" @");
+                self.out.push(m.funcs[i.target].name.clone());
+                self.out.push_char('(');
+            }
+            for k in 0..i.arg_count {
+                if k > 0 {
+                    self.out.push(", ");
+                }
+                self.operand(m, m.args[i.args + k]);
+            }
+            self.out.push_char(')');
+        } else if op == Op.Slice {
+            self.pair(m, i.a, i.b);
+            self.out.push(", ");
+            self.operand(m, i.c);
+        } else if op == Op.Asm {
+            self.pair(m, i.a, i.b);
+            for k in 0..i.arg_count {
+                self.out.push(", ");
+                self.operand(m, m.args[i.args + k]);
+            }
+        } else if op == Op.Array || op == Op.Struct {
+            for k in 0..i.arg_count {
+                if k > 0 {
+                    self.out.push(", ");
+                } else {
+                    self.out.push_char(' ');
+                }
+                self.operand(m, m.args[i.args + k]);
+            }
+        } else if op == Op.SizeOf || op == Op.AlignOf {
+            self.out.push_char(' ');
+            self.out.push(types.name(i.a.ty));
+        } else if op == Op.FuncAddr {
+            self.out.push(" @");
+            self.out.push(m.funcs[i.target].name.clone());
+        } else if op == Op.Jmp {
+            self.out.push(" bb");
+            self.out.push(to_string(i.then_block));
+        } else if op == Op.Br {
+            self.out.push_char(' ');
+            self.operand(m, i.a);
+            self.out.push(", bb");
+            self.out.push(to_string(i.then_block));
+            self.out.push(", bb");
+            self.out.push(to_string(i.else_block));
+        } else if op == Op.Unreachable {
+        } else if is_two(op) {
+            self.pair(m, i.a, i.b);
+        } else {
+            // vec, map and pointer ops show whichever of a, b and c are there
+            if i.a.kind != OperandKind.NoOperand {
+                self.out.push_char(' ');
+                self.operand(m, i.a);
+                if i.b.kind != OperandKind.NoOperand {
+                    self.out.push(", ");
+                    self.operand(m, i.b);
+                    if i.c.kind != OperandKind.NoOperand {
+                        self.out.push(", ");
+                        self.operand(m, i.c);
+                    }
+                }
+            }
+        }
+        self.out.push_char('\n');
+    }
+
+    func function(mut self, m: &Module, types: &type.Types, f: int) {
+        if m.funcs[f].is_export {
+            self.out.push("export func ");
+        } else {
+            self.out.push("func ");
+        }
+        self.out.push(m.funcs[f].name.clone());
+        self.out.push_char('(');
+        for i in 0..len(m.funcs[f].params) {
+            if i > 0 {
+                self.out.push(", ");
+            }
+            self.out.push(types.name(m.funcs[f].params[i]));
+        }
+        self.out.push_char(')');
+        if m.funcs[f].return_type != type.VOID {
+            self.out.push(" -> ");
+            self.out.push(types.name(m.funcs[f].return_type));
+        }
+        self.out.push_char('\n');
+
+        for i in 0..len(m.funcs[f].slots) {
+            self.out.push("  slot ");
+            self.slot_name(&m.funcs[f].slots[i]);
+            self.out.push(": ");
+            self.out.push(types.name(m.funcs[f].slots[i].ty));
+            self.out.push_char('\n');
+        }
+        for b in 0..len(m.funcs[f].blocks) {
+            self.out.push("bb");
+            self.out.push(to_string(b));
+            self.out.push(":\n");
+            for i in 0..len(m.funcs[f].blocks[b].instrs) {
+                self.instr(m, types, f, m.funcs[f].blocks[b].instrs[i]);
+            }
+        }
+    }
+
+    func module(mut self, m: &Module, types: &type.Types) {
+        for i in 0..len(m.globals) {
+            self.out.push("global @");
+            self.slot_name(&m.globals[i]);
+            self.out.push(": ");
+            self.out.push(types.name(m.globals[i].ty));
+            if m.globals[i].align > 0 {
+                self.out.push(" align ");
+                self.out.push(to_string(m.globals[i].align));
+            }
+            self.out.push_char('\n');
+        }
+        for i in 0..len(m.funcs) {
+            if i > 0 || len(m.globals) > 0 {
+                self.out.push_char('\n');
+            }
+            self.function(m, types, i);
+        }
+    }
+}
+
+// the ops that print a, b
+func is_two(op: Op) -> bool {
+    return op == Op.Add || op == Op.Sub || op == Op.Mul || op == Op.Div || op == Op.Rem || op == Op.And ||
+           op == Op.Or || op == Op.Xor || op == Op.Shl || op == Op.Shr || op == Op.WrapAdd || op == Op.WrapSub ||
+           op == Op.WrapMul || op == Op.Eq || op == Op.Ne || op == Op.Lt || op == Op.Le || op == Op.Gt ||
+           op == Op.Ge || op == Op.Index || op == Op.Field || op == Op.Write;
+}

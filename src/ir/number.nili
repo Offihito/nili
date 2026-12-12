@@ -1,0 +1,431 @@
+// float literals read like strtod reads them, and floats written like printf's %.17g, which is how -i shows
+// float constants. both are worked out exactly with big numbers, the same way runtime/core.nili does for kernels
+
+// an unsigned number of up to 4352 bits, 32 bit limbs with the lowest first
+struct Big { limbs: [u32; 136], count: int }
+
+func big(value: u64) -> Big {
+    mut b = Big { limbs: [0; 136], count: 2 };
+    b.limbs[0] = u32(value & 4294967295);
+    b.limbs[1] = u32(value >> 32);
+    b.trim();
+    return b;
+}
+
+func compare(a: &Big, b: &Big) -> int {
+    if a.count != b.count {
+        if a.count < b.count {
+            return -1;
+        }
+        return 1;
+    }
+    mut i = a.count - 1;
+    while i >= 0 {
+        if a.limbs[i] != b.limbs[i] {
+            if a.limbs[i] < b.limbs[i] {
+                return -1;
+            }
+            return 1;
+        }
+        i -= 1;
+    }
+    return 0;
+}
+
+impl Big {
+    func trim(mut self) {
+        while self.count > 0 && self.limbs[self.count - 1] == 0 {
+            self.count -= 1;
+        }
+    }
+
+    // self * factor + add
+    func mul_add(mut self, factor: u32, add: u32) {
+        mut carry = u64(add);
+        for i in 0..self.count {
+            v = u64(self.limbs[i]) * u64(factor) + carry;
+            self.limbs[i] = u32(v & 4294967295);
+            carry = v >> 32;
+        }
+        if carry > 0 {
+            self.limbs[self.count] = u32(carry);
+            self.count += 1;
+        }
+    }
+
+    func shl(mut self, bits: int) {
+        if self.count == 0 || bits == 0 {
+            return;
+        }
+        words = bits / 32;
+        rest = u64(bits % 32);
+        old = self.count;
+        self.count = old + words + 1;
+        mut i = self.count - 1;
+        while i >= 0 {
+            from = i - words;
+            mut v: u64 = 0;
+            if from >= 0 && from < old {
+                v = u64(self.limbs[from]) << rest;
+            }
+            if rest > 0 && from >= 1 && from - 1 < old {
+                v = v | (u64(self.limbs[from - 1]) >> (32 - rest));
+            }
+            self.limbs[i] = u32(v & 4294967295);
+            i -= 1;
+        }
+        self.trim();
+    }
+
+    func is_zero(&self) -> bool {
+        return self.count == 0;
+    }
+
+    func bits(&self) -> int {
+        if self.count == 0 {
+            return 0;
+        }
+        mut top = self.limbs[self.count - 1];
+        mut n = (self.count - 1) * 32;
+        while top > 0 {
+            top = top >> 1;
+            n += 1;
+        }
+        return n;
+    }
+
+    func mul_pow10(mut self, power: int) {
+        mut left = power;
+        while left >= 9 {
+            self.mul_add(1000000000, 0);
+            left -= 9;
+        }
+        while left > 0 {
+            self.mul_add(10, 0);
+            left -= 1;
+        }
+    }
+
+    func shr1(mut self) {
+        for i in 0..self.count {
+            mut v = self.limbs[i] >> 1;
+            if i + 1 < self.count {
+                v = v | (self.limbs[i + 1] << 31);
+            }
+            self.limbs[i] = v;
+        }
+        self.trim();
+    }
+
+    // self - other, other is not bigger
+    func sub(mut self, other: &Big) {
+        mut borrow: u64 = 0;
+        for i in 0..self.count {
+            mut o: u64 = borrow;
+            if i < other.count {
+                o += u64(other.limbs[i]);
+            }
+            a = u64(self.limbs[i]);
+            if a >= o {
+                self.limbs[i] = u32(a - o);
+                borrow = 0;
+            } else {
+                self.limbs[i] = u32(a + 4294967296 - o);
+                borrow = 1;
+            }
+        }
+        self.trim();
+    }
+}
+
+func infinity() -> float {
+    mut value = 1.0;
+    for k in 0..1024 {
+        value = value * 2.0;
+    }
+    return value;
+}
+
+// num / den * 2^e2 rounded to the nearest float, ties to even
+func round_ratio(num_in: Big, den_in: Big, e2: int) -> float {
+    mut num = num_in;
+    mut den = den_in;
+    // b makes num / den / 2^b fall in [2^52, 2^53), never below what the smallest float needs
+    mut b = num.bits() - den.bits() - 53;
+    if b < -1074 - e2 {
+        b = -1074 - e2;
+    }
+    if b < 0 {
+        num.shl(0 - b);
+    } else {
+        den.shl(b);
+    }
+    mut top = den;
+    top.shl(53);
+    if compare(&num, &top) >= 0 {
+        den.shl(1);
+        b += 1;
+    }
+
+    mut q: u64 = 0;
+    mut step = den;
+    step.shl(52);
+    mut bit = 52;
+    while bit >= 0 {
+        if compare(&num, &step) >= 0 {
+            num.sub(&step);
+            q = q | (u64(1) << u64(bit));
+        }
+        step.shr1();
+        bit -= 1;
+    }
+
+    mut twice = num;
+    twice.shl(1);
+    c = compare(&twice, &den);
+    if c > 0 || (c == 0 && q % 2 == 1) {
+        q += 1;
+        if q == 9007199254740992 {
+            q = 4503599627370496;
+            b += 1;
+        }
+    }
+    exponent = b + e2;
+    if q != 0 && exponent > 971 {
+        return infinity();
+    }
+
+    // doubling and halving are exact, the result has room for every bit of q
+    mut value = float(q);
+    for i in 0..exponent {
+        value = value * 2.0;
+    }
+    for i in exponent..0 {
+        value = value * 0.5;
+    }
+    return value;
+}
+
+// a float literal like 1_000.5e-3, which the lexer already checked
+pub func read_float(text: &String) -> float {
+    cs = text.chars();
+    mut n = big(0);
+    mut kept = 0;
+    mut sticky = false;
+    // the power of ten the kept digits are scaled by
+    mut scale = 0;
+    mut seen_point = false;
+    mut i = 0;
+    while i < len(cs) && cs[i] != 'e' && cs[i] != 'E' {
+        c = cs[i];
+        if c == '.' {
+            seen_point = true;
+        } else if c != '_' {
+            d = u32(c) - 48;
+            if n.is_zero() && d == 0 {
+                if seen_point {
+                    scale -= 1;
+                }
+            } else if kept < 800 {
+                n.mul_add(10, d);
+                kept += 1;
+                if seen_point {
+                    scale -= 1;
+                }
+            } else {
+                sticky = sticky || d != 0;
+                if !seen_point {
+                    scale += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    mut exponent = 0;
+    mut negative = false;
+    i += 1;
+    if i < len(cs) && (cs[i] == '+' || cs[i] == '-') {
+        negative = cs[i] == '-';
+        i += 1;
+    }
+    while i < len(cs) {
+        // far past any float, so it can stop growing
+        if cs[i] != '_' && exponent < 100000 {
+            exponent = exponent * 10 + int(u32(cs[i]) - 48);
+        }
+        i += 1;
+    }
+    if negative {
+        exponent = 0 - exponent;
+    }
+
+    // a digit 1 past the kept ones rounds the same way the dropped digits would
+    if sticky {
+        n.mul_add(10, 1);
+        kept += 1;
+        scale -= 1;
+    }
+    if n.is_zero() {
+        return 0.0;
+    }
+    e10 = scale + exponent;
+    if kept - 1 + e10 > 310 {
+        return infinity();
+    }
+    if kept - 1 + e10 < -330 {
+        return 0.0;
+    }
+    mut den = big(1);
+    if e10 >= 0 {
+        n.mul_pow10(e10);
+    } else {
+        den.mul_pow10(0 - e10);
+    }
+    return round_ratio(n, den, 0);
+}
+
+// the first 17 decimal digits of m * 2^e2 rounded half to even, and the power of ten of the first
+struct Digits { d: [u8; 17], exp: int }
+
+func decimal_digits(m: u64, e2: int) -> Digits {
+    mut n = big(m);
+    mut d = big(1);
+    if e2 > 0 {
+        n.shl(e2);
+    } else {
+        d.shl(0 - e2);
+    }
+    mut exp = 0;
+    mut ten = d;
+    ten.mul_add(10, 0);
+    while compare(&n, &ten) >= 0 {
+        d.mul_add(10, 0);
+        ten.mul_add(10, 0);
+        exp += 1;
+    }
+    while compare(&n, &d) < 0 {
+        n.mul_add(10, 0);
+        exp -= 1;
+    }
+
+    mut out = Digits { d: [0; 17], exp: exp };
+    for i in 0..17 {
+        mut digit: u8 = 0;
+        while compare(&n, &d) >= 0 {
+            n.sub(&d);
+            digit += 1;
+        }
+        out.d[i] = digit;
+        n.mul_add(10, 0);
+    }
+
+    // n is ten times what is left, so half of a unit is five d
+    mut half = d;
+    half.mul_add(5, 0);
+    c = compare(&n, &half);
+    if c > 0 || (c == 0 && out.d[16] % 2 == 1) {
+        mut i = 16;
+        mut carry = true;
+        while carry && i >= 0 {
+            if out.d[i] == 9 {
+                out.d[i] = 0;
+                i -= 1;
+            } else {
+                out.d[i] += 1;
+                carry = false;
+            }
+        }
+        if carry {
+            out.d[0] = 1;
+            out.exp += 1;
+        }
+    }
+    return out;
+}
+
+func digit(d: u8) -> char {
+    return char(48 + u32(d));
+}
+
+// %.17g of a value that is not a nan
+pub func g17(value: float) -> String {
+    mut out = String.new();
+    negative = value < 0.0 || (value == 0.0 && 1.0 / value < 0.0);
+    mut v = value;
+    if negative {
+        out.push_char('-');
+        v = -v;
+    }
+    if v > 1.7976931348623157e308 {
+        out.push("inf");
+        return out;
+    }
+    if v == 0.0 {
+        out.push("0");
+        return out;
+    }
+
+    // v is m * 2^e2 with m a whole number of 53 bits
+    mut scaled = v;
+    mut e2 = 0;
+    while scaled >= 9007199254740992.0 {
+        scaled = scaled * 0.5;
+        e2 += 1;
+    }
+    while scaled < 4503599627370496.0 {
+        scaled = scaled * 2.0;
+        e2 -= 1;
+    }
+    ds = decimal_digits(u64(scaled), e2);
+
+    // %g drops the zeros at the end
+    mut last = 17;
+    while last > 1 && ds.d[last - 1] == 0 {
+        last -= 1;
+    }
+    x = ds.exp;
+    if x < -4 || x >= 17 {
+        out.push_char(digit(ds.d[0]));
+        if last > 1 {
+            out.push_char('.');
+            for i in 1..last {
+                out.push_char(digit(ds.d[i]));
+            }
+        }
+        out.push_char('e');
+        mut e = x;
+        if e < 0 {
+            out.push_char('-');
+            e = 0 - e;
+        } else {
+            out.push_char('+');
+        }
+        if e >= 100 {
+            out.push_char(digit(u8(e / 100)));
+        }
+        out.push_char(digit(u8(e / 10 % 10)));
+        out.push_char(digit(u8(e % 10)));
+        return out;
+    }
+    if x >= 0 {
+        for i in 0..x + 1 {
+            out.push_char(digit(ds.d[i]));
+        }
+        if last > x + 1 {
+            out.push_char('.');
+            for i in x + 1..last {
+                out.push_char(digit(ds.d[i]));
+            }
+        }
+        return out;
+    }
+    out.push("0.");
+    for i in 0..0 - x - 1 {
+        out.push_char('0');
+    }
+    for i in 0..last {
+        out.push_char(digit(ds.d[i]));
+    }
+    return out;
+}
