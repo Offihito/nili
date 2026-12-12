@@ -797,12 +797,21 @@ impl Sema {
         }
     }
 
+    // the runtime core of a freestanding build is never imported, so it has no name, like an empty token in c
+    func module_name(&self, module: int) -> String {
+        t = self.module_names[module];
+        if t < 0 {
+            return String.new();
+        }
+        return self.text(t);
+    }
+
     // types from an imported file are named module.Name, so two files can each have their own Point
     func type_label(&self, module: int, name: int) -> String {
         if module == 0 {
             return self.text(name);
         }
-        mut label = self.text(self.module_names[module]);
+        mut label = self.module_name(module);
         label.push(".");
         label.push(self.tree.toks[name].text);
         return label;

@@ -2083,7 +2083,7 @@ impl Lowerer {
             if owner != type.UNKNOWN {
                 full.push(self.s.types.name(owner));
             } else {
-                full.push(self.s.tree.toks[self.s.module_names[module]].text.clone());
+                full.push(self.s.module_name(module));
             }
             full.push(".");
             full.push(name);
