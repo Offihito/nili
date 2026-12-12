@@ -541,14 +541,14 @@ int main(int argc, char **argv) {
                       strcmp(argv[1], "-i") == 0 || strcmp(argv[1], "-l") == 0))
         return run_frontend(argv[2], argv[1][1], NULL);
 
-    // nili build file -o out -lfoo -lbar, only -l flags so cc never gets anything else from here.
+    // nili build file -o out -Ldir -lfoo -lbar, only -L and -l flags so cc never gets anything else from here.
     // nili build file -o out.o --freestanding [--target cpu] makes an object for a kernel instead
     freestanding = (argc == 6 || (argc == 8 && strcmp(argv[6], "--target") == 0)) &&
                    strcmp(argv[5], "--freestanding") == 0;
     target_arch = freestanding && argc == 8 ? argv[7] : NULL;
     bool flags_ok = true;
     for (int i = 5; i < argc && !freestanding; i++)
-        flags_ok = flags_ok && strncmp(argv[i], "-l", 2) == 0 && argv[i][2] != '\0';
+        flags_ok = flags_ok && (strncmp(argv[i], "-l", 2) == 0 || strncmp(argv[i], "-L", 2) == 0) && argv[i][2] != '\0';
     if (argc >= 5 && flags_ok && strcmp(argv[1], "build") == 0 && strcmp(argv[3], "-o") == 0) {
         link_flags = freestanding ? NULL : argv + 5;
         link_flag_count = freestanding ? 0 : argc - 5;
@@ -556,7 +556,7 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr, "usage: nili -t|-p|-c|-i|-l <file>\n"
-                    "       nili build <file> -o <out> [-lname...]\n"
+                    "       nili build <file> -o <out> [-Ldir...] [-lname...]\n"
                     "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n"
                     "       nili --version\n");
     return 1;

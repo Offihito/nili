@@ -398,7 +398,8 @@ without `ikwid` is an error.
 ## The compiler
 
 ```
-nili build app.nili -o app [-lname...]    build a program
+nili build app.nili -o app [-Ldir...] [-lname...]
+                                           build a program
 nili build k.nili -o k.o --freestanding [--target cpu]
                                            build an object for a kernel
 nili -c app.nili                           only check it
