@@ -1,0 +1,4 @@
+tests/errors/hex_escape_high.nili:3:9: error: invalid escape, \x goes from \x00 to \x7f, a higher char is written \u{...}
+ 3 |     s = "\x80";
+   |         ^
+exit 1

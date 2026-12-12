@@ -157,6 +157,13 @@ impl Lexer {
         if c == 'n' || c == 't' || c == 'r' || c == '0' || c == '\'' || c == '"' || c == '\\' {
             return 2;
         }
+        // \x1b is one ascii byte, higher ones would not be utf-8 on their own
+        if c == 'x' {
+            if to - i < 4 || digit_value(self.cs[i + 2]) > 7 || digit_value(self.cs[i + 3]) > 15 {
+                return 0;
+            }
+            return 4;
+        }
         // \u{1f600} takes one to six hex digits
         if c != 'u' || to - i < 4 || self.cs[i + 2] != '{' {
             return 0;

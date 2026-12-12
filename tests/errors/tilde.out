@@ -1,0 +1,4 @@
+tests/errors/tilde.nili:3:9: error: invalid token '~', nili writes bitwise not as !x
+ 3 |     x = ~5;
+   |         ^
+exit 1

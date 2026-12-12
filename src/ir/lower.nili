@@ -186,6 +186,9 @@ func char_value(text: &String) -> uint {
     if c == 't' { return 9; }
     if c == 'r' { return 13; }
     if c == '0' { return 0; }
+    if c == 'x' {
+        return hex_digit(cs[3]) * 16 + hex_digit(cs[4]);
+    }
     if c != 'u' {
         return uint(c);
     }

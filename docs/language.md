@@ -32,7 +32,8 @@ variables and imports, but no other statements.
   defer import pub extern int uint float str bool char`.
 - **Integers.** `42`, `1_000_000`, `0x1f`, `0b1010`, `0o17`.
 - **Floats.** `2.5`, `1e9`, `1.5e-3`.
-- **Chars.** `'a'`. Escapes are `\n \t \r \0 \' \" \\` and `\u{1f600}`, which takes one to six hex digits.
+- **Chars.** `'a'`. Escapes are `\n \t \r \0 \' \" \\`, `\x1b` for an ASCII byte from `\x00` to `\x7f`, and
+  `\u{1f600}`, which takes one to six hex digits.
 - **Strings.** `"text"`, with the same escapes.
 
 ## Types

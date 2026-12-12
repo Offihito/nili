@@ -932,6 +932,18 @@ impl Parser {
     }
 
     // the whole file, or why it is not a program
+    // what is wrong with a token the lexer could not read, said as plainly as it can be
+    func bad_message(&self, t: int) -> str {
+        if self.tree.toks[t].text == "~" {
+            return "invalid token '~', nili writes bitwise not as !x";
+        }
+        first = self.tree.toks[t].text.slice(0, 1);
+        if (first == "\"" || first == "'") && self.tree.toks[t].text.contains("\\x") {
+            return "invalid escape, \\x goes from \\x00 to \\x7f, a higher char is written \\u{...}";
+        }
+        return "invalid token";
+    }
+
     func parse(mut self, file: int) -> Result[int, Fail] {
         self.file = file;
         self.pos = len(self.tree.toks);
@@ -947,7 +959,7 @@ impl Parser {
             }
             Err(f) => {
                 if self.bad >= 0 {
-                    return Err(Fail { at: self.bad, message: "invalid token" });
+                    return Err(Fail { at: self.bad, message: self.bad_message(self.bad) });
                 }
                 return Err(f);
             }

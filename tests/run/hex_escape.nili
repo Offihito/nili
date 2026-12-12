@@ -1,0 +1,9 @@
+// nili only: \x00 to \x7f put one ascii byte in a string or a char
+func main() {
+    text = "a\x41\x7a\x20b";
+    print(text, len(text));
+    esc = '\x1b';
+    print(u32(esc), u32('\x7f'));
+    bytes = "\x00\x01".bytes();
+    print(bytes[0], bytes[1]);
+}
