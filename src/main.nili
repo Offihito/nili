@@ -4,6 +4,7 @@ import lexer.token;
 import parser.ast;
 import parser.parser;
 import sema.sema;
+import ir.lower;
 
 extern func write(fd: i32, data: *u8, size: u64) -> i64;
 extern func isatty(fd: i32) -> i32;
@@ -266,12 +267,17 @@ func print_tree(path: str) -> int {
     }
 }
 
-// -c checks the program and prints every error sema found
-func check(path: str) -> int {
+// -c checks the program and prints every error sema found, -i prints the ir of a program that passes
+func check(path: str, lowers: bool) -> int {
     match load(path) {
         Ok(tree) => {
             mut s = sema.new(tree);
             if s.check() {
+                if lowers {
+                    mut l = lower.new(s);
+                    l.program();
+                    put(1, l.text());
+                }
                 return 0;
             }
             for i in 0..len(s.errors) {
@@ -289,16 +295,16 @@ func check(path: str) -> int {
 
 func main() -> int {
     mode = arg(1);
-    if arg_count() != 3 || (mode != "-t" && mode != "-p" && mode != "-c") {
-        print("usage: nili -t|-p|-c <file>");
+    if arg_count() != 3 || (mode != "-t" && mode != "-p" && mode != "-c" && mode != "-i") {
+        print("usage: nili -t|-p|-c|-i <file>");
         return 1;
     }
     path = arg(2);
     if mode == "-p" {
         return print_tree(path);
     }
-    if mode == "-c" {
-        return check(path);
+    if mode == "-c" || mode == "-i" {
+        return check(path, mode == "-i");
     }
     match read_file(path) {
         Ok(source) => {

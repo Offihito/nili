@@ -1,0 +1,2244 @@
+// turns a checked program into the ir, step for step like src/ir/lower.c so -i prints the same text
+import lexer.token;
+import parser.ast;
+import sema.sema;
+import sema.type;
+import ir.ir;
+import ir.number;
+
+struct Binding {
+    // the name token, -1 for a defer
+    name: int,
+    slot: ir.SlotRef,
+    // the slot holds the address of the value, like `mut self`
+    is_ref: bool,
+    // an owned local has a flag slot that says whether it still has to be dropped
+    owned: bool,
+    flag: ir.SlotRef,
+    // not a variable but a defer with this body, run where the drops run
+    deferred: int,
+    // the file a global is in, the same name may be a global in another file too
+    module: int,
+}
+
+struct Loop {
+    continue_block: int,
+    break_block: int,
+    // bindings from here on live inside the loop and are dropped by break and continue
+    mark: int,
+}
+
+func no_binding() -> Binding {
+    nowhere = ir.SlotRef { is_global: false, index: 0 };
+    return Binding { name: -1, slot: nowhere, is_ref: false, owned: false, flag: nowhere, deferred: -1, module: 0 };
+}
+
+pub struct Lowerer {
+    s: sema.Sema,
+    m: ir.Module,
+    // the ir function being lowered into
+    cur: int,
+    // the file of the code being lowered, its globals are the ones its plain names mean
+    file: int,
+    block: int,
+    scope_depth: int,
+    // bindings from here on belong to the current function and are dropped by return
+    func_mark: int,
+    has_init: bool,
+    init_func: int,
+    init_block: int,
+    bindings: Vec[Binding],
+    loops: Vec[Loop],
+    // the ir function of every func stmt, -1 for the other stmts
+    ids: Vec[int],
+    // a token that says self, the ast keeps no name for it
+    self_tok: int,
+}
+
+pub func new(s: sema.Sema) -> Lowerer {
+    mut l = Lowerer {
+        s: s,
+        m: ir.new_module(),
+        cur: 0,
+        file: 0,
+        block: 0,
+        scope_depth: 0,
+        func_mark: 0,
+        has_init: false,
+        init_func: 0,
+        init_block: 0,
+        bindings: Vec.new(),
+        loops: Vec.new(),
+        ids: Vec.new(),
+        self_tok: 0,
+    };
+    for i in 0..len(l.s.tree.stmts) {
+        l.ids.push(-1);
+    }
+    l.s.tree.toks.push(token.Token { kind: token.Kind.Identifier, text: String.from("self"), line: 0, column: 0 });
+    l.self_tok = len(l.s.tree.toks) - 1;
+    return l;
+}
+
+func binary_op(op: token.Kind) -> ir.Op {
+    match op {
+        token.Kind.Plus => { return ir.Op.Add; }
+        token.Kind.Minus => { return ir.Op.Sub; }
+        token.Kind.Star => { return ir.Op.Mul; }
+        token.Kind.Slash => { return ir.Op.Div; }
+        token.Kind.Percent => { return ir.Op.Rem; }
+        token.Kind.Amp => { return ir.Op.And; }
+        token.Kind.Pipe => { return ir.Op.Or; }
+        token.Kind.Caret => { return ir.Op.Xor; }
+        token.Kind.LessLess => { return ir.Op.Shl; }
+        token.Kind.GreaterGreater => { return ir.Op.Shr; }
+        token.Kind.EqualEqual => { return ir.Op.Eq; }
+        token.Kind.BangEqual => { return ir.Op.Ne; }
+        token.Kind.Less => { return ir.Op.Lt; }
+        token.Kind.LessEqual => { return ir.Op.Le; }
+        token.Kind.Greater => { return ir.Op.Gt; }
+        _ => { return ir.Op.Ge; }
+    }
+}
+
+func compound_op(op: token.Kind) -> ir.Op {
+    match op {
+        token.Kind.PlusEqual => { return ir.Op.Add; }
+        token.Kind.MinusEqual => { return ir.Op.Sub; }
+        token.Kind.StarEqual => { return ir.Op.Mul; }
+        token.Kind.SlashEqual => { return ir.Op.Div; }
+        token.Kind.AmpEqual => { return ir.Op.And; }
+        token.Kind.PipeEqual => { return ir.Op.Or; }
+        token.Kind.CaretEqual => { return ir.Op.Xor; }
+        token.Kind.LessLessEqual => { return ir.Op.Shl; }
+        token.Kind.GreaterGreaterEqual => { return ir.Op.Shr; }
+        _ => { return ir.Op.Rem; }
+    }
+}
+
+// String's methods are c functions named after them
+func string_function(name: str) -> str {
+    if name == "new" { return "nili_string_new"; }
+    if name == "from" { return "nili_string_from"; }
+    if name == "push" { return "nili_string_push"; }
+    if name == "push_char" { return "nili_string_push_char"; }
+    if name == "contains" { return "nili_string_contains"; }
+    if name == "find" { return "nili_string_find"; }
+    if name == "slice" { return "nili_string_slice"; }
+    if name == "clone" { return "nili_string_clone"; }
+    if name == "chars" { return "nili_string_chars"; }
+    if name == "bytes" { return "nili_string_bytes"; }
+    return "";
+}
+
+func io_function(name: str) -> str {
+    if name == "read_line" { return "nili_read_line"; }
+    if name == "read_file" { return "nili_read_file"; }
+    if name == "write_file" { return "nili_write_file"; }
+    if name == "arg_count" { return "nili_arg_count"; }
+    if name == "arg" { return "nili_arg"; }
+    if name == "parse_int" { return "nili_parse_int"; }
+    if name == "parse_float" { return "nili_parse_float"; }
+    if name == "from_c" { return "nili_string_from_c"; }
+    return "";
+}
+
+func wide_type(t: int) -> int {
+    if type.is_float(t) {
+        return type.FLOAT;
+    }
+    if type.is_integer(t) {
+        if type.is_signed(t) {
+            return type.INT;
+        }
+        return type.UINT;
+    }
+    return t;
+}
+
+func to_string_function(t: int) -> str {
+    if t == type.INT { return "nili_to_string_int"; }
+    if t == type.UINT { return "nili_to_string_uint"; }
+    if t == type.FLOAT { return "nili_to_string_float"; }
+    if t == type.BOOL { return "nili_to_string_bool"; }
+    if t == type.CHAR { return "nili_to_string_char"; }
+    return "nili_string_from";
+}
+
+func hex_digit(c: char) -> uint {
+    if c >= '0' && c <= '9' {
+        return uint(c) - uint('0');
+    }
+    if c >= 'a' && c <= 'f' {
+        return uint(c) - uint('a') + 10;
+    }
+    return uint(c) - uint('A') + 10;
+}
+
+// the value of a char literal, the lexer already checked it holds exactly one char
+func char_value(text: &String) -> uint {
+    cs = text.chars();
+    if cs[1] != '\\' {
+        return uint(cs[1]);
+    }
+    c = cs[2];
+    if c == 'n' { return 10; }
+    if c == 't' { return 9; }
+    if c == 'r' { return 13; }
+    if c == '0' { return 0; }
+    if c != 'u' {
+        return uint(c);
+    }
+    mut value: uint = 0;
+    mut i = 4;
+    while cs[i] != '}' {
+        value = value * 16 + hex_digit(cs[i]);
+        i += 1;
+    }
+    return value;
+}
+
+impl Lowerer {
+    func ty(&self, e: int) -> int {
+        return self.s.notes[e].ty;
+    }
+
+    func owned(&self, t: int) -> bool {
+        return self.s.types.owned(t);
+    }
+
+    func kind(&self, t: int) -> type.Kind {
+        return self.s.types.kind(t);
+    }
+
+    func at(&self, t: int) -> int {
+        return t - type.FIRST_COMPOUND;
+    }
+
+    func list(&self, i: int) -> int {
+        return self.s.tree.lists[i];
+    }
+
+    func named(&self, tok: int, word: str) -> bool {
+        return self.s.tree.toks[tok].text == word;
+    }
+
+    func same(&self, a: int, b: int) -> bool {
+        return self.s.tree.toks[a].text == self.s.tree.toks[b].text;
+    }
+
+    func ptr(mut self, t: int) -> int {
+        return self.s.types.ptr(t);
+    }
+
+    func func_of(&self, s: int) -> int {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Func(f) => {
+                return f;
+            }
+            _ => {
+                return -1;
+            }
+        }
+    }
+
+    func is_field(&self, e: int) -> bool {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Field(base, name) => {
+                return true;
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
+    func is_ident(&self, e: int) -> bool {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Ident(name) => {
+                return true;
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
+    // the base of a field, or -1
+    func field_base(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Field(base, name) => {
+                return base;
+            }
+            _ => {
+                return -1;
+            }
+        }
+    }
+
+    func field_name(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Field(base, name) => {
+                return name;
+            }
+            _ => {
+                return -1;
+            }
+        }
+    }
+
+    func ident_name(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Ident(name) => {
+                return name;
+            }
+            _ => {
+                return -1;
+            }
+        }
+    }
+
+    // the field with the name token in a struct, through a pointer to one too
+    func field_index(&self, t: int, name: int) -> int {
+        mut owner = t;
+        if self.kind(owner) == type.Kind.Ptr {
+            owner = self.s.types.elem(owner);
+        }
+        a = self.at(owner);
+        for i in 0..len(self.s.types.infos[a].field_names) {
+            if self.s.types.infos[a].field_names[i] == self.s.tree.toks[name].text {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    func variant_index(&self, t: int, name: int) -> int {
+        a = self.at(t);
+        for i in 0..len(self.s.types.infos[a].variant_names) {
+            if self.s.types.infos[a].variant_names[i] == self.s.tree.toks[name].text {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    func call_callee(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Call(callee, start, count) => {
+                return callee;
+            }
+            _ => {
+                return -1;
+            }
+        }
+    }
+
+    func call_start(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Call(callee, start, count) => {
+                return start;
+            }
+            _ => {
+                return 0;
+            }
+        }
+    }
+
+    func call_count(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Call(callee, start, count) => {
+                return count;
+            }
+            _ => {
+                return 0;
+            }
+        }
+    }
+
+    func call_arg(&self, e: int, i: int) -> int {
+        return self.list(self.call_start(e) + i);
+    }
+
+    // blocks, instructions and slots
+
+    func new_block(mut self) -> int {
+        self.m.funcs[self.cur].blocks.push(ir.Block { instrs: Vec.new() });
+        return len(self.m.funcs[self.cur].blocks) - 1;
+    }
+
+    func terminated(&self) -> bool {
+        n = len(self.m.funcs[self.cur].blocks[self.block].instrs);
+        return n > 0 && ir.is_terminator(self.m.funcs[self.cur].blocks[self.block].instrs[n - 1].op);
+    }
+
+    func emit(mut self, i: ir.Instr) {
+        // code after a return still needs a block, it just never runs
+        if self.terminated() {
+            self.block = self.new_block();
+        }
+        self.m.funcs[self.cur].blocks[self.block].instrs.push(i);
+    }
+
+    // an instruction with a list of operands, which go into the module's args
+    func emit_args(mut self, i: ir.Instr, args: &Vec[ir.Operand]) {
+        mut with = i;
+        with.args = len(self.m.args);
+        with.arg_count = len(args);
+        for k in 0..len(args) {
+            self.m.args.push(args[k]);
+        }
+        self.emit(with);
+    }
+
+    func temp(mut self, t: int) -> ir.Operand {
+        mut o = ir.operand(ir.OperandKind.Temp, t);
+        o.index = self.m.funcs[self.cur].temp_count;
+        self.m.funcs[self.cur].temp_count += 1;
+        return o;
+    }
+
+    func store(mut self, slot: ir.SlotRef, value: ir.Operand) {
+        mut i = ir.instr(ir.Op.Store);
+        i.slot = slot;
+        i.a = value;
+        self.emit(i);
+    }
+
+    func load(mut self, slot: ir.SlotRef, t: int) -> ir.Operand {
+        mut i = ir.instr(ir.Op.Load);
+        i.slot = slot;
+        i.dst = self.temp(t);
+        self.emit(i);
+        return i.dst;
+    }
+
+    func jmp(mut self, target: int) {
+        mut i = ir.instr(ir.Op.Jmp);
+        i.then_block = target;
+        self.emit(i);
+    }
+
+    func br(mut self, cond: ir.Operand, then_block: int, else_block: int) {
+        mut i = ir.instr(ir.Op.Br);
+        i.a = cond;
+        i.then_block = then_block;
+        i.else_block = else_block;
+        self.emit(i);
+    }
+
+    func op1(mut self, op: ir.Op, a: ir.Operand) {
+        mut i = ir.instr(op);
+        i.a = a;
+        self.emit(i);
+    }
+
+    // dst = op a, b with dst already made
+    func op2(mut self, op: ir.Op, dst: ir.Operand, a: ir.Operand, b: ir.Operand) {
+        mut i = ir.instr(op);
+        i.dst = dst;
+        i.a = a;
+        i.b = b;
+        self.emit(i);
+    }
+
+    func drop_at(mut self, ptr: ir.Operand) {
+        self.op1(ir.Op.Drop, ptr);
+    }
+
+    func version(&self, global: bool, name: str) -> int {
+        mut n = 0;
+        if global {
+            for i in 0..len(self.m.globals) {
+                if self.m.globals[i].name == name {
+                    n += 1;
+                }
+            }
+        } else {
+            for i in 0..len(self.m.funcs[self.cur].slots) {
+                if self.m.funcs[self.cur].slots[i].name == name {
+                    n += 1;
+                }
+            }
+        }
+        return n;
+    }
+
+    func declare_slot(mut self, name: int, t: int) -> ir.SlotRef {
+        global = self.scope_depth == 0;
+        text = self.s.tree.toks[name].text.clone();
+        v = self.version(global, text);
+        slot = ir.Slot { name: text, version: v, ty: t, align: 0 };
+        mut r = ir.SlotRef { is_global: global, index: 0 };
+        if global {
+            r.index = len(self.m.globals);
+            self.m.globals.push(slot);
+        } else {
+            r.index = len(self.m.funcs[self.cur].slots);
+            self.m.funcs[self.cur].slots.push(slot);
+        }
+        mut b = no_binding();
+        b.name = name;
+        b.slot = r;
+        b.module = self.file;
+        self.bindings.push(b);
+        return r;
+    }
+
+    // a hidden slot in the current function, used when a value has to cross blocks
+    func hidden_slot(mut self, t: int) -> ir.SlotRef {
+        v = self.version(false, ".tmp");
+        self.m.funcs[self.cur].slots.push(ir.Slot { name: String.from(".tmp"), version: v, ty: t, align: 0 });
+        return ir.SlotRef { is_global: false, index: len(self.m.funcs[self.cur].slots) - 1 };
+    }
+
+    // the newest binding now holds an owned value, globals are never dropped so they get no flag
+    func own(mut self, t: int) {
+        last = len(self.bindings) - 1;
+        if !self.owned(t) || self.bindings[last].slot.is_global {
+            return;
+        }
+        self.bindings[last].owned = true;
+        flag = self.hidden_slot(type.BOOL);
+        self.bindings[last].flag = flag;
+        self.store(flag, ir.bool_operand(true));
+    }
+
+    func emit_addr(mut self, slot: ir.SlotRef, t: int) -> ir.Operand {
+        mut i = ir.instr(ir.Op.Addr);
+        i.slot = slot;
+        i.dst = self.temp(self.ptr(t));
+        self.emit(i);
+        return i.dst;
+    }
+
+    // a value made right where it is used, like f() in len(f()), that nobody else will ever own
+    func is_fresh(&self, e: int) -> bool {
+        mut fresh = false;
+        match self.s.tree.exprs[e] {
+            ast.Expr.Call(c, start, count) => {
+                fresh = true;
+            }
+            ast.Expr.Struct(module, name, start, count) => {
+                fresh = true;
+            }
+            ast.Expr.Array(start, count) => {
+                fresh = true;
+            }
+            ast.Expr.Repeat(value, count) => {
+                fresh = true;
+            }
+            ast.Expr.Unary(op, operand) => {
+                fresh = op == token.Kind.Question;
+            }
+            _ => {}
+        }
+        return fresh && self.owned(self.ty(e));
+    }
+
+    // a fresh value that was only read is dropped once what read it is done
+    func drop_fresh(mut self, e: int, value: ir.Operand) {
+        if !self.is_fresh(e) {
+            return;
+        }
+        slot = self.hidden_slot(self.ty(e));
+        self.store(slot, value);
+        ptr = self.emit_addr(slot, self.ty(e));
+        self.drop_at(ptr);
+    }
+
+    // the same when it was read through its address, which lower_address gave a hidden slot
+    func drop_fresh_at(mut self, e: int, ptr: ir.Operand) {
+        if self.is_fresh(e) {
+            self.drop_at(ptr);
+        }
+    }
+
+    // drops the value in a binding if its flag says it is still there
+    func drop_binding(mut self, b: Binding, t: int) {
+        flag = self.load(b.flag, type.BOOL);
+        drop_block = self.new_block();
+        next_block = self.new_block();
+        self.br(flag, drop_block, next_block);
+        self.block = drop_block;
+        ptr = self.emit_addr(b.slot, t);
+        self.drop_at(ptr);
+        self.jmp(next_block);
+        self.block = next_block;
+    }
+
+    func slot_type(&self, r: ir.SlotRef) -> int {
+        if r.is_global {
+            return self.m.globals[r.index].ty;
+        }
+        return self.m.funcs[self.cur].slots[r.index].ty;
+    }
+
+    func truncate(mut self, mark: int) {
+        while len(self.bindings) > mark {
+            self.bindings.pop();
+        }
+    }
+
+    // the body only sees the names from before the defer, so the newer bindings are put aside meanwhile
+    func run_defer(mut self, index: int) {
+        mut saved: Vec[Binding] = Vec.new();
+        for i in index..len(self.bindings) {
+            saved.push(self.bindings[i]);
+        }
+        self.truncate(index);
+        self.lower_stmt(saved[0].deferred);
+        self.truncate(index);
+        for i in 0..len(saved) {
+            self.bindings.push(saved[i]);
+        }
+    }
+
+    // drops the owned bindings and runs the defers from mark on, newest first, when leaving their scope
+    func drop_from(mut self, mark: int) {
+        mut i = len(self.bindings);
+        while i > mark {
+            // a defer that panics ends the path, nothing after it can run
+            if self.terminated() {
+                return;
+            }
+            b = self.bindings[i - 1];
+            if b.deferred >= 0 {
+                self.run_defer(i - 1);
+            }
+            if b.owned {
+                self.drop_binding(b, self.slot_type(b.slot));
+            }
+            i -= 1;
+        }
+    }
+
+    // sema already resolved every name, so this always finds one. a global counts only in its own file,
+    // and module.name only finds the globals of that module
+    func find_in(&self, name: int, file: int, only_globals: bool) -> Binding {
+        mut i = len(self.bindings);
+        while i > 0 {
+            b = self.bindings[i - 1];
+            global = b.slot.is_global && b.deferred < 0;
+            mut here = !only_globals;
+            if global {
+                here = b.module == file;
+            }
+            if here && b.name >= 0 && self.same(b.name, name) {
+                return b;
+            }
+            i -= 1;
+        }
+        return no_binding();
+    }
+
+    func find_var(&self, e: int) -> Binding {
+        name = self.ident_name(e);
+        if self.s.notes[e].module_index >= 0 {
+            return self.find_in(name, self.s.notes[e].module_index, true);
+        }
+        return self.find_in(name, self.file, false);
+    }
+
+    func is_ref(&self, e: int) -> bool {
+        return self.is_ident(e) && self.find_var(e).is_ref;
+    }
+
+    // expressions
+
+    // an array knows its length at compile time, the argument still runs if it is a call
+    func lower_len(mut self, arg: int) -> ir.Operand {
+        t = self.ty(arg);
+        if self.kind(t) == type.Kind.Array {
+            if !self.is_ident(arg) {
+                ignored = self.lower_expr(arg);
+                self.drop_fresh(arg, ignored);
+            }
+            return ir.int_operand(type.INT, uint(self.s.types.infos[self.at(t)].length));
+        }
+        mut i = ir.instr(ir.Op.Len);
+        i.a = self.lower_expr(arg);
+        i.dst = self.temp(type.INT);
+        self.emit(i);
+        self.drop_fresh(arg, i.a);
+        return i.dst;
+    }
+
+    // result = cond ? first : second, both already worked out
+    func choose(mut self, cond: ir.Operand, first: ir.Operand, second: ir.Operand, t: int) -> ir.Operand {
+        result = self.hidden_slot(t);
+        first_block = self.new_block();
+        second_block = self.new_block();
+        join = self.new_block();
+        self.br(cond, first_block, second_block);
+        self.block = first_block;
+        self.store(result, first);
+        self.jmp(join);
+        self.block = second_block;
+        self.store(result, second);
+        self.jmp(join);
+        self.block = join;
+        return self.load(result, t);
+    }
+
+    // abs is x < 0 ? -x : x, min and max pick with one compare
+    func lower_math(mut self, e: int) -> ir.Operand {
+        callee = self.call_callee(e);
+        t = self.ty(e);
+        a = self.lower_expr(self.call_arg(e, 0));
+        mut b = ir.zero(t);
+        two = self.call_count(e) == 2;
+        if two {
+            b = self.lower_expr(self.call_arg(e, 1));
+        }
+        mut op = ir.Op.Lt;
+        if self.named(self.ident_name(callee), "max") {
+            op = ir.Op.Gt;
+        }
+        test = self.temp(type.BOOL);
+        self.op2(op, test, a, b);
+        if two {
+            return self.choose(test, a, b, t);
+        }
+        // negating the smallest int overflows, the usual check panics there
+        mut neg = ir.instr(ir.Op.Neg);
+        neg.a = a;
+        neg.dst = self.temp(t);
+        self.emit(neg);
+        return self.choose(test, neg.dst, a, t);
+    }
+
+    func message(mut self, text: str) -> ir.Operand {
+        mut o = ir.operand(ir.OperandKind.Str, type.STR);
+        o.text = len(self.m.texts);
+        self.m.texts.push(String.from(text));
+        return o;
+    }
+
+    // the value goes into a hidden slot and its tag is compared with the variant asked for
+    func lower_helper(mut self, e: int) -> ir.Operand {
+        callee = self.call_callee(e);
+        base = self.field_base(callee);
+        t = self.ty(base);
+        a = self.at(t);
+        variant = self.s.notes[e].variant;
+        result_type = self.ty(e);
+
+        value = self.lower_expr(base);
+        slot = self.hidden_slot(t);
+        self.store(slot, value);
+        tag = self.read_field(slot, t, 0, type.INT);
+        test = self.temp(type.BOOL);
+        self.op2(ir.Op.Eq, test, tag, ir.int_operand(type.INT, uint(variant)));
+        helper = self.s.notes[e].helper;
+        if helper == sema.Helper.Is {
+            if self.is_fresh(base) {
+                ptr = self.emit_addr(slot, t);
+                self.drop_at(ptr);
+            }
+            return test;
+        }
+
+        // the default is worked out before anything is picked, like any other argument
+        has_default = helper == sema.Helper.UnwrapOr;
+        mut fallback = slot;
+        if has_default {
+            given = self.lower_expr(self.call_arg(e, 0));
+            fallback = self.hidden_slot(result_type);
+            self.store(fallback, given);
+        }
+
+        // only unwrap_or has two ends that meet again
+        good = self.new_block();
+        bad = self.new_block();
+        mut join = 0;
+        mut result = slot;
+        if has_default {
+            join = self.new_block();
+            result = self.hidden_slot(result_type);
+        }
+        self.br(test, good, bad);
+
+        self.block = bad;
+        if !has_default {
+            mut fail = ir.instr(ir.Op.Call);
+            fail.is_builtin = true;
+            fail.builtin = ir.Builtin.Panic;
+            mut args: Vec[ir.Operand] = Vec.new();
+            if self.s.types.infos[a].generic == type.Generic.Option {
+                args.push(self.message("called unwrap on None"));
+            } else {
+                args.push(self.message("called unwrap on Err"));
+            }
+            self.emit_args(fail, &args);
+            self.emit(ir.instr(ir.Op.Unreachable));
+        } else {
+            // the default is kept, an Err value is let go
+            kept = self.load(fallback, result_type);
+            other = 1 - variant;
+            other_start = self.s.types.infos[a].variant_starts[other];
+            drop_err = self.s.types.infos[a].variant_sizes[other] > 0 &&
+                       self.owned(self.s.types.infos[a].field_types[other_start]);
+            if drop_err {
+                self.drop_field(slot, t, 1 + other_start, self.s.types.infos[a].error);
+            }
+            self.store(result, kept);
+            self.jmp(join);
+        }
+
+        // the value inside is taken, an unused default is let go
+        self.block = good;
+        inside = self.read_field(slot, t, 1 + self.s.types.infos[a].variant_starts[variant], result_type);
+        if !has_default {
+            return inside;
+        }
+        if self.owned(result_type) {
+            ptr = self.emit_addr(fallback, result_type);
+            self.drop_at(ptr);
+        }
+        self.store(result, inside);
+        self.jmp(join);
+        self.block = join;
+        return self.load(result, result_type);
+    }
+
+    // a vec, map or pointer op: the receiver first, then up to two arguments
+    func receiver_op(mut self, e: int, op: ir.Op, changes: bool) -> ir.Instr {
+        base = self.field_base(self.call_callee(e));
+        mut i = ir.instr(op);
+        if changes {
+            i.a = self.lower_place(base);
+        } else {
+            i.a = self.lower_address(base);
+        }
+        if self.call_count(e) > 0 {
+            i.b = self.lower_expr(self.call_arg(e, 0));
+        }
+        if self.call_count(e) > 1 {
+            i.c = self.lower_expr(self.call_arg(e, 1));
+        }
+        if self.ty(e) != type.VOID {
+            i.dst = self.temp(self.ty(e));
+        }
+        self.emit(i);
+        return i;
+    }
+
+    // Vec.new() is an all zero vec, the rest are ops on the vec's address
+    func lower_vec(mut self, e: int) -> ir.Operand {
+        callee = self.call_callee(e);
+        base = self.field_base(callee);
+        name = self.field_name(callee);
+        if self.kind(self.ty(base)) != type.Kind.Vec {
+            if self.named(name, "new") {
+                return ir.zero(self.ty(e));
+            }
+            mut from = ir.instr(ir.Op.VecFrom);
+            from.dst = self.temp(self.ty(e));
+            from.a = self.lower_expr(self.call_arg(e, 0));
+            self.emit(from);
+            return from.dst;
+        }
+
+        mut op = ir.Op.VecPush;
+        if self.named(name, "pop") { op = ir.Op.VecPop; }
+        if self.named(name, "insert") { op = ir.Op.VecInsert; }
+        if self.named(name, "remove") { op = ir.Op.VecRemove; }
+        if self.named(name, "clear") { op = ir.Op.VecClear; }
+        if self.named(name, "contains") { op = ir.Op.VecContains; }
+        if self.named(name, "clone") { op = ir.Op.VecClone; }
+        if self.named(name, "as_ptr") { op = ir.Op.VecPtr; }
+        changes = op != ir.Op.VecContains && op != ir.Op.VecClone && op != ir.Op.VecPtr;
+        i = self.receiver_op(e, op, changes);
+        if op == ir.Op.VecContains {
+            self.drop_fresh(self.call_arg(e, 0), i.b);
+        }
+        if !changes {
+            self.drop_fresh_at(base, i.a);
+        }
+        return i.dst;
+    }
+
+    // p.read(), p.write(x) and p.offset(n), the pointer itself is a plain value
+    func lower_ptr(mut self, e: int) -> ir.Operand {
+        callee = self.call_callee(e);
+        name = self.field_name(callee);
+        mut i = ir.instr(ir.Op.PtrOffset);
+        if self.named(name, "read") {
+            i.op = ir.Op.PtrRead;
+        } else if self.named(name, "write") {
+            i.op = ir.Op.PtrWrite;
+        }
+        i.a = self.lower_expr(self.field_base(callee));
+        if self.call_count(e) > 0 {
+            i.b = self.lower_expr(self.call_arg(e, 0));
+        }
+        if self.ty(e) != type.VOID {
+            i.dst = self.temp(self.ty(e));
+        }
+        self.emit(i);
+        return i.dst;
+    }
+
+    // Map.new() is an all zero map, the methods are ops on the map's address
+    func lower_map(mut self, e: int) -> ir.Operand {
+        callee = self.call_callee(e);
+        base = self.field_base(callee);
+        name = self.field_name(callee);
+        if self.kind(self.ty(base)) != type.Kind.Map {
+            return ir.zero(self.ty(e));
+        }
+        mut op = ir.Op.MapInsert;
+        if self.named(name, "get") { op = ir.Op.MapGet; }
+        if self.named(name, "contains") { op = ir.Op.MapContains; }
+        if self.named(name, "remove") { op = ir.Op.MapRemove; }
+        if self.named(name, "keys") { op = ir.Op.MapKeys; }
+        if self.named(name, "clear") { op = ir.Op.MapClear; }
+        changes = op == ir.Op.MapInsert || op == ir.Op.MapRemove || op == ir.Op.MapClear;
+        i = self.receiver_op(e, op, changes);
+        // only insert keeps its key
+        if op != ir.Op.MapInsert && self.call_count(e) > 0 {
+            self.drop_fresh(self.call_arg(e, 0), i.b);
+        }
+        if !changes {
+            self.drop_fresh_at(base, i.a);
+        }
+        return i.dst;
+    }
+
+    func lower_call(mut self, e: int) -> ir.Operand {
+        callee = self.call_callee(e);
+        target = self.s.notes[e].target;
+        count = self.call_count(e);
+
+        if self.s.notes[e].is_variant {
+            return self.lower_variant(self.ty(e), self.s.notes[e].variant, self.call_start(e), count);
+        }
+        helper = self.s.notes[e].helper;
+        if helper == sema.Helper.Vec {
+            return self.lower_vec(e);
+        }
+        if helper == sema.Helper.Map {
+            return self.lower_map(e);
+        }
+        if helper == sema.Helper.Ptr {
+            return self.lower_ptr(e);
+        }
+        if helper != sema.Helper.NoHelper {
+            return self.lower_helper(e);
+        }
+
+        // a str or String starts with its pointer like a Vec, so as_ptr reads it the same way
+        is_runtime = target < 0 && self.is_field(callee);
+        if is_runtime && self.named(self.field_name(callee), "as_ptr") {
+            mut p = ir.instr(ir.Op.VecPtr);
+            p.dst = self.temp(self.ty(e));
+            p.a = self.lower_address(self.field_base(callee));
+            self.emit(p);
+            return p.dst;
+        }
+
+        // a String method, a mut self gets the string's address and anything else its value to read
+        mut self_type = type.UNKNOWN;
+        if is_runtime {
+            self_type = self.ty(self.field_base(callee));
+        }
+        runtime_self = self_type == type.STRING || self_type == type.STR;
+        mut runtime_mut = false;
+        mut instr = ir.instr(ir.Op.Call);
+        mut f = -1;
+        if is_runtime {
+            name = self.field_name(callee);
+            instr.is_builtin = true;
+            instr.builtin = ir.Builtin.Runtime;
+            instr.runtime = string_function(self.s.tree.toks[name].text);
+            runtime_mut = self.named(name, "push") || self.named(name, "push_char");
+        } else if target < 0 {
+            name = self.ident_name(callee);
+            if self.named(name, "len") {
+                return self.lower_len(self.call_arg(e, 0));
+            }
+            if self.named(name, "abs") || self.named(name, "min") || self.named(name, "max") {
+                return self.lower_math(e);
+            }
+            if self.s.tree.toks[name].text.find("wrapping_").unwrap_or(-1) == 0 {
+                mut op = ir.Op.WrapMul;
+                if self.named(name, "wrapping_add") {
+                    op = ir.Op.WrapAdd;
+                } else if self.named(name, "wrapping_sub") {
+                    op = ir.Op.WrapSub;
+                }
+                a = self.lower_expr(self.call_arg(e, 0));
+                b = self.lower_expr(self.call_arg(e, 1));
+                dst = self.temp(self.ty(e));
+                self.op2(op, dst, a, b);
+                return dst;
+            }
+            if self.named(name, "asm") {
+                mut code = ir.instr(ir.Op.Asm);
+                code.a = self.lower_expr(self.call_arg(e, 0));
+                code.b = self.lower_expr(self.call_arg(e, 1));
+                mut args: Vec[ir.Operand] = Vec.new();
+                for k in 2..count {
+                    args.push(self.lower_expr(self.call_arg(e, k)));
+                }
+                if self.ty(e) != type.VOID {
+                    code.dst = self.temp(self.ty(e));
+                }
+                self.emit_args(code, &args);
+                return code.dst;
+            }
+            // an address becomes a pointer the same way a number changes its type
+            if self.named(name, "ptr_from") {
+                mut convert = ir.instr(ir.Op.Convert);
+                convert.a = self.lower_expr(self.call_arg(e, 0));
+                convert.dst = self.temp(self.ty(e));
+                self.emit(convert);
+                return convert.dst;
+            }
+            // a null pointer is the zero value of its type
+            if self.named(name, "is_null") {
+                arg = self.call_arg(e, 0);
+                a = self.lower_expr(arg);
+                dst = self.temp(type.BOOL);
+                self.op2(ir.Op.Eq, dst, a, ir.zero(self.ty(arg)));
+                return dst;
+            }
+            if self.named(name, "box") {
+                mut b = ir.instr(ir.Op.Box);
+                b.a = self.lower_expr(self.call_arg(e, 0));
+                b.dst = self.temp(self.ty(e));
+                self.emit(b);
+                return b.dst;
+            }
+            instr.is_builtin = true;
+            if self.named(name, "panic") {
+                instr.builtin = ir.Builtin.Panic;
+            }
+            io = io_function(self.s.tree.toks[name].text);
+            if io != "" {
+                instr.builtin = ir.Builtin.Runtime;
+                instr.runtime = io;
+            }
+            if self.named(name, "to_string") {
+                instr.builtin = ir.Builtin.Runtime;
+                instr.runtime = to_string_function(wide_type(self.ty(self.call_arg(e, 0))));
+            }
+        } else {
+            instr.target = self.ids[target];
+            f = self.func_of(target);
+        }
+
+        // a method's receiver is its first argument, by address for mut self
+        mut self_kind = ast.SelfKind.NoSelf;
+        if f >= 0 {
+            self_kind = self.s.tree.funcs[f].self_kind;
+        }
+        has_self = self_kind != ast.SelfKind.NoSelf || runtime_self;
+        mut args: Vec[ir.Operand] = Vec.new();
+        if has_self {
+            receiver = self.field_base(callee);
+            mut by_address = self_kind == ast.SelfKind.Mut;
+            if runtime_self {
+                by_address = runtime_mut;
+            }
+            if !runtime_self && self_kind == ast.SelfKind.Ref {
+                args.push(self.lower_address(receiver));
+            } else if by_address {
+                args.push(self.lower_place(receiver));
+            } else {
+                args.push(self.lower_expr(receiver));
+            }
+        }
+        for i in 0..count {
+            args.push(self.lower_expr(self.call_arg(e, i)));
+        }
+
+        // the runtime turns 64 bit numbers into text, smaller ones are widened first
+        if len(args) > 0 && target < 0 && self.is_ident(callee) && self.named(self.ident_name(callee), "to_string") &&
+           wide_type(args[0].ty) != args[0].ty {
+            mut widen = ir.instr(ir.Op.Convert);
+            widen.a = args[0];
+            widen.dst = self.temp(wide_type(args[0].ty));
+            self.emit(widen);
+            args[0] = widen.dst;
+        }
+
+        if self.ty(e) != type.VOID {
+            instr.dst = self.temp(self.ty(e));
+        }
+        self.emit_args(instr, &args);
+
+        // a receiver that is only read, through &self or by a String method, goes away after the call
+        if has_self && !runtime_mut && (runtime_self || self_kind == ast.SelfKind.Ref) {
+            if runtime_self {
+                self.drop_fresh(self.field_base(callee), args[0]);
+            } else {
+                self.drop_fresh_at(self.field_base(callee), args[0]);
+            }
+        }
+
+        // builtins and str parameters only read a String, so one made just for the call is let go after it
+        panics = instr.is_builtin && instr.builtin == ir.Builtin.Panic;
+        mut shift = 0;
+        if has_self {
+            shift = 1;
+        }
+        for i in 0..count {
+            if panics {
+                break;
+            }
+            arg = self.call_arg(e, i);
+            mut fresh = false;
+            match self.s.tree.exprs[arg] {
+                ast.Expr.Call(c, start, n) => {
+                    fresh = true;
+                }
+                ast.Expr.Unary(op, operand) => {
+                    fresh = op == token.Kind.Question;
+                }
+                _ => {}
+            }
+            if !fresh || self.ty(arg) != type.STRING {
+                continue;
+            }
+            if f >= 0 {
+                sym = self.s.func_sym[f];
+                if self.s.pool[self.s.symbols[sym].params + i] != type.STR {
+                    continue;
+                }
+            }
+            slot = self.hidden_slot(self.ty(arg));
+            self.store(slot, args[i + shift]);
+            ptr = self.emit_addr(slot, self.ty(arg));
+            self.drop_at(ptr);
+        }
+
+        // nothing after a real panic runs, so the block ends here
+        if panics {
+            self.emit(ir.instr(ir.Op.Unreachable));
+        }
+        return instr.dst;
+    }
+
+    // the right side only runs when the left one does not decide the result
+    func lower_logical(mut self, is_and: bool, left: int, right: int) -> ir.Operand {
+        result = self.hidden_slot(type.BOOL);
+        a = self.lower_expr(left);
+        self.store(result, a);
+        right_block = self.new_block();
+        end_block = self.new_block();
+        if is_and {
+            self.br(a, right_block, end_block);
+        } else {
+            self.br(a, end_block, right_block);
+        }
+        self.block = right_block;
+        b = self.lower_expr(right);
+        self.store(result, b);
+        self.jmp(end_block);
+        self.block = end_block;
+        return self.load(result, type.BOOL);
+    }
+
+    // arrays are reached through their address, a slice already is one
+    func lower_sequence(mut self, base: int) -> ir.Operand {
+        if self.kind(self.ty(base)) == type.Kind.Slice {
+            return self.lower_expr(base);
+        }
+        return self.lower_address(base);
+    }
+
+    // the address of a variable or of an element or field inside one
+    func lower_place(mut self, e: int) -> ir.Operand {
+        t = self.ty(e);
+        match self.s.tree.exprs[e] {
+            ast.Expr.Ident(name) => {
+                b = self.find_var(e);
+                if !b.is_ref {
+                    return self.emit_addr(b.slot, t);
+                }
+                return self.load(b.slot, self.ptr(t));
+            }
+            // a box or a reference already is the address of the value inside
+            ast.Expr.Deref(operand) => {
+                return self.lower_expr(operand);
+            }
+            ast.Expr.Field(base, name) => {
+                p = self.ptr(t);
+                mut i = ir.instr(ir.Op.Field);
+                i.b = ir.int_operand(type.INT, uint(self.field_index(self.ty(base), name)));
+                i.a = self.lower_address(base);
+                i.dst = self.temp(p);
+                self.emit(i);
+                return i.dst;
+            }
+            ast.Expr.Index(base, index) => {
+                p = self.ptr(t);
+                // a map finds the value for the key and panics when there is none
+                if self.kind(self.ty(base)) == type.Kind.Map {
+                    mut at = ir.instr(ir.Op.MapAt);
+                    at.a = self.lower_address(base);
+                    at.b = self.lower_expr(index);
+                    at.dst = self.temp(p);
+                    self.emit(at);
+                    self.drop_fresh(index, at.b);
+                    return at.dst;
+                }
+                mut i = ir.instr(ir.Op.Index);
+                i.a = self.lower_sequence(base);
+                i.b = self.lower_expr(index);
+                i.dst = self.temp(p);
+                self.emit(i);
+                return i.dst;
+            }
+            _ => {
+                return ir.none();
+            }
+        }
+    }
+
+    // like lower_place, but any other value is first stored in a hidden slot so it has an address
+    func lower_address(mut self, e: int) -> ir.Operand {
+        mut place = false;
+        match self.s.tree.exprs[e] {
+            ast.Expr.Ident(name) => {
+                place = true;
+            }
+            ast.Expr.Index(base, index) => {
+                place = true;
+            }
+            ast.Expr.Field(base, name) => {
+                place = true;
+            }
+            ast.Expr.Deref(operand) => {
+                place = true;
+            }
+            _ => {}
+        }
+        if place {
+            return self.lower_place(e);
+        }
+        value = self.lower_expr(e);
+        slot = self.hidden_slot(self.ty(e));
+        self.store(slot, value);
+        return self.emit_addr(slot, self.ty(e));
+    }
+
+    // a left out start is 0 and a left out end is the length
+    func lower_slice(mut self, e: int, base: int, start: int, end: int) -> ir.Operand {
+        mut i = ir.instr(ir.Op.Slice);
+        i.a = self.lower_sequence(base);
+        i.b = ir.int_operand(type.INT, 0);
+        if start >= 0 {
+            i.b = self.lower_expr(start);
+        }
+        bt = self.ty(base);
+        if end >= 0 {
+            i.c = self.lower_expr(end);
+        } else if self.kind(bt) == type.Kind.Array {
+            i.c = ir.int_operand(type.INT, uint(self.s.types.infos[self.at(bt)].length));
+        } else {
+            mut n = ir.instr(ir.Op.Len);
+            n.a = i.a;
+            n.dst = self.temp(type.INT);
+            self.emit(n);
+            i.c = n.dst;
+        }
+        i.dst = self.temp(self.ty(e));
+        self.emit(i);
+        return i.dst;
+    }
+
+    // the tag first, then this variant's values in its own spots and zero everywhere else.
+    // the values are count exprs in lists from start
+    func lower_variant(mut self, t: int, variant: int, start: int, count: int) -> ir.Operand {
+        a = self.at(t);
+        mut args: Vec[ir.Operand] = Vec.new();
+        args.push(ir.int_operand(type.INT, uint(variant)));
+        for i in 0..len(self.s.types.infos[a].field_types) {
+            args.push(ir.zero(self.s.types.infos[a].field_types[i]));
+        }
+        first = 1 + self.s.types.infos[a].variant_starts[variant];
+        for i in 0..self.s.types.infos[a].variant_sizes[variant] {
+            args[first + i] = self.lower_expr(self.list(start + i));
+        }
+        mut i = ir.instr(ir.Op.Struct);
+        i.dst = self.temp(t);
+        self.emit_args(i, &args);
+        return i.dst;
+    }
+
+    // fields run in source order but land in declaration order
+    func lower_struct(mut self, e: int, start: int, count: int) -> ir.Operand {
+        mut args: Vec[ir.Operand] = Vec.new();
+        for i in 0..count {
+            args.push(ir.none());
+        }
+        for i in 0..count {
+            name = self.list(start + 2 * i);
+            value = self.list(start + 2 * i + 1);
+            args[self.field_index(self.ty(e), name)] = self.lower_expr(value);
+        }
+        mut i = ir.instr(ir.Op.Struct);
+        i.dst = self.temp(self.ty(e));
+        self.emit_args(i, &args);
+        return i.dst;
+    }
+
+    func lower_array(mut self, e: int, start: int, count: int) -> ir.Operand {
+        mut args: Vec[ir.Operand] = Vec.new();
+        for i in 0..count {
+            args.push(self.lower_expr(self.list(start + i)));
+        }
+        mut i = ir.instr(ir.Op.Array);
+        i.dst = self.temp(self.ty(e));
+        self.emit_args(i, &args);
+        return i.dst;
+    }
+
+    func read_place(mut self, e: int) -> ir.Operand {
+        mut read = ir.instr(ir.Op.Read);
+        read.a = self.lower_place(e);
+        read.dst = self.temp(self.ty(e));
+        self.emit(read);
+        return read.dst;
+    }
+
+    func lower_expr(mut self, e: int) -> ir.Operand {
+        t = self.ty(e);
+        match self.s.tree.exprs[e] {
+            ast.Expr.Literal(tok) => {
+                k = self.s.tree.toks[tok].kind;
+                if k == token.Kind.Integer {
+                    return ir.int_operand(t, sema.int_value(self.s.tree.toks[tok].text).unwrap_or(0));
+                }
+                if k == token.Kind.Float {
+                    mut o = ir.operand(ir.OperandKind.Float, t);
+                    o.value = number.read_float(&self.s.tree.toks[tok].text);
+                    return o;
+                }
+                if k == token.Kind.String {
+                    text = self.s.tree.toks[tok].text.slice(1, len(self.s.tree.toks[tok].text) - 1);
+                    mut o = ir.operand(ir.OperandKind.Str, type.STR);
+                    o.text = len(self.m.texts);
+                    self.m.texts.push(text);
+                    return o;
+                }
+                if k == token.Kind.Char {
+                    // the lexer already checked that the body is exactly one char
+                    return ir.int_operand(type.CHAR, char_value(&self.s.tree.toks[tok].text));
+                }
+                return ir.bool_operand(k == token.Kind.KwTrue);
+            }
+            ast.Expr.Ident(name) => {
+                if self.s.notes[e].is_variant {
+                    return self.lower_variant(t, 0, 0, 0);
+                }
+                if self.is_ref(e) {
+                    return self.read_place(e);
+                }
+                b = self.find_var(e);
+                value = self.load(b.slot, t);
+                // the value now belongs to someone else, so this variable must not drop it
+                if self.s.notes[e].is_move && b.owned {
+                    self.store(b.flag, ir.bool_operand(false));
+                }
+                return value;
+            }
+            ast.Expr.Unary(op, operand) => {
+                if op == token.Kind.Question {
+                    return self.lower_try(e, operand);
+                }
+                // -literal becomes a constant, so the minimum int never goes through a negation
+                if op == token.Kind.Minus {
+                    match self.s.tree.exprs[operand] {
+                        ast.Expr.Literal(tok) => {
+                            if self.s.tree.toks[tok].kind == token.Kind.Integer {
+                                value = sema.int_value(self.s.tree.toks[tok].text).unwrap_or(0);
+                                return ir.int_operand(t, wrapping_sub(0, value));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                mut i = ir.instr(ir.Op.Neg);
+                if op == token.Kind.Bang {
+                    i.op = ir.Op.Not;
+                }
+                i.a = self.lower_expr(operand);
+                i.dst = self.temp(t);
+                self.emit(i);
+                return i.dst;
+            }
+            ast.Expr.Binary(op, left, right) => {
+                if op == token.Kind.AndAnd || op == token.Kind.PipePipe {
+                    return self.lower_logical(op == token.Kind.AndAnd, left, right);
+                }
+                a = self.lower_expr(left);
+                b = self.lower_expr(right);
+                dst = self.temp(t);
+                self.op2(binary_op(op), dst, a, b);
+                self.drop_fresh(left, a);
+                self.drop_fresh(right, b);
+                return dst;
+            }
+            ast.Expr.Call(callee, start, count) => {
+                return self.lower_call(e);
+            }
+            ast.Expr.SizeOf(name, ty) => {
+                mut i = ir.instr(ir.Op.AlignOf);
+                if self.named(name, "size_of") {
+                    i.op = ir.Op.SizeOf;
+                }
+                i.dst = self.temp(type.UINT);
+                i.a = ir.zero(self.s.notes[e].resolved);
+                self.emit(i);
+                return i.dst;
+            }
+            ast.Expr.Cast(target, value) => {
+                if self.s.notes[e].target >= 0 {
+                    mut addr = ir.instr(ir.Op.FuncAddr);
+                    addr.target = self.ids[self.s.notes[e].target];
+                    addr.dst = self.temp(type.UINT);
+                    self.emit(addr);
+                    return addr.dst;
+                }
+                mut i = ir.instr(ir.Op.Convert);
+                i.a = self.lower_expr(value);
+                // a conversion to the same type is a no-op
+                if i.a.ty == t {
+                    return i.a;
+                }
+                i.dst = self.temp(t);
+                self.emit(i);
+                return i.dst;
+            }
+            ast.Expr.Array(start, count) => {
+                return self.lower_array(e, start, count);
+            }
+            ast.Expr.Repeat(value, count) => {
+                mut i = ir.instr(ir.Op.Fill);
+                i.a = self.lower_expr(value);
+                i.dst = self.temp(t);
+                self.emit(i);
+                return i.dst;
+            }
+            ast.Expr.Slice(base, start, end) => {
+                return self.lower_slice(e, base, start, end);
+            }
+            // a reference is the address of its place
+            ast.Expr.Ref(is_mut, operand) => {
+                return self.lower_place(operand);
+            }
+            ast.Expr.Deref(operand) => {
+                return self.read_place(e);
+            }
+            ast.Expr.Struct(module, name, start, count) => {
+                return self.lower_struct(e, start, count);
+            }
+            ast.Expr.Field(base, name) => {
+                if self.s.notes[e].is_variant {
+                    return self.lower_variant(t, self.s.notes[e].variant, 0, 0);
+                }
+                if self.s.notes[e].is_move {
+                    return self.lower_field_move(e);
+                }
+                // a field behind a raw pointer is only an address
+                if self.kind(self.ty(base)) == type.Kind.Ptr {
+                    mut i = ir.instr(ir.Op.Field);
+                    i.b = ir.int_operand(type.INT, uint(self.field_index(self.ty(base), name)));
+                    i.dst = self.temp(t);
+                    i.a = self.lower_expr(base);
+                    self.emit(i);
+                    return i.dst;
+                }
+                return self.read_place(e);
+            }
+            ast.Expr.Index(base, index) => {
+                return self.read_place(e);
+            }
+        }
+    }
+
+    // statements
+
+    // a new value for a whole variable, an owned old one is dropped first
+    func store_var(mut self, b: Binding, t: int, value: ir.Operand) {
+        if b.owned {
+            self.drop_binding(b, t);
+        }
+        // globals have no flag and always hold a value, an all zero box is fine to drop
+        if self.owned(t) && b.slot.is_global {
+            ptr = self.emit_addr(b.slot, t);
+            self.drop_at(ptr);
+        }
+        self.store(b.slot, value);
+        if b.owned {
+            self.store(b.flag, ir.bool_operand(true));
+        }
+    }
+
+    func lower_var_decl(mut self, s: int, name: int, value: int, align: int) {
+        v = self.lower_expr(value);
+        t = self.s.stmt_ty[s];
+        is_assignment = self.s.stmt_flag[s];
+
+        // `self = ...` in a mut self method writes to the caller's value
+        b = self.find_in(name, self.file, false);
+        if is_assignment && b.is_ref {
+            mut write = ir.instr(ir.Op.Write);
+            write.b = v;
+            write.a = self.load(b.slot, self.ptr(t));
+            self.emit(write);
+            return;
+        }
+        if is_assignment {
+            self.store_var(b, t, v);
+            return;
+        }
+
+        // the value is lowered first so `mut x = x + 1` reads the outer x
+        slot = self.declare_slot(name, t);
+        if align >= 0 {
+            n = int(sema.int_value(self.s.tree.toks[align].text).unwrap_or(0));
+            if slot.is_global {
+                self.m.globals[slot.index].align = n;
+            } else {
+                self.m.funcs[self.cur].slots[slot.index].align = n;
+            }
+        }
+        self.store(slot, v);
+        self.own(t);
+    }
+
+    // the value runs first, then the target is read for compound ops
+    func lower_assign(mut self, op: token.Kind, target: int, value: int) {
+        is_var = self.is_ident(target) && !self.is_ref(target);
+        t = self.ty(target);
+        v = self.lower_expr(value);
+        mut ptr = ir.none();
+        if !is_var {
+            ptr = self.lower_place(target);
+        }
+
+        if op == token.Kind.Equal && is_var {
+            self.store_var(self.find_var(target), t, v);
+            return;
+        }
+        if op == token.Kind.Equal {
+            // a part of a value always holds something, so an owned one is dropped before it is replaced
+            if self.owned(t) {
+                self.drop_at(ptr);
+            }
+            mut write = ir.instr(ir.Op.Write);
+            write.a = ptr;
+            write.b = v;
+            self.emit(write);
+            return;
+        }
+
+        old = self.temp(t);
+        changed = self.temp(t);
+        if is_var {
+            slot = self.find_var(target).slot;
+            mut load = ir.instr(ir.Op.Load);
+            load.slot = slot;
+            load.dst = old;
+            self.emit(load);
+            self.op2(compound_op(op), changed, old, v);
+            self.store(slot, changed);
+            return;
+        }
+        mut read = ir.instr(ir.Op.Read);
+        read.a = ptr;
+        read.dst = old;
+        self.emit(read);
+        self.op2(compound_op(op), changed, old, v);
+        mut write = ir.instr(ir.Op.Write);
+        write.a = ptr;
+        write.b = changed;
+        self.emit(write);
+    }
+
+    func lower_block(mut self, start: int, count: int) {
+        mark = len(self.bindings);
+        self.scope_depth += 1;
+        for i in 0..count {
+            self.lower_stmt(self.list(start + i));
+        }
+        if !self.terminated() {
+            self.drop_from(mark);
+        }
+        self.scope_depth -= 1;
+        self.truncate(mark);
+    }
+
+    func lower_if(mut self, cond: int, then_stmt: int, else_stmt: int) {
+        c = self.lower_expr(cond);
+        then_block = self.new_block();
+        mut else_block = 0;
+        if else_stmt >= 0 {
+            else_block = self.new_block();
+        }
+        merge = self.new_block();
+        if else_stmt < 0 {
+            else_block = merge;
+        }
+        self.br(c, then_block, else_block);
+
+        self.block = then_block;
+        self.lower_stmt(then_stmt);
+        if !self.terminated() {
+            self.jmp(merge);
+        }
+        if else_stmt >= 0 {
+            self.block = else_block;
+            self.lower_stmt(else_stmt);
+            if !self.terminated() {
+                self.jmp(merge);
+            }
+        }
+        self.block = merge;
+    }
+
+    func lower_while(mut self, cond: int, body: int) {
+        cond_block = self.new_block();
+        body_block = self.new_block();
+        exit_block = self.new_block();
+        self.jmp(cond_block);
+        self.block = cond_block;
+        c = self.lower_expr(cond);
+        self.br(c, body_block, exit_block);
+        self.loops.push(Loop { continue_block: cond_block, break_block: exit_block, mark: len(self.bindings) });
+        self.block = body_block;
+        self.lower_stmt(body);
+        self.loops.pop();
+        if !self.terminated() {
+            self.jmp(cond_block);
+        }
+        self.block = exit_block;
+    }
+
+    // the end is kept in a hidden slot because temps never cross blocks.
+    // an inclusive range stops before stepping past its end, so ..=max does not wrap
+    func lower_for(mut self, var: int, start: int, end: int, inclusive: bool, body: int) {
+        t = self.ty(start);
+        first = self.lower_expr(start);
+        last = self.lower_expr(end);
+        end_slot = self.hidden_slot(t);
+
+        mark = len(self.bindings);
+        self.scope_depth += 1;
+        var_slot = self.declare_slot(var, t);
+        self.scope_depth -= 1;
+
+        // only ..= needs a step block that checks for the end before adding one
+        cond_block = self.new_block();
+        body_block = self.new_block();
+        mut step_block = 0;
+        if inclusive {
+            step_block = self.new_block();
+        }
+        inc_block = self.new_block();
+        exit_block = self.new_block();
+        self.store(end_slot, last);
+        self.store(var_slot, first);
+        self.jmp(cond_block);
+        if !inclusive {
+            step_block = inc_block;
+        }
+
+        self.block = cond_block;
+        now = self.load(var_slot, t);
+        limit = self.load(end_slot, t);
+        test = self.temp(type.BOOL);
+        mut op = ir.Op.Lt;
+        if inclusive {
+            op = ir.Op.Le;
+        }
+        self.op2(op, test, now, limit);
+        self.br(test, body_block, exit_block);
+
+        self.block = body_block;
+        self.scope_depth += 1;
+        self.loops.push(Loop { continue_block: step_block, break_block: exit_block, mark: len(self.bindings) });
+        self.lower_stmt(body);
+        self.loops.pop();
+        self.scope_depth -= 1;
+        self.truncate(mark);
+        if !self.terminated() {
+            self.jmp(step_block);
+        }
+
+        if inclusive {
+            self.block = step_block;
+            at = self.load(var_slot, t);
+            stop = self.load(end_slot, t);
+            at_end = self.temp(type.BOOL);
+            self.op2(ir.Op.Eq, at_end, at, stop);
+            self.br(at_end, exit_block, inc_block);
+        }
+
+        self.block = inc_block;
+        again = self.load(var_slot, t);
+        next = self.temp(t);
+        self.op2(ir.Op.Add, next, again, ir.int_operand(t, 1));
+        self.store(var_slot, next);
+        self.jmp(cond_block);
+        self.block = exit_block;
+    }
+
+    // reads field `field` of the value in slot, field 0 of an enum is its tag
+    func read_field(mut self, slot: ir.SlotRef, t: int, field: int, field_type: int) -> ir.Operand {
+        p = self.ptr(field_type);
+        base = self.emit_addr(slot, t);
+        step = self.temp(p);
+        dst = self.temp(field_type);
+        self.op2(ir.Op.Field, step, base, ir.int_operand(type.INT, uint(field)));
+        mut read = ir.instr(ir.Op.Read);
+        read.a = step;
+        read.dst = dst;
+        self.emit(read);
+        return dst;
+    }
+
+    func drop_field(mut self, slot: ir.SlotRef, t: int, field: int, field_type: int) {
+        p = self.ptr(field_type);
+        base = self.emit_addr(slot, t);
+        step = self.temp(p);
+        self.op2(ir.Op.Field, step, base, ir.int_operand(type.INT, uint(field)));
+        self.drop_at(step);
+    }
+
+    // the address of a field of the matched value, which is in slot or, by_ref, behind the reference in slot
+    func match_field(mut self, slot: ir.SlotRef, t: int, by_ref: bool, field: int, address: int) -> ir.Operand {
+        mut base = ir.none();
+        if by_ref {
+            base = self.load(slot, t);
+        } else {
+            base = self.emit_addr(slot, t);
+        }
+        dst = self.temp(address);
+        self.op2(ir.Op.Field, dst, base, ir.int_operand(type.INT, uint(field)));
+        return dst;
+    }
+
+    // a binding through a reference: a copy of a plain value, the inside of a box, or the address of anything else owned
+    func lent_field(mut self, slot: ir.SlotRef, t: int, field: int, field_type: int) -> ir.Operand {
+        is_box = self.kind(field_type) == type.Kind.Box;
+        if self.owned(field_type) && !is_box {
+            r = self.s.types.ref(field_type, false);
+            return self.match_field(slot, t, true, field, r);
+        }
+        mut read_type = field_type;
+        if is_box {
+            read_type = self.s.types.ref(self.s.types.elem(field_type), false);
+        }
+        p = self.ptr(field_type);
+        mut read = ir.instr(ir.Op.Read);
+        read.a = self.match_field(slot, t, true, field, p);
+        read.dst = self.temp(read_type);
+        self.emit(read);
+        return read.dst;
+    }
+
+    // moving a field out takes the whole variable: its other owned fields go now and the variable is not dropped later
+    func lower_field_move(mut self, e: int) -> ir.Operand {
+        value = self.read_place(e);
+        mut part = e;
+        while self.is_field(part) {
+            base = self.field_base(part);
+            bt = self.ty(base);
+            a = self.at(bt);
+            index = self.field_index(bt, self.field_name(part));
+            for k in 0..len(self.s.types.infos[a].field_types) {
+                ft = self.s.types.infos[a].field_types[k];
+                if k == index || !self.owned(ft) {
+                    continue;
+                }
+                p = self.ptr(ft);
+                place = self.lower_place(base);
+                step = self.temp(p);
+                self.op2(ir.Op.Field, step, place, ir.int_operand(type.INT, uint(k)));
+                self.drop_at(step);
+            }
+            part = base;
+        }
+        b = self.find_var(part);
+        if b.owned {
+            self.store(b.flag, ir.bool_operand(false));
+        }
+        return value;
+    }
+
+    // x? goes on with what is inside a Some or Ok, and returns a None or an Err with its error moved over
+    func lower_try(mut self, e: int, operand: int) -> ir.Operand {
+        t = self.ty(operand);
+        a = self.at(t);
+        is_option = self.s.types.infos[a].generic == type.Generic.Option;
+        // the variants are None, Some and Ok, Err
+        mut good = 0;
+        if is_option {
+            good = 1;
+        }
+        value = self.lower_expr(operand);
+        slot = self.hidden_slot(t);
+        self.store(slot, value);
+        tag = self.read_field(slot, t, 0, type.INT);
+        fail_block = self.new_block();
+        ok_block = self.new_block();
+        test = self.temp(type.BOOL);
+        self.op2(ir.Op.Eq, test, tag, ir.int_operand(type.INT, uint(good)));
+        self.br(test, ok_block, fail_block);
+
+        self.block = fail_block;
+        ret_type = self.m.funcs[self.cur].return_type;
+        r = self.at(ret_type);
+        mut args: Vec[ir.Operand] = Vec.new();
+        if is_option {
+            args.push(ir.int_operand(type.INT, 0));
+        } else {
+            args.push(ir.int_operand(type.INT, 1));
+        }
+        for i in 0..len(self.s.types.infos[r].field_types) {
+            args.push(ir.zero(self.s.types.infos[r].field_types[i]));
+        }
+        if !is_option {
+            err = self.read_field(slot, t, 1 + self.s.types.infos[a].variant_starts[1], self.s.types.infos[a].error);
+            args[1 + self.s.types.infos[r].variant_starts[1]] = err;
+        }
+        mut back = ir.instr(ir.Op.Struct);
+        back.dst = self.temp(ret_type);
+        self.emit_args(back, &args);
+        self.drop_from(self.func_mark);
+        self.op1(ir.Op.Ret, back.dst);
+
+        self.block = ok_block;
+        return self.read_field(slot, t, 1 + self.s.types.infos[a].variant_starts[good], self.s.types.infos[a].elem);
+    }
+
+    // the value is copied into a hidden slot once, then a chain of tag tests picks the arm.
+    // the last arm needs no test because sema made sure the match covers everything.
+    // by_ref keeps the reference instead and the arms look through it
+    func lower_match(mut self, s: int, value: int, start: int, count: int) {
+        by_ref = self.s.stmt_flag[s];
+        vt = self.ty(value);
+        mut et = vt;
+        if by_ref {
+            et = self.s.types.elem(vt);
+        }
+        a = self.at(et);
+        v = self.lower_expr(value);
+        slot = self.hidden_slot(vt);
+        self.store(slot, v);
+        end_block = self.new_block();
+
+        // an enum without variants has no values, so nothing can reach here
+        if count == 0 {
+            self.emit(ir.instr(ir.Op.Unreachable));
+            self.block = end_block;
+            return;
+        }
+
+        mut arm_blocks: Vec[int] = Vec.new();
+        for i in 0..count {
+            arm_blocks.push(self.new_block());
+        }
+        for i in 0..count {
+            arm = self.s.tree.arms[start + i];
+            if arm.is_wildcard || i == count - 1 {
+                self.jmp(arm_blocks[i]);
+                break;
+            }
+            variant = self.variant_index(et, arm.variant);
+            int_ptr = self.ptr(type.INT);
+            mut read_tag = ir.instr(ir.Op.Read);
+            read_tag.a = self.match_field(slot, vt, by_ref, 0, int_ptr);
+            read_tag.dst = self.temp(type.INT);
+            self.emit(read_tag);
+            next_block = self.new_block();
+            test = self.temp(type.BOOL);
+            self.op2(ir.Op.Eq, test, read_tag.dst, ir.int_operand(type.INT, uint(variant)));
+            self.br(test, arm_blocks[i], next_block);
+            self.block = next_block;
+        }
+
+        for i in 0..count {
+            arm = self.s.tree.arms[start + i];
+            mark = len(self.bindings);
+            self.block = arm_blocks[i];
+            self.scope_depth += 1;
+
+            // the matched value was moved in, so bindings take its parts and the rest is dropped here
+            if !by_ref && arm.is_wildcard && self.owned(vt) {
+                whole = self.emit_addr(slot, vt);
+                self.drop_at(whole);
+            }
+
+            mut first = 0;
+            if !arm.is_wildcard {
+                first = self.s.types.infos[a].variant_starts[self.variant_index(et, arm.variant)];
+            }
+            for b in 0..arm.binding_count {
+                name = self.list(arm.bindings + b);
+                ft = self.s.types.infos[a].field_types[first + b];
+                field = 1 + first + b;
+                if self.named(name, "_") {
+                    if !by_ref && self.owned(ft) {
+                        self.drop_field(slot, vt, field, ft);
+                    }
+                    continue;
+                }
+                // a lent binding owns nothing, so it is never dropped
+                if by_ref {
+                    lent = self.lent_field(slot, vt, field, ft);
+                    bound = self.declare_slot(name, lent.ty);
+                    self.store(bound, lent);
+                    continue;
+                }
+                part = self.read_field(slot, vt, field, ft);
+                bound = self.declare_slot(name, ft);
+                self.store(bound, part);
+                self.own(ft);
+            }
+
+            self.lower_stmt(arm.body);
+            if !self.terminated() {
+                self.drop_from(mark);
+            }
+            self.scope_depth -= 1;
+            self.truncate(mark);
+            if !self.terminated() {
+                self.jmp(end_block);
+            }
+        }
+        self.block = end_block;
+    }
+
+    func lower_jump(mut self, is_break: bool) {
+        l = self.loops[len(self.loops) - 1];
+        mut target = l.continue_block;
+        if is_break {
+            target = l.break_block;
+        }
+        self.drop_from(l.mark);
+        self.jmp(target);
+    }
+
+    func lower_stmt(mut self, s: int) {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Var(is_pub, is_mut, name, t, value, align) => {
+                self.lower_var_decl(s, name, value, align);
+            }
+            ast.Stmt.Match(value, start, count) => {
+                self.lower_match(s, value, start, count);
+            }
+            ast.Stmt.If(cond, then_stmt, else_stmt) => {
+                self.lower_if(cond, then_stmt, else_stmt);
+            }
+            ast.Stmt.While(cond, body) => {
+                self.lower_while(cond, body);
+            }
+            ast.Stmt.For(var, start, end, inclusive, body) => {
+                self.lower_for(var, start, end, inclusive, body);
+            }
+            ast.Stmt.Defer(body) => {
+                mut b = no_binding();
+                b.deferred = body;
+                self.bindings.push(b);
+            }
+            ast.Stmt.Ikwid(body) => {
+                self.lower_stmt(body);
+            }
+            ast.Stmt.Break => {
+                self.lower_jump(true);
+            }
+            ast.Stmt.Continue => {
+                self.lower_jump(false);
+            }
+            ast.Stmt.Assign(op, target, value) => {
+                self.lower_assign(op, target, value);
+            }
+            // the value is worked out first, it may move a local that would be dropped otherwise
+            ast.Stmt.Return(value) => {
+                mut a = ir.none();
+                if value >= 0 {
+                    a = self.lower_expr(value);
+                }
+                self.drop_from(self.func_mark);
+                self.op1(ir.Op.Ret, a);
+            }
+            // an owned result nobody keeps is dropped right away
+            ast.Stmt.Expr(e) => {
+                v = self.lower_expr(e);
+                t = self.ty(e);
+                if self.owned(t) {
+                    slot = self.hidden_slot(t);
+                    self.store(slot, v);
+                    ptr = self.emit_addr(slot, t);
+                    self.drop_at(ptr);
+                }
+            }
+            ast.Stmt.Block(start, count) => {
+                self.lower_block(start, count);
+            }
+            // top level only, functions are lowered on their own and types need no code
+            _ => {}
+        }
+    }
+
+    // functions
+
+    func finish_func(mut self) {
+        if self.terminated() {
+            return;
+        }
+        // sema made sure non void functions return on every path
+        if self.m.funcs[self.cur].return_type == type.VOID {
+            self.emit(ir.instr(ir.Op.Ret));
+        } else {
+            self.emit(ir.instr(ir.Op.Unreachable));
+        }
+    }
+
+    func lower_func(mut self, s: int) {
+        f = self.func_of(s);
+        self.cur = self.ids[s];
+        self.block = self.new_block();
+        mark = len(self.bindings);
+        self.scope_depth = 1;
+        self.func_mark = mark;
+
+        kind = self.s.tree.funcs[f].self_kind;
+        mut has_self = 0;
+        if kind != ast.SelfKind.NoSelf {
+            has_self = 1;
+        }
+        count = self.s.tree.funcs[f].param_count;
+        for i in 0..count + has_self {
+            mut arg = ir.operand(ir.OperandKind.Param, self.m.funcs[self.cur].params[i]);
+            arg.index = i;
+            mut name = self.self_tok;
+            if i >= has_self {
+                name = self.list(self.s.tree.funcs[f].params + 2 * (i - has_self));
+            }
+            slot = self.declare_slot(name, arg.ty);
+            self.store(slot, arg);
+            self.own(arg.ty);
+        }
+
+        // mut self arrives as an address, reads and writes of self go through it
+        if kind == ast.SelfKind.Mut {
+            self.bindings[len(self.bindings) - count - 1].is_ref = true;
+        }
+
+        self.lower_stmt(self.s.tree.funcs[f].body);
+        if !self.terminated() {
+            self.drop_from(mark);
+        }
+        self.finish_func();
+        self.scope_depth = 0;
+        self.truncate(mark);
+    }
+
+    // methods are named Struct.method and take self first, functions from an imported file module.name
+    func declare_func(mut self, s: int, module: int) {
+        f = self.func_of(s);
+        sym = self.s.func_sym[f];
+        owner = self.s.func_owner[f];
+        is_extern = self.s.tree.funcs[f].is_extern;
+        has_body = self.s.tree.funcs[f].body >= 0;
+
+        mut name = self.s.tree.toks[self.s.tree.funcs[f].name].text.clone();
+        if !is_extern && (owner != type.UNKNOWN || module > 0) {
+            mut full = String.new();
+            if owner != type.UNKNOWN {
+                full.push(self.s.types.name(owner));
+            } else {
+                full.push(self.s.tree.toks[self.s.module_names[module]].text.clone());
+            }
+            full.push(".");
+            full.push(name);
+            name = full;
+        }
+
+        mut params: Vec[int] = Vec.new();
+        kind = self.s.tree.funcs[f].self_kind;
+        if kind == ast.SelfKind.Mut {
+            params.push(self.ptr(owner));
+        } else if kind == ast.SelfKind.Ref {
+            params.push(self.s.types.ref(owner, false));
+        } else if kind == ast.SelfKind.Value {
+            params.push(owner);
+        }
+        for i in 0..self.s.symbols[sym].param_count {
+            params.push(self.s.pool[self.s.symbols[sym].params + i]);
+        }
+
+        self.ids[s] = len(self.m.funcs);
+        self.m.funcs.push(ir.Function {
+            name: name,
+            is_init: false,
+            is_extern: is_extern && !has_body,
+            is_export: is_extern && has_body,
+            return_type: self.s.symbols[sym].return_type,
+            line: 0,
+            column: 0,
+            params: params,
+            slots: Vec.new(),
+            blocks: Vec.new(),
+            temp_count: 0,
+        });
+    }
+
+    // top level code that is not a function runs in .init before main
+    func enter_init(mut self) {
+        if !self.has_init {
+            self.m.funcs.push(ir.Function {
+                name: String.from(".init"),
+                is_init: true,
+                is_extern: false,
+                is_export: false,
+                return_type: type.VOID,
+                line: 0,
+                column: 0,
+                params: Vec.new(),
+                slots: Vec.new(),
+                blocks: Vec.new(),
+                temp_count: 0,
+            });
+            self.has_init = true;
+            self.init_func = len(self.m.funcs) - 1;
+            self.cur = self.init_func;
+            self.block = self.new_block();
+            return;
+        }
+        self.cur = self.init_func;
+        self.block = self.init_block;
+    }
+
+    // generic functions and impls only exist as their copies
+    func is_template(&self, s: int) -> bool {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Func(f) => {
+                return self.s.tree.funcs[f].type_param_count > 0;
+            }
+            ast.Stmt.Impl(name, tp, tp_count, start, count) => {
+                return tp_count > 0;
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
+    // the methods of an impl, or -1 when s is something else
+    func impl_start(&self, s: int) -> int {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Impl(name, tp, tp_count, start, count) => {
+                return start;
+            }
+            _ => {
+                return -1;
+            }
+        }
+    }
+
+    func impl_count(&self, s: int) -> int {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Impl(name, tp, tp_count, start, count) => {
+                return count;
+            }
+            _ => {
+                return 0;
+            }
+        }
+    }
+
+    func program(mut self) {
+        while len(self.ids) < len(self.s.tree.stmts) {
+            self.ids.push(-1);
+        }
+
+        // the order the c compiler numbers them in: the program's own functions, then the generic copies
+        for i in 0..len(self.s.prog) {
+            s = self.s.prog[i];
+            if self.is_template(s) {
+                continue;
+            }
+            if self.func_of(s) >= 0 {
+                self.declare_func(s, self.s.prog_module[i]);
+            }
+            start = self.impl_start(s);
+            for k in 0..self.impl_count(s) {
+                self.declare_func(self.list(start + k), self.s.prog_module[i]);
+            }
+        }
+        for i in 0..len(self.s.instances) {
+            decl = self.s.instances[i].decl;
+            if decl >= 0 {
+                self.declare_func(decl, self.s.stmt_module[self.s.instances[i].origin]);
+            }
+        }
+
+        for i in 0..len(self.s.prog) {
+            s = self.s.prog[i];
+            self.file = self.s.prog_module[i];
+            if self.is_template(s) {
+                continue;
+            }
+            f = self.func_of(s);
+            start = self.impl_start(s);
+            if f >= 0 {
+                if self.s.tree.funcs[f].body >= 0 {
+                    self.lower_func(s);
+                }
+            } else if start >= 0 {
+                for k in 0..self.impl_count(s) {
+                    self.lower_func(self.list(start + k));
+                }
+            } else if !self.is_type_or_import(s) {
+                self.enter_init();
+                self.lower_stmt(s);
+                self.init_block = self.block;
+            }
+        }
+        for i in 0..len(self.s.instances) {
+            decl = self.s.instances[i].decl;
+            if decl >= 0 {
+                self.file = self.s.stmt_module[self.s.instances[i].origin];
+                self.lower_func(decl);
+            }
+        }
+
+        if self.has_init {
+            self.enter_init();
+            self.finish_func();
+        }
+    }
+
+    func is_type_or_import(&self, s: int) -> bool {
+        match self.s.tree.stmts[s] {
+            ast.Stmt.Struct(is_pub, name, tp, tp_count, start, count, packed) => {
+                return true;
+            }
+            ast.Stmt.Enum(is_pub, name, tp, tp_count, start, count) => {
+                return true;
+            }
+            ast.Stmt.Import(start, count) => {
+                return true;
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
+    // the ir as -i prints it
+    func text(&self) -> String {
+        mut printer = ir.Printer { out: String.new() };
+        printer.module(&self.m, &self.s.types);
+        return printer.out;
+    }
+}
