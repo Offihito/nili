@@ -1,0 +1,4 @@
+tests/errors/ptr_to_owned.nili:4:16: error: cannot point at String, it owns memory
+ 4 |     p = ptr_to(s);
+   |                ^
+exit 1

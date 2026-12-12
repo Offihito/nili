@@ -1008,6 +1008,12 @@ impl Lowerer {
                 self.emit(convert);
                 return convert.dst;
             }
+            // the address lower_place finds anyway, only its type says it is a raw pointer now
+            if self.named(name, "ptr_to") {
+                mut place = self.lower_place(self.call_arg(e, 0));
+                place.ty = self.ty(e);
+                return place;
+            }
             // a null pointer is the zero value of its type
             if self.named(name, "is_null") {
                 arg = self.call_arg(e, 0);

@@ -231,6 +231,7 @@ lent on, but not kept or moved. Until the loop ends, the variable holding the it
 | `arg_count()`, `arg(i)` | the command line, `arg(0)` is the program |
 | `is_null(p)` | whether a raw pointer is null |
 | `ptr_from(address)` | a raw pointer to an address, see [Raw pointers](#raw-pointers) |
+| `ptr_to(x)` | the address of a variable or a part of one, see [Raw pointers](#raw-pointers) |
 | `from_c(p)` | a nul ended C string as a `String`, needs `ikwid` |
 | `wrapping_add(a, b)`, `wrapping_sub(a, b)`, `wrapping_mul(a, b)` | on integers, going around instead of stopping on overflow |
 | `size_of(T)`, `align_of(T)` | the size and alignment of a type in bytes, as a `uint` |
@@ -331,6 +332,9 @@ ikwid func clear_screen() {
 ```
 
 - `ptr_from(address)` turns a `uint` into the pointer type the result goes to.
+- `ptr_to(x)` is the address of a variable, a field or an item, like `ptr_to(tss)` for a table the cpu reads.
+  It needs no `ikwid`, using the pointer does. Nothing keeps `x` alive for it, so a pointer to a local is
+  only good until its function returns.
 - `uint(p)` is the address of a pointer, and `uint(f)` is where function `f` starts.
 - `p.offset(n)` moves `n` items forward, or back for a negative `n`. It only does arithmetic and needs no
   `ikwid`. `uint(p.offset(1)) - uint(p)` is the size of the item.

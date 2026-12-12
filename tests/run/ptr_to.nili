@@ -1,0 +1,20 @@
+// nili only: ptr_to(place) is the address of a variable, a field or an item
+struct Point {
+    x: int,
+    y: int,
+}
+
+mut table: [u32; 4] = [1, 2, 3, 4];
+
+func main() {
+    mut p = Point { x: 1, y: 2 };
+    px = ptr_to(p.x);
+    item = ptr_to(table[2]);
+    whole: *Point = ptr_to(p);
+    ikwid {
+        px.write(10);
+        item.write(item.read() * 100);
+        print(p.x, table[2], whole.y.read());
+    }
+    print(uint(ptr_to(table[1])) - uint(ptr_to(table[0])));
+}

@@ -1,0 +1,4 @@
+tests/errors/ptr_to_value.nili:3:18: error: ptr_to needs a variable or a part of one
+ 3 |     p = ptr_to(1 + 2);
+   |                  ^
+exit 1

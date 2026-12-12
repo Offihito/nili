@@ -3220,6 +3220,11 @@ impl Sema {
             return self.check_asm(scope, e, &args, expected);
         }
 
+        // ptr_to(place) is the address of a variable or a part of one, the way back from ptr_from
+        if s.decl < 0 && callee_name >= 0 && self.is_word(callee_name, "ptr_to") {
+            return self.check_ptr_to(scope, e, &args);
+        }
+
         // is_null(p) takes a pointer to anything
         if s.decl < 0 && callee_name >= 0 && self.is_word(callee_name, "is_null") {
             if len(args) != 1 {
@@ -3896,6 +3901,46 @@ impl Sema {
         self.fail_expr(value, f1("references can only be passed to functions, cannot keep ",
                                         self.tname(self.ty(value)), ""));
         return self.help(String.from("a reference only lives for the call it is passed to, keep the value itself or where to find it"));
+    }
+
+    func check_ptr_to(mut self, scope: int, e: int, args: &Vec[int]) -> bool {
+        if len(args) != 1 {
+            return self.fail_expr(e, f1("expected 1 arguments, got ", to_string(len(args)), ""));
+        }
+        place = args[0];
+        mut placeable = false;
+        match self.tree.exprs[place] {
+            ast.Expr.Ident(t) => {
+                placeable = true;
+            }
+            ast.Expr.Field(b, n) => {
+                placeable = true;
+            }
+            ast.Expr.Index(b, i) => {
+                placeable = true;
+            }
+            _ => {}
+        }
+        if !placeable {
+            return self.fail_expr(place, String.from("ptr_to needs a variable or a part of one"));
+        }
+        if !self.check_expr(scope, place, type.UNKNOWN) {
+            return false;
+        }
+        t = self.ty(place);
+        if t == type.FUNC || self.kind(t) == type.Kind.Ref {
+            self.fail_expr(place, f1("cannot point at ", self.tname(t), ""));
+            return self.help(String.from("uint(f) is where a function starts, and a reference already is an address"));
+        }
+        // like any *T: nothing would free what it reaches
+        if self.types.owned(t) {
+            return self.fail_expr(place, f1("cannot point at ", self.tname(t), ", it owns memory"));
+        }
+        if !self.not_in_packed(place, "point") {
+            return false;
+        }
+        self.notes[e].ty = self.types.ptr(t);
+        return true;
     }
 
     func check_ref(mut self, scope: int, e: int, is_mut: bool, operand: int) -> bool {
@@ -4901,6 +4946,7 @@ impl Sema {
         self.add_builtin("from_c", false, &c_text, type.STRING);
         self.add_builtin("is_null", false, &none, type.BOOL);
         self.add_builtin("ptr_from", false, &none, type.UNKNOWN);
+        self.add_builtin("ptr_to", false, &none, type.UNKNOWN);
         self.add_builtin("asm", false, &none, type.UNKNOWN);
     }
 
