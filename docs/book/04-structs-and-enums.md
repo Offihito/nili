@@ -1,0 +1,162 @@
+# Structs, enums and match
+
+## Structs
+
+A struct puts named values together. Making one gives every field:
+
+```nili
+struct Point {
+    x: float,
+    y: float,
+}
+
+func main() {
+    mut p = Point { x: 1.0, y: 2.0 };
+    p.x += 4.0;
+    print(p.x, p.y);
+}
+```
+
+```output
+5.0 2.0
+```
+
+## Methods
+
+Functions that belong to a type go in an `impl`. The first parameter says what a method does with the value:
+
+- `&self` only looks at it.
+- `mut self` changes it in place, so the caller's variable has to be `mut`.
+- `self` takes it. That matters for values that own memory, see [chapter 5](05-ownership.md).
+
+A function without `self` is called on the type, like `Point.new` here:
+
+```nili
+struct Point {
+    x: float,
+    y: float,
+}
+
+impl Point {
+    func new(x: float, y: float) -> Point {
+        return Point { x: x, y: y };
+    }
+
+    func length_squared(&self) -> float {
+        return self.x * self.x + self.y * self.y;
+    }
+
+    func move_by(mut self, dx: float, dy: float) {
+        self.x += dx;
+        self.y += dy;
+    }
+}
+
+func main() {
+    mut p = Point.new(3.0, 4.0);
+    print(p.length_squared());
+    p.move_by(1.0, 1.0);
+    print(p.x, p.y);
+}
+```
+
+```output
+25.0
+4.0 5.0
+```
+
+## Enums
+
+An enum is a value that is one of a few variants. Each variant can carry values of its own:
+
+```
+enum Shape {
+    Circle(float),
+    Rect(float, float),
+    Empty,
+}
+```
+
+`match` looks at which variant a value is and takes the values out of it. It has to handle every variant, so
+adding one later shows you every place that needs to know:
+
+```nili
+enum Shape {
+    Circle(float),
+    Rect(float, float),
+    Empty,
+}
+
+func area(s: Shape) -> float {
+    match s {
+        Shape.Circle(r) => { return 3.14 * r * r; }
+        Shape.Rect(w, h) => { return w * h; }
+        Shape.Empty => { return 0.0; }
+    }
+}
+
+func main() {
+    print(area(Shape.Circle(1.0)));
+    print(area(Shape.Rect(2.0, 3.0)));
+    print(area(Shape.Empty));
+}
+```
+
+```output
+3.14
+6.0
+0.0
+```
+
+`_` matches anything, for the variants you do not care about. In a variant, `_` skips one value:
+
+```nili
+enum Shape {
+    Circle(float),
+    Rect(float, float),
+    Empty,
+}
+
+func is_wide(s: Shape) -> bool {
+    match s {
+        Shape.Rect(w, _) => { return w > 10.0; }
+        _ => { return false; }
+    }
+}
+
+func main() {
+    print(is_wide(Shape.Rect(20.0, 1.0)), is_wide(Shape.Empty));
+}
+```
+
+```output
+true false
+```
+
+## Generic types
+
+Structs and enums can take types too. `Option[T]` and `Result[T, E]`, which come with the language, are
+enums like this one:
+
+```nili
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+impl Pair[A, B] {
+    func swap(self) -> Pair[B, A] {
+        return Pair { first: self.second, second: self.first };
+    }
+}
+
+func main() {
+    p = Pair { first: 1, second: "one" };
+    q = p.swap();
+    print(q.first, q.second);
+}
+```
+
+```output
+one 1
+```

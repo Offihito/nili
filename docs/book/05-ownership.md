@@ -1,0 +1,167 @@
+# Ownership
+
+This chapter is the one that makes Nili different. It is short, because the idea is short.
+
+## Values that own memory
+
+Some values hold memory on the heap: `String`, `Vec`, `Map` and `Box`, and every struct, enum or array that has
+one of them inside. Each such value has exactly one owner, a variable. When the variable's block ends, the memory
+is freed. No garbage collector runs and nothing is counted.
+
+Everything else, numbers, `bool`, `char`, `str` and structs made only of those, is copied whenever it goes
+somewhere, and you never have to think about it.
+
+## Moving
+
+Giving an owning value to another variable, to a function or back with `return` moves it. The new place owns it,
+and the old name can't be used any more:
+
+```
+s = String.from("hi");
+t = s;
+print(s);
+```
+
+```
+own.nili:4:11: error: use of moved value 's'
+ 4 |     print(s);
+   |           ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+```
+
+A moved variable comes back to life when it gets a new value. And since the owner frees the value, a function
+that takes one can hand it back:
+
+```nili
+func shout(s: String) -> String {
+    mut loud = s;
+    loud.push("!");
+    return loud;
+}
+
+func main() {
+    mut s = String.from("hi");
+    s = shout(s);
+    print(s);
+}
+```
+
+```output
+hi!
+```
+
+## Lending
+
+Moving a value in and out of every function would be tiring. Usually a function only needs to look at a value,
+or change it, and then give it back. That is lending, written with `&`:
+
+```nili
+func count_a(text: &String) -> int {
+    mut n = 0;
+    for c in text {
+        if c == 'a' {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+func add_tail(text: &mut String) {
+    text.push(" banana");
+}
+
+func main() {
+    mut s = String.from("banana");
+    add_tail(&mut s);
+    print(s, count_a(&s));
+}
+```
+
+```output
+banana banana 6
+```
+
+`&s` lends `s` to look at, and `&mut s` lends it to change. After the call, `s` is still yours.
+
+## The rule
+
+Here is the whole idea:
+
+**a reference only lives for the call it is passed to.**
+
+You can write `&x` only as an argument, and `&T` only as a parameter type. A reference can't be put in a
+variable, a struct or a list, and can't be returned:
+
+```
+s = String.from("hi");
+r = &s;
+```
+
+```
+own.nili:4:9: error: references can only be passed to functions, cannot keep &String
+ 4 |     r = &s;
+   |         ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+```
+
+Since no reference ever outlives a call, nothing can point at freed memory, and there are no lifetimes to write
+down. The only clash left is inside one call: a value can be lent to change once, or to look at many times, but
+not both at once:
+
+```
+both(&mut v, &v);
+```
+
+```
+own.nili:4:18: error: cannot borrow 'v' as mutable while it is also borrowed
+ 4 |     both(&mut v, &v);
+   |                  ^
+   = help: one call can change 'v' or look at it, not both, copy what it reads into a variable first
+```
+
+## str and String
+
+A `str` is text you can look at. A `String` can be given where a `str` is wanted, and is then lent for the call,
+so functions that only read text should take a `str`: they work for both.
+
+```nili
+func initial(name: str) -> char {
+    for c in name {
+        return c;
+    }
+    return '?';
+}
+
+func main() {
+    owned = String.from("grace");
+    print(initial(owned), initial("ada"));
+    print(owned);
+}
+```
+
+```output
+g a
+grace
+```
+
+## Taking things out
+
+Only a whole variable can move. To take one item out of a list, a map or a box, use what takes it out, like
+`pop`, `remove` or a `match`, so nothing is left behind that someone else thinks it owns:
+
+```nili
+func main() {
+    mut names = Vec.from([String.from("ada"), String.from("grace")]);
+    first = names.remove(0);
+    print(first, len(names));
+}
+```
+
+```output
+ada 1
+```
+
+## When it stops
+
+The owner frees its value at the end of its block, after any `defer` there has run. That is all the memory
+management a Nili program does, and you never write it yourself.

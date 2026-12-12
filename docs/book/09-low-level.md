@@ -1,0 +1,140 @@
+# Close to the machine
+
+Everything so far is checked by the compiler, so it can't crash or read memory it should not. This chapter is
+about the parts it can't check: calling C, raw pointers, assembly and programs with no operating system under
+them. They are for drivers, kernels and libraries written in C.
+
+## ikwid
+
+Code the compiler can't check has to sit inside `ikwid { ... }` or an `ikwid func`. The word stands for "I know
+what I'm doing", and it marks exactly the lines to look at when something goes wrong. A program without `ikwid`
+can't break memory safety.
+
+## Calling C
+
+`extern func` names a C function. Its parameters and result are numbers, `bool`, `char`, `str` or raw pointers,
+and a `str` is passed as a nul ended copy:
+
+```nili
+extern func strlen(s: str) -> u64;
+
+func c_length(s: str) -> int {
+    ikwid {
+        return int(strlen(s));
+    }
+}
+
+func main() {
+    print(c_length("hello"));
+}
+```
+
+```output
+5
+```
+
+Libraries are linked with `-l`, like `nili build app.nili -o app -lm`. An `extern func` with a body goes the
+other way: it is a Nili function that C calls by its name.
+
+## Raw pointers
+
+A `*T` is an address. Nili does not know what lives there, so reading and writing through it need `ikwid`.
+`offset(n)` moves `n` items forward and is only arithmetic:
+
+```nili
+func main() {
+    v = Vec.from([10, 20, 30]);
+    ikwid {
+        p = v.as_ptr();
+        print(p.read(), p.offset(2).read());
+        print(uint(p.offset(1)) - uint(p), "bytes per item");
+    }
+}
+```
+
+```output
+10 30
+8 bytes per item
+```
+
+Every `read` and `write` happens exactly where it is written and is never merged or dropped, which is what
+device registers need. `ptr_from(address)` makes a pointer from a number:
+
+```
+ikwid func clear_screen() {
+    screen: *u16 = ptr_from(0xb8000);
+    for i in 0..80 * 25 {
+        screen.offset(i).write(0x0720);
+    }
+}
+```
+
+## Layouts the hardware wants
+
+Some structures must look exactly like the hardware says. A `packed` struct has no gaps between its fields, and
+`align(n)` puts a variable on an address that is a multiple of `n`. `size_of` and `align_of` tell you what the
+compiler made:
+
+```nili
+struct Normal { a: u8, b: u32 }
+struct Gdtr packed { limit: u16, base: u64 }
+
+mut table: [u64; 512] align(4096) = [0; 512];
+
+func main() {
+    print(size_of(Normal), size_of(Gdtr), align_of(u64));
+    table[0] = 1;
+}
+```
+
+```output
+8 10 8
+```
+
+## Assembly
+
+`asm` puts machine instructions right into a function. The first string is the code, the second says where the
+values go, in LLVM's form:
+
+```
+ikwid func outb(port: u16, value: u8) {
+    asm("outb $1, $0", "{dx},{al}", port, value);
+}
+
+ikwid func read_cr3() -> u64 {
+    cr3: u64 = asm("movq %cr3, $0", "=r");
+    return cr3;
+}
+```
+
+These are x86_64 instructions, so this example only builds there. A mistake in the assembly is an error at the
+line of the `asm`, like any other.
+
+## A kernel
+
+`--freestanding` builds an object with no C library under it, for a kernel or firmware to link:
+
+```
+nili build kernel.nili -o kernel.o --freestanding --target x86_64
+```
+
+The kernel says what to do on a panic, since there is nobody to print to, and exports the function the boot code
+calls:
+
+```
+ikwid func panic(message: str) {
+    while true { }
+}
+
+extern func kmain() -> u32 {
+    mut lines: Vec[int] = Vec.new();
+    lines.push(1);
+    return u32(len(lines));
+}
+```
+
+`String`, `Vec`, `Map` and the rest still work, from a small runtime written in Nili that goes into the object.
+The kernel gives it `memcpy`, `memset`, `memmove`, `memcmp` and, when the heap is used, `malloc`, `realloc` and
+`free`. `print`, files and the command line need an operating system, and using them is an error at the line
+that does. [language.md](../language.md#freestanding-builds) lists every detail, and
+[tests/freestanding](../../tests/freestanding) has kernels that the tests build and run.

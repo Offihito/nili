@@ -1,0 +1,165 @@
+# Text, lists and maps
+
+## String
+
+A `String` is text that grows. It starts from nothing or from a `str`:
+
+```nili
+func main() {
+    mut s = String.new();
+    s.push("hello");
+    s.push_char(',');
+    s.push(" world");
+    print(s, len(s));
+    print(s.contains("world"), s.slice(0, 5));
+    print(s == "hello, world");
+}
+```
+
+```output
+hello, world 12
+true hello
+true
+```
+
+`len` counts bytes, and text is UTF-8, so `é` counts as two. `for c in s` walks the characters, and
+`to_string` turns any basic value into a `String`:
+
+```nili
+func main() {
+    mut line = String.from("café ");
+    line.push(to_string(42));
+    print(len(line));
+    for c in line {
+        if c == 'é' {
+            print("found it");
+        }
+    }
+}
+```
+
+```output
+8
+found it
+```
+
+## Arrays
+
+An array has a fixed number of items, written in its type: `[int; 3]`. A slice `a[i..j]` looks at part of it,
+and has the type `[]int`:
+
+```nili
+func sum(items: []int) -> int {
+    mut total = 0;
+    for x in items {
+        total += x;
+    }
+    return total;
+}
+
+func main() {
+    numbers = [4, 8, 15, 16, 23, 42];
+    print(len(numbers), numbers[0], sum(numbers[1..3]), sum(numbers[..]));
+}
+```
+
+```output
+6 4 23 108
+```
+
+An index outside the array stops the program, it never reads memory that is not there.
+
+## Vec
+
+A `Vec` is a list that grows:
+
+```nili
+func main() {
+    mut v: Vec[int] = Vec.new();
+    for i in 0..5 {
+        v.push(i * i);
+    }
+    v.insert(0, 100);
+    print(len(v), v[0], v[5], v.contains(9));
+    v.remove(0);
+    print(v[0]);
+}
+```
+
+```output
+6 100 16 true
+0
+```
+
+`Vec.new()` takes its item type from where it goes, here the `Vec[int]` written on the variable.
+`Vec.from([...])` makes one from an array.
+
+## Map
+
+A `Map` finds a value by its key. Keys are numbers, `char`, `bool` or text:
+
+```nili
+func main() {
+    mut ages: Map[String, int] = Map.new();
+    ages.insert(String.from("ada"), 36);
+    ages.insert(String.from("grace"), 85);
+    ages.insert(String.from("ada"), 37);
+    print(len(ages), ages["ada"], ages.contains("linus"));
+}
+```
+
+```output
+2 37 false
+```
+
+`m[key]` stops the program when the key is missing. When it may be missing, `get` gives an `Option`, which is
+the next chapter. A map does not keep any order, so `keys()` can come out in any order.
+
+## Counting words
+
+Everything from this chapter together. `order` remembers the words in the order they first came, since the map
+does not:
+
+```nili
+func count(counts: &mut Map[String, int], order: &mut Vec[String], word: str) {
+    if len(word) == 0 {
+        return;
+    }
+    if counts.contains(word) {
+        counts[word] += 1;
+    } else {
+        counts.insert(String.from(word), 1);
+        order.push(String.from(word));
+    }
+}
+
+func main() {
+    text = "the cat and the hat and the bat";
+    mut counts: Map[String, int] = Map.new();
+    mut order: Vec[String] = Vec.new();
+    mut word = String.new();
+    for c in text {
+        if c == ' ' {
+            count(&mut counts, &mut order, word);
+            word = String.new();
+        } else {
+            word.push_char(c);
+        }
+    }
+    count(&mut counts, &mut order, word);
+
+    print(len(order), "different words");
+    for i in 0..len(order) {
+        print(order[i], counts[order[i]]);
+    }
+}
+```
+
+```output
+5 different words
+the 3
+cat 1
+and 2
+hat 1
+bat 1
+```

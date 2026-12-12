@@ -1,0 +1,58 @@
+# Programs in many files
+
+A bigger program is split into files. The examples in this chapter are made of several files, so the book does
+not build them. They work the same as everything before.
+
+## import
+
+Next to the main file, put `geometry/shapes.nili`:
+
+```
+pub struct Rect { w: float, h: float }
+
+pub func area(r: Rect) -> float {
+    return r.w * r.h;
+}
+
+func checked(r: Rect) -> bool {
+    return r.w >= 0.0 && r.h >= 0.0;
+}
+```
+
+And use it from `main.nili`:
+
+```
+import geometry.shapes;
+
+func main() {
+    r = shapes.Rect { w: 2.0, h: 3.0 };
+    print(shapes.area(r));
+}
+```
+
+```
+$ nili build main.nili -o main
+$ ./main
+6.0
+```
+
+- `import geometry.shapes;` finds `geometry/shapes.nili`. Imports are always found from the main file's
+  directory, whichever file has the import.
+- The module is named after the last part, so its things are `shapes.area` and `shapes.Rect`.
+- Only what is marked `pub` can be used from another file. Functions, structs, enums and globals can be
+  `pub`. The rest stays private to the file, so `print(shapes.checked(r));` in `main` gives:
+
+```
+main.nili:5:18: error: 'checked' is not pub in shapes
+ 5 |     print(shapes.checked(r));
+   |                  ^
+```
+
+## What goes in a module
+
+An imported file only declares things: functions, structs, enums, impls, globals and its own imports. Code that
+runs, other than giving globals their values, belongs to the main file. That way importing a file never does
+anything by itself.
+
+`nili build` is given only the main file. It finds the rest through the imports, so there is no project file to
+keep up to date.

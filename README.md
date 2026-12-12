@@ -33,7 +33,8 @@ The rest of the design follows from that one rule:
   `String`, `Vec` and `Map` still work there. Raw pointers, bit operators, packed structs, aligned variables,
   inline assembly and `extern func` entry points are there for the code that talks to hardware.
 
-[docs/why.md](docs/why.md) explains the ideas, and [docs/language.md](docs/language.md) is the full language.
+[The Nili book](docs/book/README.md) teaches the language step by step, [docs/why.md](docs/why.md) explains the
+ideas, and [docs/language.md](docs/language.md) is the full language.
 
 ## Install
 

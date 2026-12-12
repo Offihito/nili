@@ -1,0 +1,192 @@
+# When things go wrong
+
+Nili has two ways to deal with something going wrong. When it is a mistake in the program, like reading past the
+end of a list, the program stops. When it is something the program should expect, like a file that is not there,
+a function returns a value that says so, and the caller has to look at it.
+
+## Panics
+
+A panic stops the program at once, with exit code 101 and a message that says where:
+
+```nili
+func main() {
+    v = Vec.from([1, 2, 3]);
+    print(v[1]);
+    print(v[5]);
+}
+```
+
+```output
+2
+panic at main.nili:4:12: index 5 out of bounds for length 3
+```
+
+The same happens on integer overflow, division by zero, a missing map key and an `unwrap` of nothing. `panic`
+does it yourself, for things that must never happen:
+
+```nili
+func percent(part: int, whole: int) -> int {
+    if whole == 0 {
+        panic("percent of nothing");
+    }
+    return part * 100 / whole;
+}
+
+func main() {
+    print(percent(1, 4));
+    print(percent(1, 0));
+}
+```
+
+```output
+25
+panic at main.nili:3:9: percent of nothing
+```
+
+## Option
+
+`Option[T]` is either `Some(value)` or `None`. Functions that may have no answer return one, and `match` takes
+the answer out:
+
+```nili
+func find_even(items: []int) -> Option[int] {
+    for x in items {
+        if x % 2 == 0 {
+            return Some(x);
+        }
+    }
+    return None;
+}
+
+func main() {
+    numbers = [3, 5, 8, 9];
+    match find_even(numbers[..]) {
+        Some(x) => { print("found", x); }
+        None => { print("none"); }
+    }
+    odd = [1, 3];
+    print(find_even(odd[..]).is_none());
+}
+```
+
+```output
+found 8
+true
+```
+
+When a default will do, `unwrap_or` is shorter. `unwrap` panics on `None`, so only use it where `None` would be
+a bug:
+
+```nili
+func main() {
+    print(parse_int("42").unwrap(), parse_int("4x2").unwrap_or(-1));
+}
+```
+
+```output
+42 -1
+```
+
+## Result
+
+`Result[T, E]` is either `Ok(value)` or `Err(error)`. It is what the functions that read and write files
+return, with the error as a `String`:
+
+```nili
+func main() {
+    match write_file("note.txt", "remember the milk\n") {
+        Ok(n) => { print("wrote", n, "bytes"); }
+        Err(e) => { print(e); }
+    }
+    match read_file("note.txt") {
+        Ok(text) => { print(text.contains("milk")); }
+        Err(e) => { print(e); }
+    }
+    match read_file("missing.txt") {
+        Ok(text) => { print(text); }
+        Err(e) => { print(e); }
+    }
+}
+```
+
+```output
+wrote 18 bytes
+true
+cannot open missing.txt: No such file or directory
+```
+
+## Passing it on with ?
+
+Often a function can't do anything useful about an error and should hand it to its caller. `x?` does that: on
+`Ok` or `Some` it gives the value inside, and on `Err` or `None` it returns that from the function right away:
+
+```nili
+func parse_point(text: str) -> Option[int] {
+    x = parse_int(text)?;
+    return Some(x * 2);
+}
+
+func sum_of_files(a: str, b: str) -> Result[int, String] {
+    first = read_file(a)?;
+    second = read_file(b)?;
+    return Ok(len(first) + len(second));
+}
+
+func main() {
+    print(parse_point("21").unwrap_or(0), parse_point("x").unwrap_or(0));
+    r = write_file("a.txt", "abc");
+    match sum_of_files("a.txt", "a.txt") {
+        Ok(n) => { print(n); }
+        Err(e) => { print(e); }
+    }
+    match sum_of_files("a.txt", "b.txt") {
+        Ok(n) => { print(n); }
+        Err(e) => { print(e); }
+    }
+}
+```
+
+```output
+42 0
+6
+cannot open b.txt: No such file or directory
+```
+
+## Input and arguments
+
+`read_line()` gives the next line of input as `Some(line)`, and `None` when the input ends. `arg_count()` and
+`arg(i)` give the command line, where `arg(0)` is the program itself. A small `cat`:
+
+```nili
+func main() -> int {
+    if arg_count() > 1 {
+        match read_file(arg(1)) {
+            Ok(text) => { print(text); }
+            Err(e) => {
+                print(e);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    mut lines = 0;
+    mut done = false;
+    while !done {
+        match read_line() {
+            Some(line) => {
+                print(line);
+                lines += 1;
+            }
+            None => { done = true; }
+        }
+    }
+    print(lines, "lines");
+    return 0;
+}
+```
+
+```output
+0 lines
+```
+
+[examples/wc.nili](../../examples/wc.nili) is a longer program that reads files and input the same way.

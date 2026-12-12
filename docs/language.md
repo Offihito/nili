@@ -1,7 +1,7 @@
 # The Nili language
 
-This is the language as the compiler accepts it today. [why.md](why.md) explains the ideas behind it, and this
-page lists the rules.
+This is the language as the compiler accepts it today. [why.md](why.md) explains the ideas behind it,
+[the book](book/README.md) teaches it step by step, and this page lists the rules.
 
 ## Programs and files
 
