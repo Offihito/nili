@@ -773,7 +773,12 @@ static void test_extern(void) {
 static void test_loops_and_refs(void) {
     expect_ok("func f(v: &Vec[int], s: &String) { for x in v { y = x + 1; } for c in s { d = c; } for b in [true] { } }");
     expect_error("func f() { for x in 5 { } }", "cannot loop over int, only over arrays, slices, Vec and strings");
-    expect_error("func f(v: Vec[String]) { for s in v { } }", "cannot move String out of here, it owns memory");
+    expect_ok("func f(v: Vec[String]) -> int { mut n = 0; for s in v { n += len(s); } return n; }");
+    expect_error("func f() { mut v = Vec.from([String.from(\"a\")]); for s in v { v.clear(); } }",
+                 "cannot change or move 'v' while a for loop goes over its items");
+    expect_error("func f(v: Vec[String]) { for s in v { t = s; } }",
+                 "references can only be passed to functions, cannot keep &String");
+    expect_ok("func f(a: &int, b: &String) -> bool { return a + 1 == 2 && b == \"x\"; }");
     expect_ok("enum E { A(String), B(Box[E]) } func f(e: &E) -> int { match e { E.A(s) => { return len(s); } "
               "E.B(inner) => { return f(inner); } } }");
     expect_error("enum E { A(int) } func f(e: &mut E) { match e { E.A(n) => {} } }",

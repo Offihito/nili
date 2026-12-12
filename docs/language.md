@@ -176,7 +176,7 @@ if x > 0 { ... } else if x < 0 { ... } else { ... }
 while running { ... }
 for i in 0..10 { ... }          // 0 to 9, ..= includes the end
 for c in text { ... }           // the chars of a str or String
-for item in items { ... }       // an array, slice, Vec or &Vec
+for item in items { ... }       // an array, slice, Vec or &Vec, owned items are lent
 match shape {
     Shape.Circle(r) => { ... }
     Shape.Rect(w, _) => { ... }
@@ -211,7 +211,8 @@ These are the rules from [why.md](why.md) in short:
   used as a key, or the receiver of a method that only reads it, like `make().contains(x)` or an `&self` method.
   It is dropped right after. Taking a field, an item or a slice of it, or `as_ptr`, needs a variable first.
 
-Items that own memory can't be looped over with `for x in items` yet. Loop over the indexes instead.
+`for x in items` over items that own memory lends each item to `x`, like a `&` parameter: `x` can be read and
+lent on, but not kept or moved. Until the loop ends, the variable holding the items can't change or move.
 
 ## Builtins
 

@@ -1,0 +1,1 @@
+func g(v: Vec[String]) { } func main() { v = Vec.from([String.from("a")]); for x in v { g(v); } }

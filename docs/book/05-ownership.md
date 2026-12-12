@@ -144,6 +144,30 @@ g a
 grace
 ```
 
+## Looping over owned items
+
+`for` over a list of owned values lends each one to the loop variable, the same way `&` lends to a function.
+While the loop runs, the list itself can't change, because that could free an item the loop is looking at:
+
+```nili
+func main() {
+    names = Vec.from([String.from("ada"), String.from("grace")]);
+    mut total = 0;
+    for name in names {
+        total += len(name);
+        if name == "grace" {
+            print("found", name);
+        }
+    }
+    print(total, len(names));
+}
+```
+
+```output
+found grace
+8 2
+```
+
 ## Taking things out
 
 Only a whole variable can move. To take one item out of a list, a map or a box, use what takes it out, like

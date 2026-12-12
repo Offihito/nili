@@ -1,0 +1,35 @@
+// owned items are lent to the loop variable one by one
+struct Item { name: String, tags: Vec[String] }
+
+func total(words: &Vec[String]) -> int {
+    mut n = 0;
+    for w in words {
+        n += len(w);
+    }
+    return n;
+}
+
+func show(s: &String) { print("show", s); }
+
+func main() {
+    mut names = Vec.from([String.from("ada"), String.from("grace")]);
+    for n in names {
+        print(n, len(n), n == "ada", n.contains("r"));
+        show(n);
+    }
+    print(total(&names));
+    names.push(String.from("x"));
+    items = [Item { name: String.from("a"), tags: Vec.from([String.from("t1")]) }];
+    for it in items {
+        print(it.name, len(it.tags));
+        for t in it.tags {
+            print(t);
+        }
+    }
+    for c in String.from("hé") {
+        print(c);
+    }
+    for v in Vec.from([String.from("fresh")]) {
+        print(v);
+    }
+}

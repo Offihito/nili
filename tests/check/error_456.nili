@@ -1,0 +1,1 @@
+func f(v: &mut Vec[String]) { for x in v { v.clear(); } }

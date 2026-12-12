@@ -277,6 +277,8 @@ struct AstStmt {
             bool is_pub;
             // set by sema, the parser cant tell a declaration from an assignment
             bool is_assignment;
+            // made by sema for a for loop over owned items, the variable is lent the item like a & parameter
+            bool lends;
             Token name;
             AstType *type;
             // name: T align(4096) = value, the number token, length 0 without one

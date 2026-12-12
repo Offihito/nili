@@ -1,0 +1,1 @@
+func main() { v = Vec.from([String.from("a")]); for x in v { y = x; } }

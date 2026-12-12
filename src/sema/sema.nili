@@ -69,6 +69,8 @@ struct Symbol {
     lent: bool,
     // parameters, loop variables and match bindings never change, the help for them says so
     is_param: bool,
+    // a for loop is lending its items, so the variable can't change or move until the loop ends
+    looped: int,
 }
 
 func symbol(name: int, ty: int) -> Symbol {
@@ -98,6 +100,7 @@ func symbol(name: int, ty: int) -> Symbol {
         kept: -1,
         lent: false,
         is_param: false,
+        looped: 0,
     };
 }
 
@@ -148,10 +151,13 @@ struct Note {
     is_move: bool,
     // the len a for loop made for itself, a variable named len cannot hide it
     builtin_len: bool,
+    // the &items[for.index] a for loop over owned items lends to its variable
+    lends: bool,
 }
 
 func note() -> Note {
-    return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false };
+    return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
+                  lends: false };
 }
 
 // the moved flags of every visible variable, so branches can be checked from the same start
@@ -537,6 +543,15 @@ impl Sema {
             return false;
         }
         return self.help(f1("did you mean '", self.types.infos[a].field_names[best[0]], "'?"));
+    }
+
+    // the items of a for loop are lent to its variable, changing them would pull them out from under it
+    func not_looped(mut self, sym: int, name: int) -> bool {
+        if sym < 0 || self.symbols[sym].looped == 0 {
+            return true;
+        }
+        self.fail_tok(name, f1("cannot change or move '", self.text(name), "' while a for loop goes over its items"));
+        return self.help(String.from("the loop lends each item, note what to change and do it after the loop"));
     }
 
     // a variable that cannot change, and what to do instead
@@ -1682,6 +1697,15 @@ impl Sema {
 
     // b.x on a box or reference to a struct means (*b).x, so a deref goes in between.
     // the node moves to a new place and a deref of it takes its old one, so whoever pointed at it sees the deref
+    // like auto_deref, but only for a reference
+    func deref_ref(mut self, e: int) -> bool {
+        t = self.ty(e);
+        if !self.types.is_compound(t) || self.kind(t) != type.Kind.Ref {
+            return true;
+        }
+        return self.auto_deref(e);
+    }
+
     func auto_deref(mut self, e: int) -> bool {
         t = self.ty(e);
         if !self.types.is_compound(t) {
@@ -1933,7 +1957,9 @@ impl Sema {
         if is_arithmetic {
             hint = expected;
         }
-        if !self.check_expr(scope, first, hint) || !self.check_expr(scope, second, self.ty(first)) {
+        // a reference is looked through, so a lent value compares and adds like the value
+        if !self.check_expr(scope, first, hint) || !self.deref_ref(first) ||
+           !self.check_expr(scope, second, self.ty(first)) || !self.deref_ref(second) {
             return false;
         }
 
@@ -3638,6 +3664,9 @@ impl Sema {
             self.fail_tok(name, f1("cannot move out of global '", self.text(name), "'"));
             return self.help(f1("a global lives as long as the program, lend it with &", self.text(name), " instead"));
         }
+        if !self.not_looped(sym, name) {
+            return false;
+        }
         if self.symbols[sym].lent {
             self.fail_tok(name, f1("cannot move out of '", self.text(name), "', it belongs to the caller"));
             return self.help(String.from("mut self only lends the value, a method that takes self can move it"));
@@ -3904,8 +3933,9 @@ impl Sema {
 
     func check_var_decl(mut self, scope: int, s: int, is_pub: bool, is_mut: bool, name: int, type_at: int,
                         value: int) -> bool {
-        // plain `x = ...` on a visible name is an assignment
-        if !is_mut && type_at < 0 {
+        // plain `x = ...` on a visible name is an assignment, a lent loop variable is always new
+        lends = self.notes[value].lends;
+        if !lends && !is_mut && type_at < 0 {
             mut existing = self.lookup(scope, name);
             // builtins cannot be assigned anyway, so `max = 0` makes a variable that hides one
             if existing >= 0 && self.symbols[existing].ty == type.FUNC && self.symbols[existing].decl < 0 {
@@ -3920,6 +3950,9 @@ impl Sema {
             if existing >= 0 && !self.symbols[existing].is_mutable {
                 self.fail_tok(name, f1("cannot assign to immutable '", self.text(name), "'"));
                 return self.immutable_help(existing);
+            }
+            if existing >= 0 && !self.not_looped(existing, name) {
+                return false;
             }
             if existing >= 0 {
                 if !self.check_value(scope, value, self.symbols[existing].ty) {
@@ -3943,7 +3976,7 @@ impl Sema {
         if self.ty(value) == type.VOID {
             return self.fail_expr(value, String.from("cannot assign void value"));
         }
-        if !self.not_kept_ref(value) {
+        if !lends && !self.not_kept_ref(value) {
             return false;
         }
         if type_at < 0 {
@@ -3951,6 +3984,7 @@ impl Sema {
         }
         mut sym = symbol(name, t);
         sym.is_mutable = is_mut;
+        sym.is_param = lends;
         added = self.scope_add_symbol(scope, sym);
         if added < 0 {
             return false;
@@ -3971,6 +4005,9 @@ impl Sema {
         }
         if ref >= 0 && self.kind(self.symbols[ref].ty) == type.Kind.Ref {
             self.notes[base].ty = self.symbols[ref].ty;
+            if !self.not_looped(ref, self.ident_tok(base)) {
+                return false;
+            }
             if self.types.infos[self.at(self.symbols[ref].ty)].mutable {
                 return true;
             }
@@ -4022,6 +4059,9 @@ impl Sema {
                 }
                 if self.symbols[sym].is_type {
                     return self.fail_tok(name, f1("cannot assign to type '", self.text(name), "'"));
+                }
+                if !self.not_looped(sym, name) {
+                    return false;
                 }
                 if !self.symbols[sym].is_mutable {
                     if use == PLACE_METHOD {
@@ -4286,8 +4326,21 @@ impl Sema {
             ok = false;
         }
 
+        // owned items are lent one by one, and what holds them stays as it is until the loop ends
+        mut lends = false;
+        if ok && (self.is_sequence(t) || self.kind(t) == type.Kind.Vec) {
+            lends = self.types.owned(self.elem(t));
+        }
+        mut held = -1;
+        if lends {
+            root = self.place_root(items);
+            if root >= 0 {
+                held = self.lookup(block, self.ident_tok(root));
+            }
+        }
+
         if ok {
-            // for for.index in 0..len(items) { var = items[for.index]; body }
+            // for for.index in 0..len(items) { var = items[for.index]; body }, owned items as var = &items[for.index]
             again = self.clone_expr(items);
             zero_tok = self.add_tok(token.Kind.Integer, "0", line, column);
             zero = self.add_expr(ast.Expr.Literal(zero_tok), zero_tok);
@@ -4297,7 +4350,11 @@ impl Sema {
             one.push(items);
             end = self.add_expr(ast.Expr.Call(len_ident, self.add_list(&one), 1), self.tree.expr_at[len_ident]);
             index = self.made_ident("for.index", line, column);
-            item = self.add_expr(ast.Expr.Index(again, index), self.tree.expr_at[index]);
+            mut item = self.add_expr(ast.Expr.Index(again, index), self.tree.expr_at[index]);
+            if lends {
+                item = self.add_expr(ast.Expr.Ref(false, item), self.tree.expr_at[index]);
+                self.notes[item].lends = true;
+            }
             decl = self.add_stmt(ast.Stmt.Var(false, false, var, -1, item, -1), self.tree.stmt_at[s], self.stmt_module[s]);
             mut inner: Vec[int] = Vec.new();
             inner.push(decl);
@@ -4306,7 +4363,13 @@ impl Sema {
             loop_var = self.add_tok(token.Kind.Identifier, "for.index", line, column);
             loop = self.add_stmt(ast.Stmt.For(loop_var, zero, end, false, wrap), self.tree.stmt_at[s], self.stmt_module[s]);
             parts.push(loop);
+            if held >= 0 {
+                self.symbols[held].looped += 1;
+            }
             ok = self.check_stmt(block, loop, current);
+            if held >= 0 {
+                self.symbols[held].looped -= 1;
+            }
         }
 
         // either way the for is a block of the parts now

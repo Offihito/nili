@@ -43,6 +43,8 @@ typedef struct {
     bool lent;
     // parameters, loop variables and match bindings never change, the help for them says so
     bool is_param;
+    // a for loop is lending its items, so the variable can't change or move until the loop ends
+    uint32_t looped;
 } Symbol;
 
 typedef struct Scope Scope;
@@ -191,6 +193,23 @@ static void suggest_name(Sema *sema, Scope *scope, Token name) {
         }
     }
     suggest(sema, &suggestion);
+}
+
+// the items of a for loop are lent to its variable, changing them would pull them out from under it
+static bool not_looped(Sema *sema, const Symbol *symbol, Token at) {
+    if (!symbol || !symbol->looped)
+        return true;
+    set_error(sema, at.line, at.column, "cannot change or move '%.*s' while a for loop goes over its items",
+              (int)at.length, at.start);
+    set_help(sema, "the loop lends each item, note what to change and do it after the loop");
+    return false;
+}
+
+static bool auto_deref(Sema *sema, AstExpr **base);
+
+// like auto_deref, but only for a reference
+static bool deref_ref(Sema *sema, AstExpr **slot) {
+    return type_kind((*slot)->type) != TYPE_KIND_REF || auto_deref(sema, slot);
 }
 
 // a variable that cannot change, and what to do instead
@@ -1045,18 +1064,19 @@ static bool check_binary(Sema *sema, Scope *scope, AstExpr *expr, Type expected)
     bool is_bits = is_bit_op(op);
     bool is_arithmetic = is_bits || op == TOKEN_PLUS || op == TOKEN_MINUS || op == TOKEN_STAR ||
                          op == TOKEN_SLASH || op == TOKEN_PERCENT;
-    AstExpr *first = expr->as.binary.left;
-    AstExpr *second = expr->as.binary.right;
+    AstExpr **first = &expr->as.binary.left;
+    AstExpr **second = &expr->as.binary.right;
 
     // check the non literal side first so `1 < u` makes the literal a uint
-    if (is_int_literal(first) && !is_int_literal(second)) {
-        first = expr->as.binary.right;
-        second = expr->as.binary.left;
+    if (is_int_literal(*first) && !is_int_literal(*second)) {
+        first = &expr->as.binary.right;
+        second = &expr->as.binary.left;
     }
 
-    if (!check_expr(sema, scope, first, is_arithmetic ? expected : TYPE_UNKNOWN))
+    // a reference is looked through, so a lent value compares and adds like the value
+    if (!check_expr(sema, scope, *first, is_arithmetic ? expected : TYPE_UNKNOWN) || !deref_ref(sema, first))
         return false;
-    if (!check_expr(sema, scope, second, first->type))
+    if (!check_expr(sema, scope, *second, (*first)->type) || !deref_ref(sema, second))
         return false;
 
     Type left = expr->as.binary.left->type;
@@ -2722,6 +2742,8 @@ static bool move_variable(Sema *sema, Scope *scope, AstExpr *ident) {
         set_help(sema, "a global lives as long as the program, lend it with &%.*s instead", (int)name.length, name.start);
         return false;
     }
+    if (!not_looped(sema, symbol, name))
+        return false;
     if (symbol->lent) {
         set_error(sema, name.line, name.column, "cannot move out of '%.*s', it belongs to the caller",
                   (int)name.length, name.start);
@@ -3016,8 +3038,9 @@ static bool check_var_decl(Sema *sema, Scope *scope, AstStmt *stmt) {
     Token name = stmt->as.var_decl.name;
     AstExpr *value = stmt->as.var_decl.value;
 
-    // plain `x = ...` on a visible name is an assignment
-    if (!stmt->as.var_decl.is_mutable && !stmt->as.var_decl.has_type) {
+    // plain `x = ...` on a visible name is an assignment, a lent loop variable is always new
+    bool lends = stmt->as.var_decl.lends;
+    if (!lends && !stmt->as.var_decl.is_mutable && !stmt->as.var_decl.has_type) {
         Symbol *existing = lookup(scope, name);
 
         // builtins cannot be assigned anyway, so `max = 0` makes a variable that hides one
@@ -3039,6 +3062,9 @@ static bool check_var_decl(Sema *sema, Scope *scope, AstStmt *stmt) {
             immutable_help(sema, existing);
             return false;
         }
+
+        if (existing && !not_looped(sema, existing, name))
+            return false;
 
         if (existing) {
             stmt->as.var_decl.is_assignment = true;
@@ -3063,7 +3089,7 @@ static bool check_var_decl(Sema *sema, Scope *scope, AstStmt *stmt) {
         return false;
     }
 
-    if (!not_kept_ref(sema, value))
+    if (!lends && !not_kept_ref(sema, value))
         return false;
 
     if (!stmt->as.var_decl.has_type)
@@ -3075,6 +3101,7 @@ static bool check_var_decl(Sema *sema, Scope *scope, AstStmt *stmt) {
 
     // the scope right under the builtins holds the globals
     Symbol *added = scope_find(scope, name);
+    added->is_param = lends;
     added->is_global = scope->parent && !scope->parent->parent;
     added->is_pub = added->is_global && stmt->as.var_decl.is_pub;
     return true;
@@ -3089,6 +3116,8 @@ static bool check_inner_place(Sema *sema, Scope *scope, AstExpr *base, PlaceUse 
     Symbol *ref = base->kind == AST_EXPR_IDENT ? lookup_ident(sema, scope, base) : NULL;
     if (ref && type_kind(ref->type) == TYPE_KIND_REF) {
         base->type = ref->type;
+        if (!not_looped(sema, ref, base->as.ident.name))
+            return false;
         if (type_info(ref->type)->mutable)
             return true;
         Token name = base->as.ident.name;
@@ -3156,6 +3185,9 @@ static bool check_place(Sema *sema, Scope *scope, AstExpr *target, PlaceUse use)
         set_error(sema, name.line, name.column, "cannot assign to type '%.*s'", (int)name.length, name.start);
         return false;
     }
+
+    if (!not_looped(sema, symbol, name))
+        return false;
 
     if (!symbol->is_mutable) {
         set_error(sema, name.line, name.column,
@@ -3452,15 +3484,26 @@ static bool name_value(Sema *sema, Scope *block, const AstStmt *at, const char *
     return check_stmt(sema, block, decl, current_return);
 }
 
-// for for.index in 0..len(items) { var = items[for.index]; body }, it owns items and body
-static AstStmt *made_loop(Token var, AstExpr *items, AstStmt *body, const AstStmt *at) {
+// for for.index in 0..len(items) { var = items[for.index]; body }, it owns items and body.
+// items that own memory are lent instead, var = &items[for.index]
+static AstStmt *made_loop(Token var, AstExpr *items, AstStmt *body, const AstStmt *at, bool lends) {
     uint32_t line = items->line;
     uint32_t column = items->column;
     AstExpr *again = ast_expr_clone(items);
     AstExpr *zero = made_expr(AST_EXPR_INT, line, column);
     AstExpr *end = made_call(made_ident(builtin_len, line, column), items, line, column);
     AstExpr *item = made_index(again, made_ident("for.index", line, column), line, column);
+    if (lends && item) {
+        AstExpr *ref = made_expr(AST_EXPR_REF, line, column);
+        if (ref)
+            ref->as.ref.operand = item;
+        else
+            ast_expr_free(item);
+        item = ref;
+    }
     AstStmt *decl = made_decl(var, item, at);
+    if (decl)
+        decl->as.var_decl.lends = lends;
     AstStmt **inner = malloc(2 * sizeof(AstStmt *));
     AstStmt *wrap = made_stmt(AST_STMT_BLOCK, at);
     AstStmt *loop = made_stmt(AST_STMT_FOR, at);
@@ -3534,16 +3577,27 @@ static bool check_for_each(Sema *sema, Scope *scope, AstStmt *stmt, Type current
         ok = false;
     }
 
+    // owned items are lent one by one, and what holds them stays as it is until the loop ends
+    const TypeInfo *seq = ok ? type_info(type) : NULL;
+    bool lends = seq && type_owned(seq->elem);
+    AstExpr *root = lends ? place_root(items) : NULL;
+    Token root_name = root ? root->as.ident.name : (Token){0};
+
     AstStmt *loop = NULL;
     if (ok) {
-        loop = made_loop(var, items, body, stmt);
+        loop = made_loop(var, items, body, stmt, lends);
         items = NULL;
         body = NULL;
         if (loop)
             parts[count++] = loop;
         else
             set_error(sema, line, column, "out of memory");
+        Symbol *held = root ? lookup(&block, root_name) : NULL;
+        if (held)
+            held->looped++;
         ok = loop && check_stmt(sema, &block, loop, current_return);
+        if ((held = root ? lookup(&block, root_name) : NULL))
+            held->looped--;
     }
 
     // either way the for is a block of the parts now, and it is freed like one
