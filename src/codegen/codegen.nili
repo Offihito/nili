@@ -2639,7 +2639,13 @@ impl Codegen {
             // what it did fold leaves an empty list behind
             ctors = llvm.LLVMGetNamedGlobal(self.module, "llvm.global_ctors");
             if ok && self.freestanding && !is_null(ctors) && llvm.LLVMGetArrayLength2(llvm.LLVMGlobalGetValueType(ctors)) > 0 {
-                ok = self.fail("a freestanding build has nothing that runs code before it starts, so globals need values like numbers and arrays of them, and no other top level code");
+                mut why = String.from("a freestanding build has nothing that runs code before it starts, so globals need values like numbers and arrays of them, and no other top level code");
+                left = unfolded_globals(ctors);
+                if len(left) > 0 {
+                    why.push(". these were left to set at start: ");
+                    why.push(&left);
+                }
+                ok = self.fail(why);
             }
 
             if ok && llvm.LLVMTargetMachineEmitToFile(machine, self.module, path, i32(llvm.OBJECT_FILE), message.as_ptr()) != 0 &&

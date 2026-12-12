@@ -92,6 +92,8 @@ expect 'ikwid func panic(m: str) { } extern func f() { r = write_file("a", "b");
     'error: write_file needs an os'
 expect 'ikwid func panic(m: str) { } extern func f() -> int { return arg_count(); }' 'error: arg_count needs an os'
 expect 'ikwid func panic(m: str) { } mut b = box(1);' 'nothing that runs code before it starts'
+expect 'ikwid func panic(m: str) { } mut s = String.from("a"); extern func f() -> int { return len(s); }' \
+    'left to set at start: s'
 expect_for x86_64 'ikwid func panic(m: str) { }
 extern func f() { ikwid { asm("cli\nbogus", ""); } }' 'bad.nili:2:27: error: invalid instruction mnemonic '"'bogus'"
 

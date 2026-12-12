@@ -410,7 +410,8 @@ the compiler runs on.
 - **What the kernel gives.** Like any freestanding C code, the kernel provides `memcpy`, `memmove`, `memset`
   and `memcmp`, which the compiler may call. Code that uses the heap also needs `malloc`, `realloc` and `free`.
 - **Globals.** Nothing runs before the entry point, so globals need values the compiler can work out, like
-  numbers, text and arrays of them. Other top level code is an error.
+  numbers, text and arrays of them, `[0; 4096]` included. Other top level code is an error, which names the
+  globals that would need it.
 - **Code generation.** The target is `<cpu>-unknown-none-elf`, as position independent code with no red zone.
   The float and vector registers are left alone, so interrupts can't clobber anything: no SSE on x86_64, no
   FP or NEON on aarch64, and only `rv64imac` on riscv64. Floats then go through software, which needs
