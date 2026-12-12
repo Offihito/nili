@@ -44,5 +44,16 @@ for source in tests/run/*.nili examples/*.nili; do
     fi
 done
 
+# nili run builds, runs with the args and stdin, gives the exit code and leaves nothing behind in TMPDIR
+printf 'func main() -> int {\n    print(arg(1), read_line().unwrap_or(String.new()));\n    return 7;\n}\n' > "$tmp/run.nili"
+mkdir "$tmp/t"
+got=$(echo in | TMPDIR="$tmp/t" "$nili" run "$tmp/run.nili" "a b"; echo "exit $?")
+if [ "$got" != "a b in
+exit 7" ] || [ -n "$(ls "$tmp/t")" ]; then
+    echo "FAIL nili run: $got"
+    ls "$tmp/t"
+    failed=1
+fi
+
 [ "$failed" -eq 0 ] && echo "run tests passed"
 exit "$failed"

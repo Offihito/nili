@@ -449,6 +449,7 @@ nili build app.nili -o app [-Ldir -lname -Wl,opt -static lib.a...]
                                            build a program
 nili build k.nili -o k.o --freestanding [--target cpu]
                                            build an object for a kernel
+nili run app.nili [args...]                build it, run it with the args and give back its exit code
 nili -c app.nili                           only check it
 nili -t | -p | -i | -l app.nili            show the tokens, the tree, the ir or the llvm ir
 nili --version

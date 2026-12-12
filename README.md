@@ -52,6 +52,8 @@ nili build hello.nili -o hello
 ./hello
 ```
 
+`nili run hello.nili` does both in one step and cleans up after.
+
 On Windows the program gets `.exe` at the end of its name. It only needs Windows itself to run, reads its
 arguments and file names as UTF-8, and writes its output byte for byte, with `\n` and not `\r\n`.
 

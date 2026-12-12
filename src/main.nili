@@ -406,6 +406,30 @@ func check(path: str, mode: str, out_path: str) -> int {
     }
 }
 
+// nili run file args: builds a program next to the others in the temp dir, runs it with the args and its
+// exit code, then deletes it
+func run(count: int) -> int {
+    dir = platform.temp_dir();
+    exe = platform.create_new(&dir, platform.exe_suffix());
+    if exe == "" {
+        put(2, "error: cannot make a file in the temp directory\n");
+        return 1;
+    }
+    built = check(arg(2), "b", exe.clone());
+    if built != 0 {
+        platform.delete(&exe);
+        return built;
+    }
+    mut argv: Vec[String] = Vec.new();
+    argv.push(exe.clone());
+    for i in 3..count {
+        argv.push(arg(i));
+    }
+    status = platform.run_status(&argv);
+    platform.delete(&exe);
+    return status;
+}
+
 func starts_with(text: &String, prefix: str) -> bool {
     return len(text) >= len(prefix) && text.slice(0, len(prefix)) == prefix;
 }
@@ -466,10 +490,14 @@ func main() -> int {
     if count >= 5 && flags_ok && mode == "build" && arg(3) == "-o" {
         return check(arg(2), "b", arg(4));
     }
+    if count >= 3 && mode == "run" {
+        return run(count);
+    }
 
     put(2, "usage: nili -t|-p|-c|-i|-l <file>\n");
     put(2, "       nili build <file> -o <out> [-Ldir -lname -Wl,opt -static lib.a...]\n");
     put(2, "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n");
+    put(2, "       nili run <file> [args...]\n");
     put(2, "       nili --version\n");
     return 1;
 }

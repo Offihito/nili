@@ -148,7 +148,15 @@ func quote_windows(arg: &String) -> String {
 // shortcut: goes through system and the shell, because posix_spawn and _spawnvp are each missing on the
 // other os. cmd.exe still reads % inside quotes, move to a spawn per os once nili can tell them apart
 // when it compiles
-pub ikwid func run(argv: &Vec[String]) -> int {
+pub func run(argv: &Vec[String]) -> int {
+    if run_status(argv) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// the same, with the exit code the program gave, 128 and the signal when one ended it
+pub ikwid func run_status(argv: &Vec[String]) -> int {
     windows = is_windows();
     mut command = String.new();
     if windows {
@@ -168,8 +176,13 @@ pub ikwid func run(argv: &Vec[String]) -> int {
     if windows {
         command.push("\"");
     }
-    if system(command) == 0 {
-        return 0;
+    status = int(system(command));
+    // posix system gives a wait status, windows the exit code itself
+    if windows || status < 0 {
+        return status;
     }
-    return 1;
+    if status & 0x7f != 0 {
+        return 128 + (status & 0x7f);
+    }
+    return (status >> 8) & 0xff;
 }
