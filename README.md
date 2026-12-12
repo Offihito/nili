@@ -79,4 +79,4 @@ every file in the repository.
 | lexer, parser, checker, ir (`-t`, `-p`, `-c`, `-i`) | done, identical output |
 | code generation through the LLVM C API (`-l`) | done, identical output |
 | `build`: object files, linking, `--freestanding` | done, same objects, every run test passes |
-| bootstrap, the compiler builds itself | next |
+| bootstrap, the compiler builds itself | done, stage1, stage2 and stage3 are the same program |

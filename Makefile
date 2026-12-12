@@ -113,6 +113,7 @@ test: $(TARGET) $(STAGE1) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
 	sh tests/stage1.sh $(TARGET) $(STAGE1)
 	sh tests/run.sh $(STAGE1)
 	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(STAGE1)
+	STRIP=$(LLVM_BIN)/llvm-strip sh tests/bootstrap.sh $(STAGE1) $(STAGE1_LIBS)
 	sh tests/book.sh $(TARGET)
 	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(TARGET)
 
