@@ -2173,10 +2173,16 @@ impl Sema {
         return self.check_value(scope, value, elem) && self.not_kept_ref(value);
     }
 
-    // a key or a searched item: a String one takes a str too, and it is only read
+    // a key or a searched item: a String one takes a str too, and a reference to either, and it is only read
     func check_text_key(mut self, scope: int, arg: int) -> bool {
         if !self.check_expr(scope, arg, type.UNKNOWN) || !self.not_owned_temp(arg) {
             return false;
+        }
+        r = self.ty(arg);
+        if self.types.is_compound(r) && self.kind(r) == type.Kind.Ref && (self.elem(r) == type.STR || self.elem(r) == type.STRING) {
+            if !self.auto_deref(arg) {
+                return false;
+            }
         }
         t = self.ty(arg);
         if t != type.STR && t != type.STRING {

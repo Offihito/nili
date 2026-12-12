@@ -254,7 +254,8 @@ Methods of the builtin types:
   - `insert(k, v)`, `remove(k) -> Option[V]`, `clear()`
   - `contains(k)`, `keys() -> Vec[K]`
   - `get(k) -> Option[V]`, only when the values own nothing
-  - `m[k]` panics when the key is missing. Keys of a `String` map can be looked up with a `str`.
+  - `m[k]` panics when the key is missing. Keys of a `String` map can be looked up with a `str`, or with a lent `&String`, and `contains` on a
+  `Vec[String]` takes them the same way.
 - **`Option` and `Result`.**
   - `is_some()`, `is_none()`, `is_ok()`, `is_err()`
   - `unwrap()`, `unwrap_or(x)`

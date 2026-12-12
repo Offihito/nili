@@ -1,0 +1,29 @@
+// a lent String or str looks up a String map and searches a Vec[String]
+func bump(counts: &mut Map[String, int], word: &String) {
+    if counts.contains(word) {
+        counts[word] += 1;
+    } else {
+        counts.insert(word.clone(), 1);
+    }
+}
+
+func seen(words: &Vec[String], word: &String) -> bool {
+    return words.contains(word);
+}
+
+func drop_word(counts: &mut Map[String, int], word: &String) -> int {
+    return counts.remove(word).unwrap_or(0);
+}
+
+func main() {
+    mut counts: Map[String, int] = Map.new();
+    a = String.from("a");
+    b = String.from("b");
+    bump(&mut counts, &a);
+    bump(&mut counts, &a);
+    bump(&mut counts, &b);
+    print(counts["a"], counts[a], counts.get(b).unwrap());
+    words = Vec.from([String.from("x"), String.from("a")]);
+    print(seen(&words, &a), seen(&words, &b));
+    print(drop_word(&mut counts, &a), len(counts), a, b);
+}

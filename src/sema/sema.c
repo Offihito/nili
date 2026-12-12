@@ -1275,8 +1275,24 @@ static bool check_vec_item(Sema *sema, Scope *scope, AstExpr *value, Type elem) 
     return check_value(sema, scope, value, elem) && not_kept_ref(sema, value);
 }
 
+// a key or a searched item: a String one takes a str too, and a reference to either, and it is only read
+static bool check_text_key(Sema *sema, Scope *scope, AstExpr **slot) {
+    if (!check_expr(sema, scope, *slot, TYPE_UNKNOWN) || !not_owned_temp(sema, *slot))
+        return false;
+    const TypeInfo *ref = type_kind((*slot)->type) == TYPE_KIND_REF ? type_info((*slot)->type) : NULL;
+    if (ref && (ref->elem == TYPE_STR || ref->elem == TYPE_STRING) && !auto_deref(sema, slot))
+        return false;
+    AstExpr *arg = *slot;
+    if (arg->type != TYPE_STR && arg->type != TYPE_STRING) {
+        set_error(sema, arg->line, arg->column, "expected str or String, found %s", type_name(arg->type));
+        return false;
+    }
+    return true;
+}
+
 // == works for the basic types, and a Vec[String] is searched with a str or a String
-static bool check_vec_contains(Sema *sema, Scope *scope, AstExpr *arg, Type elem) {
+static bool check_vec_contains(Sema *sema, Scope *scope, AstExpr **slot, Type elem) {
+    AstExpr *arg = *slot;
     bool comparable = elem == TYPE_STRING || (type_kind(elem) == TYPE_KIND_BASIC && elem != TYPE_VOID && elem != TYPE_FUNC);
     if (!comparable) {
         set_error(sema, arg->line, arg->column, "cannot search a Vec[%s], its items cannot be compared", type_name(elem));
@@ -1284,14 +1300,7 @@ static bool check_vec_contains(Sema *sema, Scope *scope, AstExpr *arg, Type elem
     }
     if (elem != TYPE_STRING)
         return check_value(sema, scope, arg, elem);
-
-    if (!check_expr(sema, scope, arg, TYPE_UNKNOWN) || !not_owned_temp(sema, arg))
-        return false;
-    if (arg->type != TYPE_STR && arg->type != TYPE_STRING) {
-        set_error(sema, arg->line, arg->column, "expected str or String, found %s", type_name(arg->type));
-        return false;
-    }
-    return true;
+    return check_text_key(sema, scope, slot);
 }
 
 // the methods of Vec, those that change it need a mutable place like a mut self method
@@ -1342,7 +1351,7 @@ static bool check_vec_method(Sema *sema, Scope *scope, AstExpr *call, Type vec) 
         ok = check_position(sema, scope, args[0]);
         call->type = elem;
     } else if (is_word(name, "contains")) {
-        ok = check_vec_contains(sema, scope, args[0], elem);
+        ok = check_vec_contains(sema, scope, &args[0], elem);
         call->type = TYPE_BOOL;
     } else if (is_word(name, "clone")) {
         // shortcut: items that own memory would need a deep copy, add one when it is needed
@@ -1406,17 +1415,10 @@ static bool check_ptr_method(Sema *sema, Scope *scope, AstExpr *call, Type ptr) 
 }
 
 // a key that only looks something up is read, and a String map takes a str too
-static bool check_map_key(Sema *sema, Scope *scope, AstExpr *arg, Type key) {
+static bool check_map_key(Sema *sema, Scope *scope, AstExpr **slot, Type key) {
     if (key != TYPE_STRING)
-        return check_value(sema, scope, arg, key);
-
-    if (!check_expr(sema, scope, arg, TYPE_UNKNOWN) || !not_owned_temp(sema, arg))
-        return false;
-    if (arg->type != TYPE_STR && arg->type != TYPE_STRING) {
-        set_error(sema, arg->line, arg->column, "expected str or String, found %s", type_name(arg->type));
-        return false;
-    }
-    return true;
+        return check_value(sema, scope, *slot, key);
+    return check_text_key(sema, scope, slot);
 }
 
 // the methods of Map, insert takes the key and the value, the rest only look the key up
@@ -1466,13 +1468,13 @@ static bool check_map_method(Sema *sema, Scope *scope, AstExpr *call, Type map) 
                       type_name(info->elem), type_name(map));
             return false;
         }
-        ok = check_map_key(sema, scope, args[0], info->key);
+        ok = check_map_key(sema, scope, &args[0], info->key);
         call->type = type_option(info->elem);
     } else if (is_word(name, "contains")) {
-        ok = check_map_key(sema, scope, args[0], info->key);
+        ok = check_map_key(sema, scope, &args[0], info->key);
         call->type = TYPE_BOOL;
     } else if (is_word(name, "remove")) {
-        ok = check_map_key(sema, scope, args[0], info->key);
+        ok = check_map_key(sema, scope, &args[0], info->key);
         call->type = type_option(info->elem);
     } else if (is_word(name, "keys")) {
         call->type = type_vec(info->key);
@@ -2297,7 +2299,7 @@ static bool check_position(Sema *sema, Scope *scope, AstExpr *index) {
     return true;
 }
 
-static bool check_map_key(Sema *sema, Scope *scope, AstExpr *arg, Type key);
+static bool check_map_key(Sema *sema, Scope *scope, AstExpr **slot, Type key);
 
 // a place already checked its base on the way down, so it skips that here
 static bool check_index(Sema *sema, Scope *scope, AstExpr *expr, bool base_checked) {
@@ -2316,7 +2318,7 @@ static bool check_index(Sema *sema, Scope *scope, AstExpr *expr, bool base_check
 
     // m[key] is the value for key and panics when there is none
     if (type_kind(base->type) == TYPE_KIND_MAP) {
-        if (!check_map_key(sema, scope, index, type_info(base->type)->key))
+        if (!check_map_key(sema, scope, &expr->as.index.index, type_info(base->type)->key))
             return false;
         expr->type = type_info(base->type)->elem;
         return true;
