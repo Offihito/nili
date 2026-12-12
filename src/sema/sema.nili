@@ -3361,6 +3361,9 @@ impl Sema {
         }
         // uint(f) is where function f starts, for tables the cpu reads like an idt
         mut named = -1;
+        if target == type.UINT {
+            self.qualify(value);
+        }
         if self.is_ident(value) && target == type.UINT {
             named = self.lookup_ident(scope, value);
         }

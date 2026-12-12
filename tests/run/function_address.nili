@@ -1,0 +1,12 @@
+// nili only: uint(f) is where f starts, for a function of another module too
+import lib.util;
+
+func local() -> int {
+    return 1;
+}
+
+func main() {
+    here = uint(local);
+    there = uint(util.square);
+    print(here != 0, there != 0, here != there, there == uint(util.square));
+}

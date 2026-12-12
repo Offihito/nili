@@ -345,7 +345,8 @@ ikwid func clear_screen() {
 - `ptr_to(x)` is the address of a variable, a field or an item, like `ptr_to(tss)` for a table the cpu reads.
   It needs no `ikwid`, using the pointer does. Nothing keeps `x` alive for it, so a pointer to a local is
   only good until its function returns.
-- `uint(p)` is the address of a pointer, and `uint(f)` is where function `f` starts.
+- `uint(p)` is the address of a pointer, and `uint(f)` is where function `f` starts, `uint(module.f)` for one from an
+  import.
 - `p.offset(n)` moves `n` items forward, or back for a negative `n`. It only does arithmetic and needs no
   `ikwid`. `uint(p.offset(1)) - uint(p)` is the size of the item.
 - `p.read()` and `p.write(value)` need `ikwid`. They are volatile, so each one happens exactly where it is
