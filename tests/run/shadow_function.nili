@@ -1,0 +1,13 @@
+// nili only: a plain `name = value` inside a function makes a variable even when a function has that name
+func size() -> int {
+    return 3;
+}
+
+func area() -> int {
+    size = size() * 2;
+    return size * size;
+}
+
+func main() {
+    print(area(), size());
+}

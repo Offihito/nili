@@ -4129,12 +4129,9 @@ impl Sema {
         lends = self.notes[value].lends;
         if !lends && !is_mut && type_at < 0 {
             mut existing = self.lookup(scope, name);
-            // builtins cannot be assigned anyway, so `max = 0` makes a variable that hides one
-            if existing >= 0 && self.symbols[existing].ty == type.FUNC && self.symbols[existing].decl < 0 {
-                existing = -1;
-            }
+            // a function cannot be assigned anyway, so `size = 0` makes a variable that hides one, a builtin or not
             if existing >= 0 && self.symbols[existing].ty == type.FUNC {
-                return self.fail_tok(name, f1("cannot assign to function '", self.text(name), "'"));
+                existing = -1;
             }
             if existing >= 0 && self.symbols[existing].is_type {
                 return self.fail_tok(name, f1("cannot assign to type '", self.text(name), "'"));

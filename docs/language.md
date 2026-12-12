@@ -68,7 +68,10 @@ count += 1;               // += -= *= /= %= on numbers, &= |= ^= <<= >>= on inte
 ```
 
 A plain `x = value` assigns when a mutable `x` is visible. Otherwise it declares a new immutable `x`. If an
-immutable `x` is already visible, it is an error. Every variable needs a value when it is declared.
+immutable `x` is already visible, it is an error. A function can never be assigned, so a function `x` is hidden
+by the new variable for the rest of its block. Every variable needs a value when it is declared.
+
+Array items, call arguments and struct fields may end with a comma, so a long table can keep one item a line.
 
 A variable with a type can ask for an alignment in bytes, a power of two. Page tables and stacks need this:
 
