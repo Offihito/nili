@@ -62,17 +62,18 @@ You need clang and LLVM 23: from your package manager on Linux, `brew install ll
 CLANG64 shell.
 
 ```
-make            # build/nili
-make test       # unit tests, run tests, and the compiler written in nili checked against this one
+make            # build/nili, built from the nili sources by the c seed build/nili-boot
+make test       # unit tests, run tests, the seed checked against nili, and nili building itself
 ```
 
 On macOS, pass Homebrew's tools: `make CC=$(brew --prefix llvm)/bin/clang LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config`.
 
 ## Status
 
-The compiler is written in C. Its rewrite in Nili grows next to it, one stage at a time. It sits in the same
-folders, like `src/lexer/lexer.c` and `src/lexer/lexer.nili`. Each stage is tested against the C compiler on
-every file in the repository.
+The compiler is written in Nili and builds itself. `make` first builds the C compiler, `build/nili-boot`, which
+is only the seed that builds `build/nili` from the Nili sources. The two sit next to each other, like
+`src/lexer/lexer.c` and `src/lexer/lexer.nili`, and `make test` checks that they agree on every file in the
+repository, so the seed can always build the next Nili.
 
 | stage | Nili version |
 |---|---|

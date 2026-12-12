@@ -60,14 +60,14 @@ CODEGEN_SRC = \
 RUNTIME_INC = build/runtime.inc
 CORE_INC = build/core.inc
 
+# the compiler is written in nili. the c one is only the seed that builds it the first time
+BOOT = build/nili-boot$(EXE)
 TARGET = build/nili$(EXE)
-# the compiler written in nili, built by the c one
-STAGE1 = build/nili-stage1$(EXE)
-# the runtime stage1 writes next to each program it builds, and the core of a freestanding build, as nili strings
+# the runtime nili writes next to each program it builds, and the core of a freestanding build, as nili strings
 RUNTIME_TEXT = src/codegen/runtime_text.nili
-STAGE1_SRC = $(shell find src -name '*.nili') $(RUNTIME_TEXT)
-# stage1 drives llvm through its c api, so it links the shared libLLVM
-STAGE1_LIBS = $(patsubst -l%.dll,-l%,$(filter -L% -l%,$(shell $(LLVM_CONFIG) --link-shared --ldflags --libs core)))
+NILI_SRC = $(shell find src -name '*.nili') $(RUNTIME_TEXT)
+# nili drives llvm through its c api. on windows it also gets the manifest that makes it use utf-8
+NILI_LIBS = $(LLVM_LIBS) $(WIN_RES)
 TEST_LEXER = build/test_lexer$(EXE)
 TEST_PARSER = build/test_parser$(EXE)
 TEST_SEMA = build/test_sema$(EXE)
@@ -75,9 +75,12 @@ TEST_IR = build/test_ir$(EXE)
 
 all: $(TARGET)
 
-$(TARGET): $(SRC) $(RUNTIME_INC) $(CORE_INC) $(WIN_RES)
+$(BOOT): $(SRC) $(RUNTIME_INC) $(CORE_INC) $(WIN_RES)
 	mkdir -p build
-	$(CC) $(CFLAGS) $(INCLUDES) -Ibuild $(LLVM_CFLAGS) $(SRC) $(LLVM_LIBS) $(WIN_FLAGS) -o $(TARGET)
+	$(CC) $(CFLAGS) $(INCLUDES) -Ibuild $(LLVM_CFLAGS) $(SRC) $(LLVM_LIBS) $(WIN_FLAGS) -o $(BOOT)
+
+$(TARGET): $(BOOT) $(NILI_SRC) $(WIN_RES)
+	./$(BOOT) build src/main.nili -o $(TARGET) $(NILI_LIBS)
 
 build/nili.res.o: win/nili.rc win/nili.manifest
 	mkdir -p build
@@ -101,21 +104,17 @@ $(CORE_INC): runtime/core.nili
 	mkdir -p build
 	awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); print "\"" $$0 "\\n\"" }' runtime/core.nili > $(CORE_INC)
 
-$(STAGE1): $(TARGET) $(STAGE1_SRC)
-	./$(TARGET) build src/main.nili -o $(STAGE1) $(STAGE1_LIBS)
-
-test: $(TARGET) $(STAGE1) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
+# the c unit tests and stage1.sh keep the seed in step with nili, the rest tests nili
+test: $(BOOT) $(TARGET) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
 	./$(TEST_LEXER)
 	./$(TEST_PARSER)
 	./$(TEST_SEMA)
 	./$(TEST_IR)
+	sh tests/stage1.sh $(BOOT) $(TARGET)
 	sh tests/run.sh $(TARGET)
-	sh tests/stage1.sh $(TARGET) $(STAGE1)
-	sh tests/run.sh $(STAGE1)
-	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(STAGE1)
-	STRIP=$(LLVM_BIN)/llvm-strip sh tests/bootstrap.sh $(STAGE1) $(STAGE1_LIBS)
 	sh tests/book.sh $(TARGET)
 	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(TARGET)
+	STRIP=$(LLVM_BIN)/llvm-strip sh tests/bootstrap.sh $(TARGET) $(NILI_LIBS)
 
 $(TEST_LEXER): tests/lexer/test_lexer.c $(LEXER_SRC)
 	mkdir -p build
@@ -134,6 +133,6 @@ $(TEST_IR): tests/ir/test_ir.c $(LEXER_SRC) $(PARSER_SRC) $(SEMA_SRC) $(IR_SRC)
 	$(CC) $(CFLAGS) $(INCLUDES) tests/ir/test_ir.c $(LEXER_SRC) $(PARSER_SRC) $(SEMA_SRC) $(IR_SRC) -o $(TEST_IR)
 
 clean:
-	rm -f $(TARGET) $(STAGE1) $(RUNTIME_INC) $(CORE_INC) $(RUNTIME_TEXT) $(WIN_RES) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
+	rm -f $(BOOT) $(TARGET) $(RUNTIME_INC) $(CORE_INC) $(RUNTIME_TEXT) $(WIN_RES) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
 
 .PHONY: all test clean

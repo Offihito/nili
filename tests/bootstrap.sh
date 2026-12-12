@@ -1,9 +1,9 @@
 #!/bin/sh
-# the nili compiler builds itself: stage1 (built by the c one) builds stage2, stage2 builds stage3.
+# the nili compiler builds itself: stage1 (build/nili, built by the c seed) builds stage2, stage2 builds stage3.
 # stage2 must print the same llvm ir for itself as stage1 does, and on linux all three must be the same
 # program byte for byte once the symbol table, which names the temp file of the runtime, is stripped.
-# usage: tests/bootstrap.sh build/nili-stage1 [-Ldir -lname...], the flags that link libLLVM
-stage1=${1:-build/nili-stage1}
+# usage: tests/bootstrap.sh build/nili [-Ldir -lname...], the flags that link libLLVM
+stage1=${1:-build/nili}
 shift
 strip=${STRIP:-strip}
 tmp=$(mktemp -d) || exit 1
