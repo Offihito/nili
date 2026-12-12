@@ -63,7 +63,9 @@ CORE_INC = build/core.inc
 TARGET = build/nili$(EXE)
 # the compiler written in nili, built by the c one
 STAGE1 = build/nili-stage1$(EXE)
-STAGE1_SRC = $(shell find src -name '*.nili')
+# the runtime stage1 writes next to each program it builds, and the core of a freestanding build, as nili strings
+RUNTIME_TEXT = src/codegen/runtime_text.nili
+STAGE1_SRC = $(shell find src -name '*.nili') $(RUNTIME_TEXT)
 # stage1 drives llvm through its c api, so it links the shared libLLVM
 STAGE1_LIBS = $(patsubst -l%.dll,-l%,$(filter -L% -l%,$(shell $(LLVM_CONFIG) --link-shared --ldflags --libs core)))
 TEST_LEXER = build/test_lexer$(EXE)
@@ -86,6 +88,15 @@ $(RUNTIME_INC): runtime/runtime.c
 	mkdir -p build
 	awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); print "\"" $$0 "\\n\"" }' runtime/runtime.c > $(RUNTIME_INC)
 
+$(RUNTIME_TEXT): runtime/runtime.c runtime/core.nili
+	{ echo '// made by make from runtime/runtime.c and runtime/core.nili, edit those instead'; \
+	  printf 'pub RUNTIME_C = "'; \
+	  awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $$0 }' runtime/runtime.c; \
+	  echo '";'; \
+	  printf 'pub CORE = "'; \
+	  awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $$0 }' runtime/core.nili; \
+	  echo '";'; } > $(RUNTIME_TEXT)
+
 $(CORE_INC): runtime/core.nili
 	mkdir -p build
 	awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); print "\"" $$0 "\\n\"" }' runtime/core.nili > $(CORE_INC)
@@ -100,6 +111,8 @@ test: $(TARGET) $(STAGE1) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
 	./$(TEST_IR)
 	sh tests/run.sh $(TARGET)
 	sh tests/stage1.sh $(TARGET) $(STAGE1)
+	sh tests/run.sh $(STAGE1)
+	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(STAGE1)
 	sh tests/book.sh $(TARGET)
 	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(TARGET)
 
@@ -120,6 +133,6 @@ $(TEST_IR): tests/ir/test_ir.c $(LEXER_SRC) $(PARSER_SRC) $(SEMA_SRC) $(IR_SRC)
 	$(CC) $(CFLAGS) $(INCLUDES) tests/ir/test_ir.c $(LEXER_SRC) $(PARSER_SRC) $(SEMA_SRC) $(IR_SRC) -o $(TEST_IR)
 
 clean:
-	rm -f $(TARGET) $(STAGE1) $(RUNTIME_INC) $(CORE_INC) $(WIN_RES) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
+	rm -f $(TARGET) $(STAGE1) $(RUNTIME_INC) $(CORE_INC) $(RUNTIME_TEXT) $(WIN_RES) $(TEST_LEXER) $(TEST_PARSER) $(TEST_SEMA) $(TEST_IR)
 
 .PHONY: all test clean

@@ -5,6 +5,76 @@ import ir.ir;
 import ir.lower;
 import codegen.llvm;
 
+// set by on_diagnostic when llvm reports an error while it makes the object, with what it said
+mut llvm_failed = false;
+mut llvm_message = String.new();
+
+// "<inline asm>:1:2: message" and then the line, only the message means anything to the user
+extern func nili_on_diagnostic(info: *u8, data: *u8) {
+    ikwid {
+        if llvm.LLVMGetDiagInfoSeverity(info) != i32(llvm.DS_ERROR) || llvm_failed {
+            return;
+        }
+        llvm_failed = true;
+        raw = llvm.LLVMGetDiagInfoDescription(info);
+        text = from_c(raw);
+        llvm.LLVMDisposeMessage(raw);
+        cs = text.chars();
+        mut at = 0;
+        if len(text) >= 13 && text.slice(0, 13) == "<inline asm>:" {
+            mut colons = 0;
+            while colons < 3 && at < len(cs) {
+                if cs[at] == ':' {
+                    colons += 1;
+                }
+                at += 1;
+            }
+        }
+        while at < len(cs) && cs[at] == ' ' {
+            at += 1;
+        }
+        mut message = String.new();
+        while at < len(cs) && cs[at] != '\n' {
+            message.push_char(cs[at]);
+            at += 1;
+        }
+        llvm_message = message;
+    }
+}
+
+// what a kernel's code may use on each cpu. the float and vector registers are not saved on interrupts,
+// so floats are done in software. aarch64 also gets no unaligned access, which faults before the mmu is on
+func kernel_features(arch: &String) -> str {
+    if arch == "x86_64" {
+        return "-mmx,-sse,-sse2,-sse3,-ssse3,-sse4.1,-sse4.2,-avx,-avx2,+soft-float";
+    }
+    if arch == "aarch64" {
+        return "+strict-align,-neon,-fp-armv8";
+    }
+    if arch == "riscv64" {
+        return "+m,+a,+c";
+    }
+    return "";
+}
+
+ikwid func init_targets() {
+    llvm.LLVMInitializeX86TargetInfo();
+    llvm.LLVMInitializeX86Target();
+    llvm.LLVMInitializeX86TargetMC();
+    llvm.LLVMInitializeX86AsmPrinter();
+    llvm.LLVMInitializeX86AsmParser();
+    llvm.LLVMInitializeAArch64TargetInfo();
+    llvm.LLVMInitializeAArch64Target();
+    llvm.LLVMInitializeAArch64TargetMC();
+    llvm.LLVMInitializeAArch64AsmPrinter();
+    llvm.LLVMInitializeAArch64AsmParser();
+    llvm.LLVMInitializeRISCVTargetInfo();
+    llvm.LLVMInitializeRISCVTarget();
+    llvm.LLVMInitializeRISCVTargetMC();
+    llvm.LLVMInitializeRISCVAsmPrinter();
+    llvm.LLVMInitializeRISCVAsmParser();
+}
+
 // a pointer and a length, from a vec, a slice or a key
 struct Parts {
     ptr: *u8,
@@ -2290,6 +2360,201 @@ impl Codegen {
             }
             llvm.LLVMDisposeMessage(message[0]);
             return true;
+        }
+    }
+
+    // llvm's own error from on_diagnostic replaces whatever was said before, like fail in codegen.c
+    func take_llvm_error(mut self) {
+        self.error = llvm_message.clone();
+    }
+
+    // each asm is assembled alone first, so an error points at the asm that has it
+    func check_asm_alone(mut self, machine: *u8, triple: &String, at: ir.Instr) -> bool {
+        ikwid {
+            module = llvm.LLVMModuleCreateWithNameInContext("asm", self.context);
+            bu = llvm.LLVMCreateBuilderInContext(self.context);
+            llvm.LLVMSetTarget(module, triple);
+            layout = llvm.LLVMCreateTargetDataLayout(machine);
+            llvm.LLVMSetModuleDataLayout(module, layout);
+            llvm.LLVMDisposeTargetData(layout);
+            mut params: Vec[*u8] = Vec.new();
+            for i in 0..at.arg_count {
+                params.push(self.llvm_type(self.l.m.args[at.args + i].ty));
+            }
+            ty = llvm.LLVMFunctionType(self.void_type(), params.as_ptr(), u32(at.arg_count), 0);
+            f = llvm.LLVMAddFunction(module, "asm", ty);
+            llvm.LLVMPositionBuilderAtEnd(bu, llvm.LLVMAppendBasicBlockInContext(self.context, f, ""));
+            mut args: Vec[*u8] = Vec.new();
+            for i in 0..at.arg_count {
+                args.push(llvm.LLVMGetParam(f, u32(i)));
+            }
+            self.build_asm(bu, at, &args);
+            llvm.LLVMBuildRetVoid(bu);
+
+            mut message: Vec[*u8] = Vec.new();
+            message.push(self.nothing);
+            mut object: Vec[*u8] = Vec.new();
+            object.push(self.nothing);
+            mut ok = true;
+            if llvm.LLVMTargetMachineEmitToMemoryBuffer(machine, module, i32(llvm.OBJECT_FILE), message.as_ptr(),
+                                                        object.as_ptr()) != 0 && !llvm_failed {
+                self.error = from_c(message[0]);
+            }
+            if !is_null(object[0]) {
+                llvm.LLVMDisposeMemoryBuffer(object[0]);
+            }
+            llvm.LLVMDisposeMessage(message[0]);
+            if llvm_failed {
+                self.take_llvm_error();
+                self.error_file = at.file;
+                self.error_line = at.line;
+                self.error_column = at.column;
+                ok = false;
+            }
+            llvm.LLVMDisposeBuilder(bu);
+            llvm.LLVMDisposeModule(module);
+            return ok;
+        }
+    }
+
+    func check_all_asm(mut self, machine: *u8, triple: &String) -> bool {
+        for f in 0..len(self.l.m.funcs) {
+            for b in 0..len(self.l.m.funcs[f].blocks) {
+                for i in 0..len(self.l.m.funcs[f].blocks[b].instrs) {
+                    at = self.l.m.funcs[f].blocks[b].instrs[i];
+                    if at.op == ir.Op.Asm && !self.check_asm_alone(machine, triple, at) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    // a kernel runs with no os under it. interrupts may land on the stack below the stack pointer,
+    // so there is no red zone
+    func bare_functions(mut self) {
+        ikwid {
+            noredzone = llvm.LLVMGetEnumAttributeKindForName("noredzone", 9);
+            mut f = llvm.LLVMGetFirstFunction(self.module);
+            while !is_null(f) {
+                if llvm.LLVMIsDeclaration(f) == 0 {
+                    index = llvm.FUNCTION_INDEX;
+                    llvm.LLVMAddAttributeAtIndex(f, index, llvm.LLVMCreateEnumAttribute(self.context, noredzone, 0));
+                    // like -ffreestanding, malloc and memset are the kernel's own and are not turned into calloc
+                    llvm.LLVMAddAttributeAtIndex(f, index,
+                                                 llvm.LLVMCreateStringAttribute(self.context, "no-builtins", 11, "", 0));
+                    // the runtime core is only there for this program, what it does not call is dropped
+                    mut length: Vec[u64] = Vec.new();
+                    length.push(0);
+                    name = from_c(llvm.LLVMGetValueName2(f, length.as_ptr()));
+                    if len(name) >= 5 && name.slice(0, 5) == "nili_" {
+                        llvm.LLVMSetLinkage(f, i32(llvm.INTERNAL_LINKAGE));
+                    }
+                }
+                f = llvm.LLVMGetNextFunction(f);
+            }
+        }
+    }
+
+    // the object file at path, optimized like -O2. arch is only for a freestanding build, empty for this cpu
+    func object(mut self, path: str, arch: str) -> bool {
+        ikwid {
+            if !self.build() {
+                return false;
+            }
+            init_targets();
+            raw = llvm.LLVMGetDefaultTargetTriple();
+            mut triple = from_c(raw);
+            llvm.LLVMDisposeMessage(raw);
+
+            mut features = "";
+            if self.freestanding {
+                mut bare = String.new();
+                for c in triple.chars() {
+                    if c == '-' {
+                        break;
+                    }
+                    bare.push_char(c);
+                }
+                // macos calls it arm64
+                if bare == "arm64" {
+                    bare = String.from("aarch64");
+                }
+                if arch != "" {
+                    bare = String.from(arch);
+                }
+                features = kernel_features(&bare);
+                if features == "" {
+                    mut message = String.from("cannot build a kernel for ");
+                    message.push(bare);
+                    message.push(", the targets are x86_64, aarch64 and riscv64");
+                    return self.fail(message);
+                }
+                bare.push("-unknown-none-elf");
+                triple = bare;
+                self.bare_functions();
+            }
+
+            mut target: Vec[*u8] = Vec.new();
+            target.push(self.nothing);
+            mut message: Vec[*u8] = Vec.new();
+            message.push(self.nothing);
+            if llvm.LLVMGetTargetFromTriple(triple, target.as_ptr(), message.as_ptr()) != 0 {
+                mut text = String.from("no target for ");
+                text.push(triple);
+                text.push(": ");
+                text.push(from_c(message[0]));
+                llvm.LLVMDisposeMessage(message[0]);
+                return self.fail(text);
+            }
+
+            machine = llvm.LLVMCreateTargetMachine(target[0], triple, "generic", features,
+                                                   i32(llvm.CODEGEN_LEVEL_DEFAULT), i32(llvm.RELOC_PIC),
+                                                   i32(llvm.CODE_MODEL_DEFAULT));
+            llvm.LLVMSetTarget(self.module, triple);
+            layout = llvm.LLVMCreateTargetDataLayout(machine);
+            llvm.LLVMSetModuleDataLayout(self.module, layout);
+            llvm.LLVMDisposeTargetData(layout);
+            llvm_failed = false;
+            llvm.LLVMContextSetDiagnosticHandler(self.context, ptr_from(uint(nili_on_diagnostic)), self.nothing);
+            mut ok = self.check_all_asm(machine, &triple);
+
+            if ok {
+                options = llvm.LLVMCreatePassBuilderOptions();
+                failed = llvm.LLVMRunPasses(self.module, "default<O2>", machine, options);
+                llvm.LLVMDisposePassBuilderOptions(options);
+                if !is_null(failed) {
+                    text = llvm.LLVMGetErrorMessage(failed);
+                    mut why = String.from("llvm passes failed: ");
+                    why.push(from_c(text));
+                    llvm.LLVMDisposeErrorMessage(text);
+                    ok = self.fail(why);
+                }
+            }
+
+            // nothing runs constructors before a kernel, so what the optimizer could not fold stays unset.
+            // what it did fold leaves an empty list behind
+            ctors = llvm.LLVMGetNamedGlobal(self.module, "llvm.global_ctors");
+            if ok && self.freestanding && !is_null(ctors) && llvm.LLVMGetArrayLength2(llvm.LLVMGlobalGetValueType(ctors)) > 0 {
+                ok = self.fail("a freestanding build has nothing that runs code before it starts, so globals need values like numbers and arrays of them, and no other top level code");
+            }
+
+            if ok && llvm.LLVMTargetMachineEmitToFile(machine, self.module, path, i32(llvm.OBJECT_FILE), message.as_ptr()) != 0 &&
+               !llvm_failed {
+                mut text = String.from("cannot write ");
+                text.push(path);
+                text.push(": ");
+                text.push(from_c(message[0]));
+                ok = self.fail(text);
+            }
+            if ok && llvm_failed {
+                self.take_llvm_error();
+                ok = false;
+            }
+            llvm.LLVMDisposeMessage(message[0]);
+            llvm.LLVMDisposeTargetMachine(machine);
+            return ok;
         }
     }
 

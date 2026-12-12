@@ -1,0 +1,175 @@
+// what differs between linux, macos and windows for the compiler, like src/platform.c.
+// nili has no #ifdef, so only c functions every one of them has are used and the os is asked for when it runs
+extern func getenv(name: str) -> *u8;
+extern func fopen(path: str, mode: str) -> *u8;
+extern func fclose(file: *u8) -> i32;
+extern func remove(path: str) -> i32;
+extern func system(command: str) -> i32;
+extern func clock() -> i64;
+
+ikwid func env(name: str) -> String {
+    return from_c(getenv(name));
+}
+
+// windows sets OS for every program, msys2 shells included
+pub func is_windows() -> bool {
+    return env("OS") == "Windows_NT";
+}
+
+// a program needs it to be started by name
+pub func exe_suffix() -> str {
+    if is_windows() {
+        return ".exe";
+    }
+    return "";
+}
+
+// cc knows where the crt files and libc live. on windows the clang of an msys2 clang64 shell does, and programs
+// get the 8 MB stack they have on linux, windows gives 1 MB
+pub func link_command() -> Vec[String] {
+    mut out: Vec[String] = Vec.new();
+    if is_windows() {
+        out.push(String.from("clang"));
+        out.push(String.from("-O2"));
+        out.push(String.from("-Wl,--stack,8388608"));
+        out.push(String.from("-lshell32"));
+    } else {
+        out.push(String.from("cc"));
+        out.push(String.from("-O2"));
+        out.push(String.from("-lm"));
+    }
+    return out;
+}
+
+pub func temp_dir() -> String {
+    if is_windows() {
+        mut dir = env("TEMP");
+        if dir == "" {
+            dir = env("TMP");
+        }
+        if dir == "" {
+            return String.from(".");
+        }
+        return dir;
+    }
+    dir = env("TMPDIR");
+    if dir == "" {
+        return String.from("/tmp");
+    }
+    return dir;
+}
+
+func hex8(value: u64) -> String {
+    digits = "0123456789abcdef".chars();
+    mut out = String.new();
+    mut shift: u64 = 32;
+    while shift > 0 {
+        shift -= 4;
+        out.push_char(digits[int((value >> shift) & 15)]);
+    }
+    return out;
+}
+
+mut counter: u64 = 0;
+
+// a new file nobody else has, x makes fopen fail when the name is taken. empty when there is none.
+// shortcut: the file gets the umask's permissions, not only the owner's like mkstemps, fine for an object
+// and a copy of the runtime that are deleted right after
+pub ikwid func create_new(dir: &String, suffix: str) -> String {
+    // the address of a fresh allocation differs from run to run where the os randomizes them
+    mut spot: Vec[u8] = Vec.new();
+    spot.push(0);
+    seed = u64(clock()) ^ uint(spot.as_ptr());
+    for tries in 0..100 {
+        counter += 1;
+        mut path = dir.clone();
+        path.push("/nili-");
+        path.push(hex8(seed + 2654435761 * counter));
+        path.push(suffix);
+        file = fopen(path, "wbx");
+        if !is_null(file) {
+            fclose(file);
+            return path;
+        }
+    }
+    return String.new();
+}
+
+pub ikwid func delete(path: &String) {
+    remove(path);
+}
+
+// posix shells take anything between single quotes, a quote itself ends them for a moment
+func quote_posix(arg: &String) -> String {
+    mut out = String.from("'");
+    for c in arg.chars() {
+        if c == '\'' {
+            out.push("'\\''");
+        } else {
+            out.push_char(c);
+        }
+    }
+    out.push("'");
+    return out;
+}
+
+// the way windows programs split their command line again, backslashes are doubled only in front of a quote
+func quote_windows(arg: &String) -> String {
+    cs = arg.chars();
+    mut out = String.from("\"");
+    mut i = 0;
+    while true {
+        mut backslashes = 0;
+        while i < len(cs) && cs[i] == '\\' {
+            backslashes += 1;
+            i += 1;
+        }
+        mut copies = backslashes;
+        if i == len(cs) || cs[i] == '"' {
+            copies = backslashes * 2;
+        }
+        for k in 0..copies {
+            out.push("\\");
+        }
+        if i == len(cs) {
+            break;
+        }
+        if cs[i] == '"' {
+            out.push("\\");
+        }
+        out.push_char(cs[i]);
+        i += 1;
+    }
+    out.push("\"");
+    return out;
+}
+
+// runs a program and waits for it, 0 when it worked.
+// shortcut: goes through system and the shell, because posix_spawn and _spawnvp are each missing on the
+// other os. cmd.exe still reads % inside quotes, move to a spawn per os once nili can tell them apart
+// when it compiles
+pub ikwid func run(argv: &Vec[String]) -> int {
+    windows = is_windows();
+    mut command = String.new();
+    if windows {
+        // cmd /c drops the first and the last quote of the whole line
+        command.push("\"");
+    }
+    for i in 0..len(argv) {
+        if i > 0 {
+            command.push(" ");
+        }
+        if windows {
+            command.push(quote_windows(&argv[i]));
+        } else {
+            command.push(quote_posix(&argv[i]));
+        }
+    }
+    if windows {
+        command.push("\"");
+    }
+    if system(command) == 0 {
+        return 0;
+    }
+    return 1;
+}

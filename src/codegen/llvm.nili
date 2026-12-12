@@ -166,3 +166,41 @@ pub extern func LLVMBuildCondBr(builder: *u8, cond: *u8, then_block: *u8, else_b
 pub extern func LLVMBuildRet(builder: *u8, value: *u8) -> *u8;
 pub extern func LLVMBuildRetVoid(builder: *u8) -> *u8;
 pub extern func LLVMBuildUnreachable(builder: *u8) -> *u8;
+
+// targets, the cpus a program or a kernel can be built for from any machine
+pub extern func LLVMInitializeX86TargetInfo();
+pub extern func LLVMInitializeX86Target();
+pub extern func LLVMInitializeX86TargetMC();
+pub extern func LLVMInitializeX86AsmPrinter();
+pub extern func LLVMInitializeX86AsmParser();
+pub extern func LLVMInitializeAArch64TargetInfo();
+pub extern func LLVMInitializeAArch64Target();
+pub extern func LLVMInitializeAArch64TargetMC();
+pub extern func LLVMInitializeAArch64AsmPrinter();
+pub extern func LLVMInitializeAArch64AsmParser();
+pub extern func LLVMInitializeRISCVTargetInfo();
+pub extern func LLVMInitializeRISCVTarget();
+pub extern func LLVMInitializeRISCVTargetMC();
+pub extern func LLVMInitializeRISCVAsmPrinter();
+pub extern func LLVMInitializeRISCVAsmParser();
+pub extern func LLVMGetDefaultTargetTriple() -> *u8;
+pub extern func LLVMGetTargetFromTriple(triple: str, target: **u8, message: **u8) -> i32;
+pub extern func LLVMCreateTargetMachine(target: *u8, triple: str, cpu: str, features: str, level: i32, reloc: i32,
+                                        model: i32) -> *u8;
+pub extern func LLVMDisposeTargetMachine(machine: *u8);
+pub extern func LLVMSetTarget(module: *u8, triple: str);
+pub extern func LLVMCreateTargetDataLayout(machine: *u8) -> *u8;
+pub extern func LLVMSetModuleDataLayout(module: *u8, layout: *u8);
+pub extern func LLVMDisposeTargetData(layout: *u8);
+pub extern func LLVMTargetMachineEmitToFile(machine: *u8, module: *u8, path: str, kind: i32, message: **u8) -> i32;
+pub extern func LLVMTargetMachineEmitToMemoryBuffer(machine: *u8, module: *u8, kind: i32, message: **u8,
+                                                    buffer: **u8) -> i32;
+pub extern func LLVMDisposeMemoryBuffer(buffer: *u8);
+pub extern func LLVMCreatePassBuilderOptions() -> *u8;
+pub extern func LLVMDisposePassBuilderOptions(options: *u8);
+pub extern func LLVMRunPasses(module: *u8, passes: str, machine: *u8, options: *u8) -> *u8;
+pub extern func LLVMGetErrorMessage(error: *u8) -> *u8;
+pub extern func LLVMDisposeErrorMessage(message: *u8);
+pub extern func LLVMContextSetDiagnosticHandler(context: *u8, handler: *u8, data: *u8);
+pub extern func LLVMGetDiagInfoSeverity(info: *u8) -> i32;
+pub extern func LLVMGetDiagInfoDescription(info: *u8) -> *u8;
