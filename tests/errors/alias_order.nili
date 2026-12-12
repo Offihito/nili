@@ -1,0 +1,5 @@
+// nili only: an alias sees the aliases before it, so the order matters
+type Grid = Row;
+type Row = [int; 4];
+
+func main() {}

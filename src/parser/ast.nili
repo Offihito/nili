@@ -104,6 +104,8 @@ pub enum Stmt {
     Ikwid(int),
     // path tokens start, count
     Import(int, int),
+    // type Name = T; is pub, name token, type
+    Alias(bool, int, int),
     // condition, then, else
     If(int, int, int),
     While(int, int),
@@ -581,6 +583,16 @@ impl Printer {
             Stmt.Ikwid(body) => {
                 self.out.push("ikwid\n");
                 self.stmt(t, body, depth + 1);
+            }
+            Stmt.Alias(is_pub, name, type_at) => {
+                if is_pub {
+                    self.out.push("pub ");
+                }
+                self.out.push("type ");
+                self.tok(t, name);
+                self.out.push(" = ");
+                self.type_node(t, type_at);
+                self.out.push("\n");
             }
             Stmt.Import(start, count) => {
                 self.out.push("import ");

@@ -866,9 +866,28 @@ impl Parser {
         return self.func_decl(false, false, start);
     }
 
+    // type Name = T; where type is only a word, so it still names the type module in the compiler
+    func is_alias(&self) -> bool {
+        return self.check(token.Kind.Identifier) && self.tree.toks[self.pos].text == "type" &&
+               self.next_kind() == token.Kind.Identifier && self.pos + 2 < len(self.tree.toks) &&
+               self.tree.toks[self.pos + 2].kind == token.Kind.Equal;
+    }
+
+    func alias(mut self, start: int) -> Result[int, Fail] {
+        self.pos += 1;
+        name = self.expect(token.Kind.Identifier, "expected a type name")?;
+        self.expect(token.Kind.Equal, "expected '=' after the type name")?;
+        type_at = self.parse_type()?;
+        self.expect(token.Kind.Semicolon, "expected ';' after the type")?;
+        return Ok(self.add_stmt(ast.Stmt.Alias(false, name, type_at), start));
+    }
+
     // imports, externs and pub only make sense at the top of a file
     func top_level(mut self) -> Result[int, Fail] {
         start = self.pos;
+        if self.is_alias() {
+            return self.alias(start);
+        }
         if self.eat(token.Kind.KwImport) {
             return self.import_stmt(start);
         }
@@ -882,6 +901,8 @@ impl Parser {
         mut s = -1;
         if self.eat(token.Kind.KwExtern) {
             s = self.extern_func()?;
+        } else if self.is_alias() {
+            s = self.alias(start)?;
         } else {
             s = self.statement()?;
         }
@@ -898,8 +919,11 @@ impl Parser {
             ast.Stmt.Var(is_pub, is_mut, name, type_at, value, align_tok) => {
                 self.tree.stmts[s] = ast.Stmt.Var(true, is_mut, name, type_at, value, align_tok);
             }
+            ast.Stmt.Alias(is_pub, name, type_at) => {
+                self.tree.stmts[s] = ast.Stmt.Alias(true, name, type_at);
+            }
             _ => {
-                return Err(Fail { at: start, message: "only functions, structs, enums and variables can be pub" });
+                return Err(Fail { at: start, message: "only functions, structs, enums, types and variables can be pub" });
             }
         }
         return Ok(s);

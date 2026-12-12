@@ -1,0 +1,31 @@
+// nili only: type Name = T; is another name for T, the same type and not a new one
+type Id = u32;
+type Names = Vec[String];
+type Grid = [[int; 3]; 2];
+type Spot = Point;
+type Lookup = Map[Id, Spot];
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+func ids(count: int) -> Vec[Id] {
+    mut out: Vec[Id] = Vec.new();
+    for i in 0..count {
+        out.push(Id(i * 10));
+    }
+    return out;
+}
+
+func main() {
+    plain: u32 = 7;
+    id: Id = plain;
+    mut names: Names = Vec.new();
+    names.push(String.from("ada"));
+    g: Grid = [[1, 2, 3], [4, 5, 6]];
+    mut where: Lookup = Map.new();
+    where.insert(id, Spot { x: 1, y: 2 });
+    p: Point = where[id];
+    print(id + 1, names[0], g[1][2], p.y, len(ids(4)), ids(4)[3]);
+}

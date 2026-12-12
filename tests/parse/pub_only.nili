@@ -1,1 +1,2 @@
+// nili only: aliases can be pub now, so the message names types too
 pub impl P {}

@@ -57,6 +57,16 @@ variables and imports, but no other statements.
 Numbers never convert by themselves. To convert, call the target type like a function: `int(x)`, `float(n)`,
 `u8(c)`, `char(65)`. Converting to `char` checks the value while the program runs.
 
+`type Name = T;` at the top of a file gives a type another name. It is the same type, not a new one, so values
+go back and forth without a conversion. An alias of a number converts like one, `Id(x)` like `u32(x)`. Aliases
+see every struct and enum, and the aliases written before them:
+
+```
+type Id = u32;
+type Names = Vec[String];
+type Lookup = Map[Id, Point];
+```
+
 ## Variables
 
 ```

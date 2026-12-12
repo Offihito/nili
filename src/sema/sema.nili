@@ -3061,6 +3061,16 @@ impl Sema {
             self.tree.exprs[e] = ast.Expr.Cast(callee_name, args[0]);
             return self.check_cast(scope, e, callee_name, args[0]);
         }
+        // a type alias of a number, bool or char converts the same way, Id(x) like u32(x)
+        if callee_name >= 0 && self.notes[callee].module_tok < 0 && len(args) == 1 {
+            named = self.lookup(scope, callee_name);
+            if named >= 0 && self.symbols[named].is_type && self.symbols[named].generic < 0 &&
+               (is_numeric(self.symbols[named].ty) || self.symbols[named].ty == type.BOOL ||
+                self.symbols[named].ty == type.CHAR) {
+                self.tree.exprs[e] = ast.Expr.Cast(callee_name, args[0]);
+                return self.check_cast(scope, e, callee_name, args[0]);
+            }
+        }
 
         mut sym = -1;
         if callee_name >= 0 {
@@ -4841,6 +4851,9 @@ impl Sema {
             ast.Stmt.Import(start, count) => {
                 return true;
             }
+            ast.Stmt.Alias(is_pub, name, type_at) => {
+                return true;
+            }
             ast.Stmt.Func(f) => {
                 if self.is_template(s) || (self.tree.funcs[f].is_extern && self.tree.funcs[f].body < 0) {
                     return true;
@@ -5138,6 +5151,31 @@ impl Sema {
     }
 
     // names first, so fields and functions can use structs and enums declared further down
+    // type Name = T; names T, in source order, so an alias can use every struct and enum and the aliases before it
+    func declare_aliases(mut self) -> bool {
+        for i in 0..len(self.prog) {
+            s = self.prog[i];
+            match self.tree.stmts[s] {
+                ast.Stmt.Alias(is_pub, name, type_at) => {
+                    globals = self.module_scope(self.prog_module[i]);
+                    self.module = self.prog_module[i];
+                    t = self.resolve_type(globals, type_at);
+                    if t == FAIL {
+                        return false;
+                    }
+                    mut sym = symbol(name, t);
+                    sym.is_type = true;
+                    sym.is_pub = is_pub;
+                    if self.scope_add_symbol(globals, sym) < 0 {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        return true;
+    }
+
     func declare_structs(mut self) -> bool {
         mut struct_count = 0;
         for i in 0..len(self.prog) {
@@ -5176,6 +5214,9 @@ impl Sema {
         }
 
         self.type_count = struct_count;
+        if !self.declare_aliases() {
+            return false;
+        }
         for i in 0..len(self.prog) {
             s = self.prog[i];
             globals = self.module_scope(self.prog_module[i]);
@@ -5485,6 +5526,7 @@ impl Sema {
                     ast.Stmt.Struct(is_pub, name, tp, tp_count, fields, count, is_packed) => {}
                     ast.Stmt.Enum(is_pub, name, tp, tp_count, variants, count) => {}
                     ast.Stmt.Import(start, count) => {}
+                    ast.Stmt.Alias(is_pub, name, type_at) => {}
                     ast.Stmt.Var(is_pub, is_mut, name, type_at, value, align_tok) => {}
                     _ => {
                         declares = false;

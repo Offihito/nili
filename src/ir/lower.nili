@@ -2390,6 +2390,9 @@ impl Lowerer {
             ast.Stmt.Import(start, count) => {
                 return true;
             }
+            ast.Stmt.Alias(is_pub, name, type_at) => {
+                return true;
+            }
             _ => {
                 return false;
             }

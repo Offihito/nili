@@ -1,0 +1,4 @@
+tests/errors/alias_order.nili:2:13: error: unknown type 'Row'
+ 2 | type Grid = Row;
+   |             ^
+exit 1
