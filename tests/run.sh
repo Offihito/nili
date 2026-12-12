@@ -55,5 +55,16 @@ exit 7" ] || [ -n "$(ls "$tmp/t")" ]; then
     failed=1
 fi
 
+# the runtime is compiled once into the cache and linked from there
+for round in 1 2; do
+    got=$(XDG_CACHE_HOME="$tmp/cache" "$nili" build "$tmp/run.nili" -o "$tmp/fast" && echo x | "$tmp/fast" y; echo "exit $?")
+    if [ "$got" != "y x
+exit 7" ] || [ "$(ls "$tmp/cache/nili" | grep -c '^runtime-.*\.o$')" != 1 ]; then
+        echo "FAIL runtime cache, round $round: $got"
+        ls "$tmp/cache/nili"
+        failed=1
+    fi
+done
+
 [ "$failed" -eq 0 ] && echo "run tests passed"
 exit "$failed"

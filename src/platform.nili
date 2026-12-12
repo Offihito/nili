@@ -6,6 +6,7 @@ extern func fclose(file: *u8) -> i32;
 extern func remove(path: str) -> i32;
 extern func system(command: str) -> i32;
 extern func clock() -> i64;
+extern func rename(from: str, to: str) -> i32;
 
 ikwid func env(name: str) -> String {
     return from_c(getenv(name));
@@ -59,7 +60,7 @@ pub func temp_dir() -> String {
     return dir;
 }
 
-func hex8(value: u64) -> String {
+pub func hex8(value: u64) -> String {
     digits = "0123456789abcdef".chars();
     mut out = String.new();
     mut shift: u64 = 32;
@@ -97,6 +98,47 @@ pub ikwid func create_new(dir: &String, suffix: str) -> String {
 
 pub ikwid func delete(path: &String) {
     remove(path);
+}
+
+pub ikwid func exists(path: &String) -> bool {
+    file = fopen(path, "rb");
+    if is_null(file) {
+        return false;
+    }
+    fclose(file);
+    return true;
+}
+
+// replaces to in one step where the os can, so nobody sees half a file
+pub ikwid func move_file(from: &String, to: &String) -> bool {
+    return rename(from, to) == 0;
+}
+
+// a directory only this user writes to, for things worth keeping between builds. empty when there is none.
+// shortcut: none on windows yet, there every build compiles the runtime again
+pub func cache_dir() -> String {
+    if is_windows() {
+        return String.new();
+    }
+    mut dir = env("XDG_CACHE_HOME");
+    if dir == "" {
+        home = env("HOME");
+        if home == "" {
+            return String.new();
+        }
+        dir = home;
+        dir.push("/.cache");
+    }
+    dir.push("/nili");
+    return dir;
+}
+
+pub func make_dir(dir: &String) -> bool {
+    mut argv: Vec[String] = Vec.new();
+    argv.push(String.from("mkdir"));
+    argv.push(String.from("-p"));
+    argv.push(dir.clone());
+    return run(&argv) == 0;
 }
 
 // posix shells take anything between single quotes, a quote itself ends them for a moment

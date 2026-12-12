@@ -320,15 +320,90 @@ func temp_file(suffix: str) -> String {
     return path;
 }
 
+// fnv-1a, only to tell runtimes apart in the cache
+func text_hash(text: str, seed: u64) -> u64 {
+    mut h = seed;
+    for c in text.chars() {
+        h = wrapping_mul(h ^ u64(c), 1099511628211);
+    }
+    return h;
+}
+
+// the runtime compiled once per runtime text and compiler, kept in the user's cache so a build only links it.
+// empty when there is no cache, then the build compiles the runtime itself like before
+func cached_runtime() -> String {
+    dir = platform.cache_dir();
+    if dir == "" {
+        return String.new();
+    }
+    compiler = platform.link_command();
+    h = text_hash(compiler[0], text_hash(runtime_text.RUNTIME_C, 14695981039346656037));
+    mut path = dir.clone();
+    path.push("/runtime-");
+    path.push(platform.hex8(h >> 32));
+    path.push(platform.hex8(h));
+    path.push(".o");
+    if platform.exists(&path) {
+        return path;
+    }
+
+    // made under a new name and moved into place, so a build running at the same time never links half of it
+    if !platform.make_dir(&dir) {
+        return String.new();
+    }
+    source = temp_file(".c");
+    partial = platform.create_new(&dir, ".o");
+    mut ok = source != "" && partial != "";
+    if ok {
+        match write_file(source, runtime_text.RUNTIME_C) {
+            Ok(n) => {}
+            Err(e) => {
+                ok = false;
+            }
+        }
+    }
+    if ok {
+        mut argv: Vec[String] = Vec.new();
+        argv.push(compiler[0].clone());
+        argv.push(String.from("-O2"));
+        argv.push(String.from("-c"));
+        argv.push(source.clone());
+        argv.push(String.from("-o"));
+        argv.push(partial.clone());
+        ok = platform.run(&argv) == 0 && platform.move_file(&partial, &path);
+    }
+    if source != "" {
+        platform.delete(&source);
+    }
+    if !ok {
+        if partial != "" {
+            platform.delete(&partial);
+        }
+        return String.new();
+    }
+    return path;
+}
+
 // the object goes through cc with the runtime next to it, both only live in the temp dir until then
 func build(g: &mut codegen.Codegen, out_path: str) -> int {
     object_path = temp_file(".o");
+    if object_path == "" || !g.object(object_path, "") {
+        if object_path != "" {
+            platform.delete(&object_path);
+        }
+        return 1;
+    }
+    cached = cached_runtime();
+    if cached != "" {
+        status = link_object(&object_path, &cached, out_path);
+        platform.delete(&object_path);
+        return status;
+    }
+
     runtime_path = temp_file(".c");
     mut status = 1;
-    if object_path == "" || runtime_path == "" {
+    if runtime_path == "" {
         // nothing to do, temp_file already said what went wrong
-    } else if !g.object(object_path, "") {
-        // the caller reports it
     } else {
         match write_file(runtime_path, runtime_text.RUNTIME_C) {
             Ok(n) => {

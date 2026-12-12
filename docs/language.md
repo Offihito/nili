@@ -486,5 +486,9 @@ nili -t | -p | -i | -l app.nili            show the tokens, the tree, the ir or 
 nili --version
 ```
 
+The runtime is compiled once
+and kept in `$XDG_CACHE_HOME/nili` (or `~/.cache/nili`), so later builds and `nili run` only link it. Windows
+compiles it every time for now.
+
 Errors show the line with a caret under the problem. Most of them also have a `help:` line that says how to fix
 it.
