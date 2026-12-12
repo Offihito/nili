@@ -294,7 +294,8 @@ ikwid func c_length(s: str) -> int {
 
 An `extern func` can take numbers, `bool`, `char`, `str` and raw pointers, and can return numbers, `bool`,
 `char` and raw pointers. A `str` is passed as a nul ended copy. Calling an `extern` function needs `ikwid`, and
-so do `from_c` and `Vec.as_ptr()`. Libraries are linked with `nili build app.nili -o app -lname`.
+so do `from_c` and `Vec.as_ptr()`. Libraries are linked with `nili build app.nili -o app -lname`. Only link
+inputs go on to the C compiler: `-L` and `-l` flags, `-Wl,` linker options, `-static`, and `.a` or `.o` files.
 
 An `extern func` with a body goes the other way: it is Nili code that C, or assembly, calls by its own name.
 It is checked like any other function, so calling it from Nili needs no `ikwid`. C has no `str` to give it,
@@ -398,7 +399,7 @@ without `ikwid` is an error.
 ## The compiler
 
 ```
-nili build app.nili -o app [-Ldir...] [-lname...]
+nili build app.nili -o app [-Ldir -lname -Wl,opt -static lib.a...]
                                            build a program
 nili build k.nili -o k.o --freestanding [--target cpu]
                                            build an object for a kernel

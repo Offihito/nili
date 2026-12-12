@@ -15,7 +15,7 @@ extern func getenv(name: str) -> *u8;
 
 // the runtime of a freestanding build, in nili, loaded like one more file
 CORE_PATH = "<runtime core>";
-// the -L and -l flags after build, cc gets them as they are
+// the link inputs after build, cc gets them as they are
 mut link_flags: Vec[String] = Vec.new();
 // build --freestanding writes the object itself and links nothing
 mut freestanding = false;
@@ -288,7 +288,7 @@ func print_tree(path: str) -> int {
 }
 
 // -c checks the program and prints every error sema found, -i prints the ir of a program that passes
-// links the object and the runtime, which is compiled right there. the -L and -l flags come last
+// links the object and the runtime, which is compiled right there. the link inputs come last
 func link_object(object_path: &String, runtime_path: &String, out_path: str) -> int {
     mut program = String.from(out_path);
     suffix = platform.exe_suffix();
@@ -410,11 +410,24 @@ func starts_with(text: &String, prefix: str) -> bool {
     return len(text) >= len(prefix) && text.slice(0, len(prefix)) == prefix;
 }
 
+// what build passes on to cc: -L and -l, -Wl, linker options, -static, and .a or .o files.
+// nothing else, so a typo never turns into some other cc option
+func is_link_input(arg: &String) -> bool {
+    n = len(arg);
+    named = n > 2 && (starts_with(arg, "-l") || starts_with(arg, "-L"));
+    linker = n > 4 && starts_with(arg, "-Wl,");
+    file = !starts_with(arg, "-") && n > 2 && (arg.slice(n - 2, n) == ".a" || arg.slice(n - 2, n) == ".o");
+    return named || linker || file || arg == "-static";
+}
+
+// the release names this, ci checks it against the tag
+VERSION = "0.1.0";
+
 func main() -> int {
     count = arg_count();
     mode = arg(1);
     if count == 2 && mode == "--version" {
-        print("nili 0.1.0");
+        print("nili", VERSION);
         return 0;
     }
     if count == 3 && mode == "-t" {
@@ -436,7 +449,7 @@ func main() -> int {
         return check(arg(2), mode.slice(1, 2), "");
     }
 
-    // nili build file -o out -Ldir -lfoo -lbar, only -L and -l flags so cc never gets anything else from here.
+    // nili build file -o out -Ldir -lfoo -lbar, only link inputs so cc never gets anything else from here.
     // nili build file -o out.o --freestanding [--target cpu] makes an object for a kernel instead
     freestanding = (count == 6 || (count == 8 && arg(6) == "--target")) && arg(5) == "--freestanding";
     if freestanding && count == 8 {
@@ -446,7 +459,7 @@ func main() -> int {
     if !freestanding {
         for i in 5..count {
             flag = arg(i);
-            flags_ok = flags_ok && (starts_with(&flag, "-l") || starts_with(&flag, "-L")) && len(flag) > 2;
+            flags_ok = flags_ok && is_link_input(&flag);
             link_flags.push(flag);
         }
     }
@@ -455,7 +468,7 @@ func main() -> int {
     }
 
     put(2, "usage: nili -t|-p|-c|-i|-l <file>\n");
-    put(2, "       nili build <file> -o <out> [-Ldir...] [-lname...]\n");
+    put(2, "       nili build <file> -o <out> [-Ldir -lname -Wl,opt -static lib.a...]\n");
     put(2, "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n");
     put(2, "       nili --version\n");
     return 1;

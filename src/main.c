@@ -88,7 +88,7 @@ static const char core_source[] =
     ;
 static const char core_path[] = "<runtime core>";
 
-// the -l flags after build, cc gets them as they are
+// the link inputs after build, cc gets them as they are
 static char **link_flags;
 static int link_flag_count;
 // build --freestanding writes the object itself and links nothing
@@ -96,6 +96,17 @@ static bool freestanding;
 // --target after --freestanding, NULL for this machine's cpu
 static const char *target_arch;
 
+
+// what build passes on to cc: -L and -l, -Wl, linker options, -static, and .a or .o files.
+// nothing else, so a typo never turns into some other cc option
+static bool is_link_input(const char *arg) {
+    size_t length = strlen(arg);
+    bool named = length > 2 && (strncmp(arg, "-l", 2) == 0 || strncmp(arg, "-L", 2) == 0);
+    bool linker = length > 4 && strncmp(arg, "-Wl,", 4) == 0;
+    bool file = arg[0] != '-' && length > 2 && arg[length - 2] == '.' &&
+                (arg[length - 1] == 'a' || arg[length - 1] == 'o');
+    return named || linker || file || strcmp(arg, "-static") == 0;
+}
 
 // windows has no strndup
 static char *copy_text(const char *text, size_t length) {
@@ -107,7 +118,7 @@ static char *copy_text(const char *text, size_t length) {
     return copy;
 }
 
-// links the object and the runtime, which is compiled right there. the -l flags come last
+// links the object and the runtime, which is compiled right there. the link inputs come last
 static int link_object(const char *object_path, const char *runtime_path, const char *out_path) {
     size_t fixed = 0;
     const char *const *link_command = platform_link_command(&fixed);
@@ -541,14 +552,14 @@ int main(int argc, char **argv) {
                       strcmp(argv[1], "-i") == 0 || strcmp(argv[1], "-l") == 0))
         return run_frontend(argv[2], argv[1][1], NULL);
 
-    // nili build file -o out -Ldir -lfoo -lbar, only -L and -l flags so cc never gets anything else from here.
+    // nili build file -o out -Ldir -lfoo -lbar, only link inputs so cc never gets anything else from here.
     // nili build file -o out.o --freestanding [--target cpu] makes an object for a kernel instead
     freestanding = (argc == 6 || (argc == 8 && strcmp(argv[6], "--target") == 0)) &&
                    strcmp(argv[5], "--freestanding") == 0;
     target_arch = freestanding && argc == 8 ? argv[7] : NULL;
     bool flags_ok = true;
     for (int i = 5; i < argc && !freestanding; i++)
-        flags_ok = flags_ok && (strncmp(argv[i], "-l", 2) == 0 || strncmp(argv[i], "-L", 2) == 0) && argv[i][2] != '\0';
+        flags_ok = flags_ok && is_link_input(argv[i]);
     if (argc >= 5 && flags_ok && strcmp(argv[1], "build") == 0 && strcmp(argv[3], "-o") == 0) {
         link_flags = freestanding ? NULL : argv + 5;
         link_flag_count = freestanding ? 0 : argc - 5;
@@ -556,7 +567,7 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr, "usage: nili -t|-p|-c|-i|-l <file>\n"
-                    "       nili build <file> -o <out> [-Ldir...] [-lname...]\n"
+                    "       nili build <file> -o <out> [-Ldir -lname -Wl,opt -static lib.a...]\n"
                     "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n"
                     "       nili --version\n");
     return 1;
