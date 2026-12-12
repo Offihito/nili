@@ -546,7 +546,9 @@ func is_link_input(arg: &String) -> bool {
     named = n > 2 && (starts_with(arg, "-l") || starts_with(arg, "-L"));
     linker = n > 4 && starts_with(arg, "-Wl,");
     file = !starts_with(arg, "-") && n > 2 && (arg.slice(n - 2, n) == ".a" || arg.slice(n - 2, n) == ".o");
-    return named || linker || file || arg == "-static";
+    // llvm-config can name system libraries by path, like /usr/lib/libz3.so
+    shared = !starts_with(arg, "-") && ((n > 3 && arg.slice(n - 3, n) == ".so") || (n > 6 && arg.slice(n - 6, n) == ".dylib"));
+    return named || linker || file || shared || arg == "-static";
 }
 
 // the release names this, ci checks it against the tag

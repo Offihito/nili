@@ -105,7 +105,10 @@ static bool is_link_input(const char *arg) {
     bool linker = length > 4 && strncmp(arg, "-Wl,", 4) == 0;
     bool file = arg[0] != '-' && length > 2 && arg[length - 2] == '.' &&
                 (arg[length - 1] == 'a' || arg[length - 1] == 'o');
-    return named || linker || file || strcmp(arg, "-static") == 0;
+    // llvm-config can name system libraries by path, like /usr/lib/libz3.so
+    bool shared = arg[0] != '-' && ((length > 3 && strcmp(arg + length - 3, ".so") == 0) ||
+                                    (length > 6 && strcmp(arg + length - 6, ".dylib") == 0));
+    return named || linker || file || shared || strcmp(arg, "-static") == 0;
 }
 
 // windows has no strndup
