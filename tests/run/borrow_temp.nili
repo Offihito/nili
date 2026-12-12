@@ -1,0 +1,24 @@
+// nili only: & lends a value made in the statement, it lives until the statement ends
+import std.vec;
+import std.text;
+func total(v: &Vec[int]) -> int {
+    mut s = 0;
+    for x in v {
+        s += x;
+    }
+    return s;
+}
+func show(p: &String) {
+    print(p);
+}
+func main() {
+    print(total(&Vec.from([1, 2, 3])));
+    show(&String.from("temp"));
+    print(text.join(&"a b c".words(), "-"));
+    if total(&Vec.from([5])) == 5 {
+        print("cond");
+    }
+    s = func(x: &int) -> String { return f"<{x}>"; };
+    print(s(&7));
+    print(len(vec.map(&Vec.from([1, 2]), func(x: &int) -> String { return to_string(x); })));
+}

@@ -515,6 +515,27 @@ impl Lowerer {
     // f() in f()[i] or f().x lives in a hidden slot until its statement is done. its flag starts false at the
     // top of the function, so a path that never made it, like the right of a false &&, drops nothing,
     // and a return, break or ? on the way drops it like any owned local
+    // what & can lend in place, anything else is a value made for the statement
+    func is_place(&self, e: int) -> bool {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Ident(t) => {
+                return true;
+            }
+            ast.Expr.Field(b, n) => {
+                return true;
+            }
+            ast.Expr.Index(b, i) => {
+                return true;
+            }
+            ast.Expr.Deref(o) => {
+                return true;
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
     func keep_fresh(mut self, e: int) -> ir.Operand {
         t = self.ty(e);
         value = self.lower_expr(e);
@@ -1721,6 +1742,9 @@ impl Lowerer {
             }
             // a reference is the address of its place
             ast.Expr.Ref(is_mut, operand) => {
+                if !self.is_place(operand) {
+                    return self.keep_fresh(operand);
+                }
                 return self.lower_place(operand);
             }
             ast.Expr.Deref(operand) => {

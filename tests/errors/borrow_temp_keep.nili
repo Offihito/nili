@@ -1,0 +1,4 @@
+// nili only: a value made in place cannot be kept by reference
+func main() {
+    r = &Vec.from([1]);
+}

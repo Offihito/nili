@@ -1,1 +1,2 @@
+// nili only: & lends values made in place now, keeping one is the error
 func f() { r = &1; }

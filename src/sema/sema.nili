@@ -3343,6 +3343,9 @@ impl Sema {
             if !self.check_text(scope, args[0], type.UNKNOWN) {
                 return false;
             }
+            if self.kind(self.ty(args[0])) == type.Kind.Ref && !self.auto_deref(args[0]) {
+                return false;
+            }
             t = self.ty(args[0]);
             if self.kind(t) != type.Kind.Basic || t == type.VOID || t == type.FUNC {
                 return self.fail_expr(args[0], f1("cannot turn ", self.tname(t), " into a string"));
@@ -4182,6 +4185,19 @@ impl Sema {
                 placeable = true;
             }
             _ => {}
+        }
+        // &f() lends a value made right there, it lives until the end of the statement. a reference only
+        // goes into a call, so nothing can keep it longer
+        if !placeable && !is_mut {
+            if !self.check_expr(scope, operand, type.UNKNOWN) {
+                return false;
+            }
+            t = self.ty(operand);
+            if t == type.VOID || t == type.FUNC || self.kind(t) == type.Kind.Ref {
+                return self.fail_expr(operand, f1("cannot borrow ", self.tname(t), ""));
+            }
+            self.notes[e].ty = self.types.ref(t, false);
+            return true;
         }
         if !placeable {
             return self.fail_expr(operand, String.from("can only borrow a variable or a part of one"));

@@ -54,7 +54,7 @@ variables and imports, but no other statements.
 | `Map[K, V]` | an owned hash map, the keys are integers, `char`, `bool`, `str` or `String` |
 | `Box[T]` | an owned value on the heap, recursive types go through one |
 | `Option[T]`, `Result[T, E]` | `None`/`Some(x)` and `Ok(x)`/`Err(e)` |
-| `&T`, `&mut T` | a reference, written only as a parameter type |
+| `&T`, `&mut T` | a reference, written only as a parameter type, also in a function type |
 | `*T` | a raw pointer, only for talking to C |
 
 Numbers never convert by themselves. To convert, call the target type like a function: `int(x)`, `float(n)`,
@@ -243,6 +243,8 @@ These are the rules from [why.md](why.md) in short:
 - Values can't be moved out of an index, a box or a global. Use `remove` or `pop` instead.
 - `&x` and `&mut x` are only allowed as call arguments. A reference can't be kept in a variable, a struct, a
   `Vec` or an `Option`.
+- `&` also lends a value made right there, like `total(&Vec.from([1, 2]))`. It lives until the statement ends.
+  `&mut` only lends a variable or a part of one.
 - In one call, a variable can be lent as `&mut` once, or as `&` any number of times, but not both.
 - A `String` given to a `str` parameter is lent, unless the function keeps the `str`, for example by storing it
   or returning it. The compiler works that out for every function.
