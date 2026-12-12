@@ -3431,7 +3431,8 @@ impl Sema {
         if !base_checked && !self.check_expr(scope, base, type.UNKNOWN) {
             return false;
         }
-        if !self.not_owned_temp(base) || !self.auto_deref(base) {
+        // f()[i] keeps what f made until the statement is done, an item is only ever read or lent anyway
+        if !self.auto_deref(base) {
             return false;
         }
         t = self.ty(base);
@@ -3649,7 +3650,8 @@ impl Sema {
         if !base_checked && !self.check_expr(scope, base, type.UNKNOWN) {
             return false;
         }
-        if !self.not_owned_temp(base) || !self.auto_deref(base) {
+        // f().x the same, a field of something fresh cannot be moved out, only read or lent
+        if !self.auto_deref(base) {
             return false;
         }
         // p.x on a pointer to a struct points at that field, reading and writing still go through read and write

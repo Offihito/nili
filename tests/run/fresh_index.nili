@@ -1,0 +1,73 @@
+// nili only: f()[i] and f().x read what f made, which is dropped once the statement is done
+struct Person {
+    name: String,
+    age: int,
+    tags: Vec[String],
+}
+
+func person(name: str) -> Person {
+    return Person { name: String.from(name), age: len(name) * 10, tags: "a b c".words() };
+}
+
+func numbers(n: int) -> Vec[int] {
+    mut v: Vec[int] = Vec.new();
+    for i in 0..n {
+        v.push(i * i);
+    }
+    return v;
+}
+
+func first_word(line: str) -> Option[String] {
+    if len(line.words()) == 0 {
+        return None;
+    }
+    return Some(line.words()[0].clone());
+}
+
+func second(line: str) -> Option[int] {
+    word = first_word(line)?;
+    return Some(len(word) + numbers(3)[2]);
+}
+
+func find_big(limit: int) -> int {
+    for i in 0..10 {
+        if numbers(10)[i] > limit {
+            return numbers(10)[i];
+        }
+    }
+    return -1;
+}
+
+TOP = numbers(5)[4];
+
+func main() {
+    print(numbers(4)[3], "hello world".split(" ")[1], person("ada").age, person("bob").name);
+    print(len("x y z".words()[2]), person("eve").tags[1] == "b", TOP);
+
+    // the right of && only runs sometimes, so its value is only dropped when it was made
+    for n in 0..3 {
+        if n > 0 && numbers(n)[n - 1] >= 1 {
+            print("big", n);
+        }
+    }
+
+    // a loop condition makes a new one every time round
+    mut i = 0;
+    while numbers(5)[i] < 9 {
+        i += 1;
+    }
+    print("stopped at", i);
+
+    // break and return leave with it still alive
+    mut found = 0;
+    while true {
+        if "a,b,c".split(",")[found] == "c" {
+            break;
+        }
+        found += 1;
+    }
+    print(found, find_big(20), second("  nili lang ").unwrap_or(0), second("").is_none());
+
+    m: Map[String, int] = Map.new();
+    print(len(person("zed").tags[0].clone()), len(m));
+}

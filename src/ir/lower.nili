@@ -512,6 +512,61 @@ impl Lowerer {
         return ir.SlotRef { is_global: false, index: len(self.m.funcs[self.cur].slots) - 1 };
     }
 
+    // f() in f()[i] or f().x lives in a hidden slot until its statement is done. its flag starts false at the
+    // top of the function, so a path that never made it, like the right of a false &&, drops nothing,
+    // and a return, break or ? on the way drops it like any owned local
+    func keep_fresh(mut self, e: int) -> ir.Operand {
+        t = self.ty(e);
+        value = self.lower_expr(e);
+        slot = self.hidden_slot(t);
+        self.store(slot, value);
+        flag = self.hidden_slot(type.BOOL);
+        mut clear = ir.instr(ir.Op.Store);
+        clear.slot = flag;
+        clear.a = ir.bool_operand(false);
+        clear.file = self.file;
+        self.m.funcs[self.cur].blocks[0].instrs.insert(0, clear);
+        self.store(flag, ir.bool_operand(true));
+        mut b = no_binding();
+        b.slot = slot;
+        b.owned = true;
+        b.flag = flag;
+        self.bindings.push(b);
+        return self.emit_addr(slot, t);
+    }
+
+    // drops what keep_fresh kept from mark on, the variables declared there stay
+    func drop_kept(mut self, mark: int) {
+        mut kept: Vec[Binding] = Vec.new();
+        mut i = len(self.bindings);
+        while i > mark {
+            b = self.bindings[i - 1];
+            if b.name < 0 && b.deferred < 0 && b.owned {
+                if !self.terminated() {
+                    self.drop_binding(b, self.slot_type(b.slot));
+                    self.store(b.flag, ir.bool_operand(false));
+                }
+            } else {
+                kept.push(b);
+            }
+            i -= 1;
+        }
+        self.truncate(mark);
+        mut j = len(kept);
+        while j > 0 {
+            self.bindings.push(kept[j - 1]);
+            j -= 1;
+        }
+    }
+
+    // a condition that runs again and again drops what it kept each time
+    func lower_condition(mut self, cond: int) -> ir.Operand {
+        mark = len(self.bindings);
+        c = self.lower_expr(cond);
+        self.drop_kept(mark);
+        return c;
+    }
+
     // the newest binding now holds an owned value, globals are never dropped so they get no flag
     func own(mut self, t: int) {
         last = len(self.bindings) - 1;
@@ -1186,6 +1241,9 @@ impl Lowerer {
         if self.kind(self.ty(base)) == type.Kind.Slice {
             return self.lower_expr(base);
         }
+        if self.is_fresh(base) {
+            return self.keep_fresh(base);
+        }
         return self.lower_address(base);
     }
 
@@ -1208,7 +1266,11 @@ impl Lowerer {
                 p = self.ptr(t);
                 mut i = ir.instr(ir.Op.Field);
                 i.b = ir.int_operand(type.INT, uint(self.field_index(self.ty(base), name)));
-                i.a = self.lower_address(base);
+                if self.is_fresh(base) {
+                    i.a = self.keep_fresh(base);
+                } else {
+                    i.a = self.lower_address(base);
+                }
                 i.dst = self.temp(p);
                 self.emit(i);
                 return i.dst;
@@ -1218,7 +1280,7 @@ impl Lowerer {
                 // a map finds the value for the key and panics when there is none
                 if self.kind(self.ty(base)) == type.Kind.Map {
                     mut at = self.at_expr(ir.Op.MapAt, e);
-                    at.a = self.lower_address(base);
+                    at.a = self.lower_sequence(base);
                     at.b = self.lower_expr(index);
                     at.dst = self.temp(p);
                     self.emit(at);
@@ -1634,7 +1696,7 @@ impl Lowerer {
     }
 
     func lower_if(mut self, cond: int, then_stmt: int, else_stmt: int) {
-        c = self.lower_expr(cond);
+        c = self.lower_condition(cond);
         then_block = self.new_block();
         mut else_block = 0;
         if else_stmt >= 0 {
@@ -1667,7 +1729,7 @@ impl Lowerer {
         exit_block = self.new_block();
         self.jmp(cond_block);
         self.block = cond_block;
-        c = self.lower_expr(cond);
+        c = self.lower_condition(cond);
         self.br(c, body_block, exit_block);
         self.loops.push(Loop { continue_block: cond_block, break_block: exit_block, mark: len(self.bindings) });
         self.block = body_block;
@@ -1986,6 +2048,12 @@ impl Lowerer {
     }
 
     func lower_stmt(mut self, s: int) {
+        mark = len(self.bindings);
+        self.lower_stmt_only(s);
+        self.drop_kept(mark);
+    }
+
+    func lower_stmt_only(mut self, s: int) {
         match self.s.tree.stmts[s] {
             ast.Stmt.Var(is_pub, is_mut, name, t, value, align) => {
                 self.lower_var_decl(s, name, value, align);

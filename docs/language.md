@@ -213,7 +213,9 @@ These are the rules from [why.md](why.md) in short:
   or returning it. The compiler works that out for every function.
 - A fresh owned value, like the result of a call, can be used where it is only read: compared, given to `len`,
   used as a key, or the receiver of a method that only reads it, like `make().contains(x)` or an `&self` method.
-  It is dropped right after. Taking a field, an item or a slice of it, or `as_ptr`, needs a variable first.
+  It is dropped right after. Its fields and items can be read too, like `line.split(" ")[1]` or `make().name`,
+  and then it lives until the end of the statement, or of the `if` or `while` condition. A field or item of
+  it can't be moved out, `.clone()` it to keep it. A slice of it, or `as_ptr`, needs a variable first.
 
 `for x in items` over items that own memory lends each item to `x`, like a `&` parameter: `x` can be read and
 lent on, but not kept or moved. Until the loop ends, the variable holding the items can't change or move.
