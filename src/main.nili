@@ -552,7 +552,7 @@ func is_link_input(arg: &String) -> bool {
 }
 
 // the release names this, ci checks it against the tag
-VERSION = "0.1.0";
+VERSION = "0.2.0";
 
 func main() -> int {
     count = arg_count();
