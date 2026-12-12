@@ -43,6 +43,25 @@ func main() {
 found it
 ```
 
+To build text out of values, an `f` before the quote puts any value between braces into it. `split` and
+`words` take text apart again:
+
+```nili
+func main() {
+    name = "ada";
+    year = 1815;
+    line = f"{name} was born in {year}, {2026 - year} years ago";
+    print(line);
+    parts = line.words();
+    print(len(parts), parts[0], "a,b,,c".split(",")[3]);
+}
+```
+
+```output
+ada was born in 1815, 211 years ago
+8 ada c
+```
+
 ## Arrays
 
 An array has a fixed number of items, written in its type: `[int; 3]`. A slice `a[i..j]` looks at part of it,

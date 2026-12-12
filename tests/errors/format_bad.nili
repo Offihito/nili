@@ -1,0 +1,5 @@
+// nili only: a value that does not parse
+func main() {
+    x = 1;
+    s = f"sum {x +} here";
+}

@@ -35,6 +35,9 @@ variables and imports, but no other statements.
 - **Chars.** `'a'`. Escapes are `\n \t \r \0 \' \" \\`, `\x1b` for an ASCII byte from `\x00` to `\x7f`, and
   `\u{1f600}`, which takes one to six hex digits.
 - **Strings.** `"text"`, with the same escapes.
+- **Format strings.** `f"{name} is {age} years old"` is a new `String`. Between braces goes any expression
+  that is text, a number, a `bool` or a `char`, which goes in like `to_string` makes it. `{{` and `}}` are the
+  braces themselves.
 
 ## Types
 

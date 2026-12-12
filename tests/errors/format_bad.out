@@ -1,0 +1,4 @@
+tests/errors/format_bad.nili:4:19: error: expected expression
+ 4 |     s = f"sum {x +} here";
+   |                   ^
+exit 1

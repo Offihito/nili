@@ -1583,6 +1583,9 @@ impl Sema {
             ast.Expr.SizeOf(name, ty) => {
                 copy = ast.Expr.SizeOf(name, ty);
             }
+            ast.Expr.Format(start, count) => {
+                copy = ast.Expr.Format(self.clone_list(start, count, true), count);
+            }
             ast.Expr.Array(start, count) => {
                 copy = ast.Expr.Array(self.clone_list(start, count, true), count);
             }
@@ -1778,6 +1781,9 @@ impl Sema {
                 return true;
             }
             ast.Expr.Repeat(value, count) => {
+                return true;
+            }
+            ast.Expr.Format(start, count) => {
                 return true;
             }
             _ => {
@@ -2064,6 +2070,23 @@ impl Sema {
             return self.fail_expr(e, f1("cannot negate ", self.tname(t), ""));
         }
         self.notes[e].ty = t;
+        return true;
+    }
+
+    // f"...": every part is text, or a value to_string turns into text. nothing is moved, the parts are only read
+    func check_format(mut self, scope: int, e: int, start: int, count: int) -> bool {
+        for i in 0..count {
+            part = self.list(start + i);
+            if !self.check_expr(scope, part, type.UNKNOWN) || !self.deref_ref(part) {
+                return false;
+            }
+            t = self.ty(part);
+            if t != type.STR && t != type.STRING && !is_numeric(t) && t != type.BOOL && t != type.CHAR {
+                self.fail_expr(part, f1("an f string takes numbers, bool, char and text, not ", self.tname(t), ""));
+                return self.help(String.from("turn it into text first, or put the parts of it you need between braces"));
+            }
+        }
+        self.notes[e].ty = type.STRING;
         return true;
     }
 
@@ -3823,6 +3846,9 @@ impl Sema {
             ast.Expr.Cast(t, value) => {
                 return self.check_cast(scope, e, t, value);
             }
+            ast.Expr.Format(start, count) => {
+                return self.check_format(scope, e, start, count);
+            }
             ast.Expr.SizeOf(name, ty) => {
                 measured = self.resolve_type(scope, ty);
                 if measured == FAIL {
@@ -3922,6 +3948,9 @@ impl Sema {
                 return true;
             }
             ast.Expr.Repeat(v, count) => {
+                return true;
+            }
+            ast.Expr.Format(start, count) => {
                 return true;
             }
             // a field of a variable takes the whole variable, the other fields are dropped right there

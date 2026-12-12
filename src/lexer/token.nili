@@ -79,6 +79,8 @@ pub enum Kind {
     Dot,
     DotDot,
     DotDotEqual,
+    // f"text {value}", nili only, so it comes after what the c lexer knows
+    FString,
 }
 
 pub struct Token {
@@ -172,5 +174,6 @@ pub func kind_name(kind: Kind) -> str {
         Kind.Dot => { return "DOT"; }
         Kind.DotDot => { return "DOT_DOT"; }
         Kind.DotDotEqual => { return "DOT_DOT_EQUAL"; }
+        Kind.FString => { return "FSTRING"; }
     }
 }

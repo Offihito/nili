@@ -274,9 +274,145 @@ impl Parser {
         return Ok(self.add_expr(ast.Expr.Array(self.list(items), count), bracket));
     }
 
+    // a token made here, after the file's own tokens, read by the parser like any other
+    func extra_token(mut self, kind: token.Kind, text: String, line: int, column: int) -> int {
+        self.tree.toks.push(token.Token { kind: kind, text: text, line: line, column: column });
+        return len(self.tree.toks) - 1;
+    }
+
+    // f"a {x} b": a literal for each piece of text and an expression for each value. the code between
+    // braces gets its own tokens, placed where it is in the line
+    func format_string(mut self) -> Result[int, Fail] {
+        at = self.pos;
+        self.advance();
+        cs = self.tree.toks[at].text.chars();
+        line = self.tree.toks[at].line;
+        column = self.tree.toks[at].column;
+        mut parts: Vec[int] = Vec.new();
+        mut piece = String.new();
+        mut piece_at = 2;
+        mut i = 2;
+        end = len(cs) - 1;
+        while i <= end {
+            c = cs[i];
+            text_ends = i == end || (c == '{' && cs[i + 1] != '{');
+            if text_ends && len(piece) > 0 {
+                mut quoted = String.from("\"");
+                quoted.push(&piece);
+                quoted.push("\"");
+                mut check_lex = lexer.new(quoted);
+                checked = check_lex.next();
+                if checked.kind != token.Kind.String {
+                    return Err(Fail { at: at, message: "invalid escape in the text of an f string" });
+                }
+                t = self.extra_token(token.Kind.String, quoted, line, column + piece_at);
+                parts.push(self.add_expr(ast.Expr.Literal(t), t));
+                piece = String.new();
+            }
+            if i == end {
+                break;
+            }
+            if c == '\\' {
+                // an escape goes to the literal as it is, \u{263a} with its braces
+                if len(piece) == 0 {
+                    piece_at = i;
+                }
+                piece.push_char(c);
+                i += 1;
+                mut braces = cs[i] == 'u' && cs[i + 1] == '{';
+                piece.push_char(cs[i]);
+                i += 1;
+                while braces && i < end {
+                    piece.push_char(cs[i]);
+                    braces = cs[i] != '}';
+                    i += 1;
+                }
+            } else if (c == '{' || c == '}') && cs[i + 1] == c {
+                if len(piece) == 0 {
+                    piece_at = i;
+                }
+                piece.push_char(c);
+                i += 2;
+            } else if c == '{' {
+                // the lexer found the matching brace, strings inside included
+                mut depth = 0;
+                mut j = i;
+                mut quote = '\0';
+                while true {
+                    d = cs[j];
+                    if quote != '\0' {
+                        if d == '\\' {
+                            j += 1;
+                        } else if d == quote {
+                            quote = '\0';
+                        }
+                    } else if d == '"' || d == '\'' {
+                        quote = d;
+                    } else if d == '{' {
+                        depth += 1;
+                    } else if d == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                mut code = String.new();
+                for k in i + 1..j {
+                    code.push_char(cs[k]);
+                }
+                parts.push(self.format_value(&code, at, line, column + i + 1)?);
+                i = j + 1;
+                piece_at = i;
+            } else {
+                if len(piece) == 0 {
+                    piece_at = i;
+                }
+                piece.push_char(c);
+                i += 1;
+            }
+        }
+        count = len(parts);
+        return Ok(self.add_expr(ast.Expr.Format(self.list(parts), count), at));
+    }
+
+    // the expression between one pair of braces, its tokens put after everything else and read on their own
+    func format_value(mut self, code: &String, at: int, line: int, column: int) -> Result[int, Fail] {
+        first = len(self.tree.toks);
+        mut lex = lexer.new(code);
+        while true {
+            mut t = lex.next();
+            t.line = line;
+            t.column = t.column + column - 1;
+            done = t.kind == token.Kind.Eof || t.kind == token.Kind.Error;
+            if t.kind == token.Kind.Error {
+                return Err(Fail { at: at, message: "invalid token in an f string value" });
+            }
+            self.tree.toks.push(t);
+            if done {
+                break;
+            }
+        }
+        if first == len(self.tree.toks) - 1 {
+            return Err(Fail { at: at, message: "an f string has an empty {}, write {{ for a brace" });
+        }
+        back = self.pos;
+        self.pos = first;
+        value = self.expression()?;
+        if !self.check(token.Kind.Eof) {
+            return Err(Fail { at: self.pos, message: "expected '}' after the value in an f string" });
+        }
+        self.pos = back;
+        return Ok(value);
+    }
+
     func primary(mut self) -> Result[int, Fail] {
         at = self.pos;
         kind = self.cur();
+        if kind == token.Kind.FString {
+            return self.format_string();
+        }
         if kind == token.Kind.Integer || kind == token.Kind.Float || kind == token.Kind.String ||
            kind == token.Kind.Char || kind == token.Kind.KwTrue || kind == token.Kind.KwFalse {
             self.advance();

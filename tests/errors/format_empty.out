@@ -1,0 +1,4 @@
+tests/errors/format_empty.nili:3:9: error: an f string has an empty {}, write {{ for a brace
+ 3 |     s = f"empty {} here";
+   |         ^
+exit 1

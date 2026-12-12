@@ -603,6 +603,9 @@ impl Lowerer {
             ast.Expr.Repeat(value, count) => {
                 fresh = true;
             }
+            ast.Expr.Format(start, count) => {
+                fresh = true;
+            }
             ast.Expr.Unary(op, operand) => {
                 fresh = op == token.Kind.Question;
             }
@@ -1189,6 +1192,9 @@ impl Lowerer {
                 ast.Expr.Call(c, start, n) => {
                     fresh = true;
                 }
+                ast.Expr.Format(start, n) => {
+                    fresh = true;
+                }
                 ast.Expr.Unary(op, operand) => {
                     fresh = op == token.Kind.Question;
                 }
@@ -1325,6 +1331,58 @@ impl Lowerer {
         slot = self.hidden_slot(self.ty(e));
         self.store(slot, value);
         return self.emit_addr(slot, self.ty(e));
+    }
+
+// f"...": a new String with each part pushed on, a value through to_string first
+    func lower_format(mut self, e: int, start: int, count: int) -> ir.Operand {
+        out = self.hidden_slot(type.STRING);
+        none: Vec[ir.Operand] = Vec.new();
+        made = self.runtime(e, "nili_string_new", &none, type.STRING);
+        self.store(out, made);
+        for i in 0..count {
+            part = self.s.tree.lists[start + i];
+            t = self.ty(part);
+            value = self.lower_expr(part);
+            mut text = value;
+            if t != type.STR && t != type.STRING {
+                mut wide = value;
+                if wide_type(t) != t {
+                    mut widen = ir.instr(ir.Op.Convert);
+                    widen.a = value;
+                    widen.dst = self.temp(wide_type(t));
+                    self.emit(widen);
+                    wide = widen.dst;
+                }
+                mut one: Vec[ir.Operand] = Vec.new();
+                one.push(wide);
+                text = self.runtime(e, to_string_function(wide_type(t)), &one, type.STRING);
+            }
+            mut args: Vec[ir.Operand] = Vec.new();
+            args.push(self.emit_addr(out, type.STRING));
+            args.push(text);
+            self.runtime(e, "nili_string_push", &args, type.VOID);
+            if t != type.STR && t != type.STRING {
+                slot = self.hidden_slot(type.STRING);
+                self.store(slot, text);
+                self.drop_at(self.emit_addr(slot, type.STRING));
+            } else {
+                self.drop_fresh(part, value);
+            }
+        }
+        return self.load(out, type.STRING);
+    }
+
+    // a runtime function by its c name, the result in a new temp unless it is void
+    func runtime(mut self, e: int, name: str, args: &Vec[ir.Operand], result: int) -> ir.Operand {
+        mut call = self.at_expr(ir.Op.Call, e);
+        call.is_builtin = true;
+        call.builtin = ir.Builtin.Runtime;
+        call.runtime = name;
+        if result != type.VOID {
+            call.dst = self.temp(result);
+        }
+        self.emit_args(call, args);
+        return call.dst;
     }
 
 // structs and arrays compare through their addresses, field by field and item by item
@@ -1588,6 +1646,9 @@ impl Lowerer {
             }
             ast.Expr.Call(callee, start, count) => {
                 return self.lower_call(e);
+            }
+            ast.Expr.Format(start, count) => {
+                return self.lower_format(e, start, count);
             }
             ast.Expr.SizeOf(name, ty) => {
                 mut i = ir.instr(ir.Op.AlignOf);

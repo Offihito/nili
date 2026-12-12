@@ -1,0 +1,26 @@
+// nili only: f"..." puts values into text, {{ and }} are the braces themselves
+struct Point {
+    x: int,
+    y: int,
+}
+
+func name() -> String {
+    return String.from("ada");
+}
+
+func main() {
+    p = Point { x: 3, y: -4 };
+    small: u8 = 200;
+    ratio = 0.5;
+    who = String.from("nili");
+    print(f"point {p.x}, {p.y} and {p.x * p.y}");
+    print(f"{small} {ratio} {true} {'z'} {who} {name()} {"lit"}");
+    m: Map[String, int] = Map.new();
+    print(f"{{braces}} and {len(m)} keys, {"a b".words()[1]}");
+    print(f"" == "", f"x" == "x", len(f"{who}{who}"));
+    mut line = f"{who}: ";
+    for i in 0..3 {
+        line.push(f"[{i}]");
+    }
+    print(line, f"tab\t\u{263a} {"in\"quote"}");
+}

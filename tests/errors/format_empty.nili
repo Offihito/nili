@@ -1,0 +1,4 @@
+// nili only: {} with nothing in it
+func main() {
+    s = f"empty {} here";
+}
