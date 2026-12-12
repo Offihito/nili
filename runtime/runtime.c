@@ -674,6 +674,22 @@ void nili_vec_remove(const char *file, uint32_t line, uint32_t column, NiliVec *
     v->len--;
 }
 
+// swaps two items in place, a byte at a time so any size works without a buffer
+void nili_vec_swap(const char *file, uint32_t line, uint32_t column, NiliVec *v, int64_t size, uint64_t i, uint64_t j,
+                   int64_t is_signed) {
+    if (i >= (uint64_t)v->len)
+        nili_panic_index(file, line, column, i, (int)is_signed, (uint64_t)v->len);
+    if (j >= (uint64_t)v->len)
+        nili_panic_index(file, line, column, j, (int)is_signed, (uint64_t)v->len);
+    char *a = v->ptr + (int64_t)i * size;
+    char *b = v->ptr + (int64_t)j * size;
+    for (int64_t k = 0; k < size && i != j; k++) {
+        char t = a[k];
+        a[k] = b[k];
+        b[k] = t;
+    }
+}
+
 // a new vec holding a copy of count items, for Vec.from and clone
 void nili_vec_copy(const char *file, uint32_t line, uint32_t column, NiliVec *out, const char *data, int64_t count,
                    int64_t size) {

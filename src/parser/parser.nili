@@ -165,7 +165,7 @@ impl Parser {
             self.expect(token.Kind.LeftParen, "expected '(' after func in a type")?;
             mut params: Vec[int] = Vec.new();
             while !self.check(token.Kind.RightParen) {
-                params.push(self.parse_type()?);
+                params.push(self.param_type()?);
                 if !self.eat(token.Kind.Comma) {
                     break;
                 }
@@ -430,6 +430,9 @@ impl Parser {
         kind = self.cur();
         if kind == token.Kind.FString {
             return self.format_string();
+        }
+        if kind == token.Kind.KwFunc && self.next_kind() == token.Kind.LeftParen {
+            return self.anonymous_func();
         }
         if kind == token.Kind.Integer || kind == token.Kind.Float || kind == token.Kind.String ||
            kind == token.Kind.Char || kind == token.Kind.KwTrue || kind == token.Kind.KwFalse {
@@ -1141,6 +1144,47 @@ impl Parser {
             }
         }
         return Ok(s);
+    }
+
+    // func(x: int) -> int { ... } where a value goes is a function of its own at the top of the file, with a
+    // name no one can write, and the expression is that name. it sees globals and other functions, not locals
+    func anonymous_func(mut self) -> Result[int, Fail] {
+        start = self.pos;
+        self.advance();
+        self.expect(token.Kind.LeftParen, "expected '(' after func")?;
+        params = self.params()?;
+        mut ret = -1;
+        if self.eat(token.Kind.Arrow) {
+            ret = self.parse_type()?;
+        }
+        // a struct literal can start inside, even in an if header
+        saved = self.no_struct;
+        self.no_struct = false;
+        self.expect(token.Kind.LeftBrace, "expected '{' before function body")?;
+        body = self.block();
+        self.no_struct = saved;
+        mut text = String.from("func.");
+        text.push(to_string(len(self.tree.funcs)));
+        name = self.extra_token(token.Kind.Identifier, text, self.tree.toks[start].line, self.tree.toks[start].column);
+        param_count = len(params) / 2;
+        f = ast.Func {
+            is_pub: false,
+            is_extern: false,
+            is_ikwid: false,
+            name: name,
+            type_params: 0,
+            type_param_count: 0,
+            self_kind: ast.SelfKind.NoSelf,
+            params: self.list(params),
+            param_count: param_count,
+            ret: ret,
+            body: body?,
+        };
+        self.tree.funcs.push(f);
+        decl = self.add_stmt(ast.Stmt.Func(len(self.tree.funcs) - 1), start);
+        self.tree.top.push(decl);
+        self.tree.top_file.push(self.file);
+        return Ok(self.add_expr(ast.Expr.Ident(name), start));
     }
 
     func program(mut self) -> Result[int, Fail] {

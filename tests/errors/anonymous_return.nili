@@ -1,0 +1,8 @@
+// nili only: a func value has to return on every path too
+func main() {
+    f = func(x: int) -> int {
+        if x > 0 {
+            return x;
+        }
+    };
+}

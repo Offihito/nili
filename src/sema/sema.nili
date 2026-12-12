@@ -177,6 +177,11 @@ pub enum Helper {
     Indirect,
 }
 
+// func(...) { } values get names like func.12, a dot no written name has
+func is_anonymous(name: &String) -> bool {
+    return len(name) > 5 && name.slice(0, 5) == "func.";
+}
+
 func note() -> Note {
     return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
                   lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0 };
@@ -205,6 +210,8 @@ pub struct Sema {
     module: int,
     // what the function being checked returns, ? needs it
     return_type: int,
+    // a func(...) { } written as a value is being checked, it has no locals from around it
+    in_anonymous: bool,
     loop_depth: int,
     // inside a defer the loops outside it do not count, and nothing may leave or move
     defer_depth: int,
@@ -250,6 +257,7 @@ pub func new(tree: ast.Tree) -> Sema {
         recorded: false,
         module: 0,
         return_type: type.UNKNOWN,
+        in_anonymous: false,
         loop_depth: 0,
         defer_depth: 0,
         ikwid_depth: 0,
@@ -2553,6 +2561,8 @@ impl Sema {
         counts.push(0);
         names.push("as_ptr");
         counts.push(0);
+        names.push("swap");
+        counts.push(2);
         wanted = self.method_args(name, &names, &counts);
         if wanted < 0 {
             return self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(vec), ""));
@@ -2562,7 +2572,7 @@ impl Sema {
         }
 
         changes = self.is_word(name, "push") || self.is_word(name, "pop") || self.is_word(name, "insert") ||
-                  self.is_word(name, "remove") || self.is_word(name, "clear");
+                  self.is_word(name, "remove") || self.is_word(name, "clear") || self.is_word(name, "swap");
         // a fresh vec that is only read goes away after the call, so only as_ptr, which points into it, needs a name
         if changes {
             if !self.check_place(scope, base, PLACE_METHOD) {
@@ -2583,6 +2593,8 @@ impl Sema {
         } else if self.is_word(name, "remove") {
             ok = self.check_position(scope, args[0]);
             self.notes[call].ty = elem;
+        } else if self.is_word(name, "swap") {
+            ok = self.check_position(scope, args[0]) && self.check_position(scope, args[1]);
         } else if self.is_word(name, "contains") {
             ok = self.check_vec_contains(scope, args[0], elem);
             self.notes[call].ty = type.BOOL;
@@ -3873,6 +3885,10 @@ impl Sema {
             self.notes[e].ty = expected;
             return true;
         }
+        if sym < 0 && self.in_anonymous {
+            self.fail_tok(name, f1("undefined name '", self.text(name), "'"));
+            return self.help(String.from("a func value only sees globals and functions, not the variables around it, pass them in as parameters"));
+        }
         if sym < 0 {
             self.fail_tok(name, f1("undefined name '", self.text(name), "'"));
             return self.suggest_name(scope, name);
@@ -4556,6 +4572,8 @@ impl Sema {
 
         outer = self.return_type;
         outer_ikwid = self.ikwid_depth;
+        outer_anonymous = self.in_anonymous;
+        self.in_anonymous = is_anonymous(&self.tree.toks[self.tree.funcs[f].name].text);
         self.return_type = return_type;
         self.ikwid_depth = 0;
         if self.tree.funcs[f].is_ikwid {
@@ -4564,9 +4582,13 @@ impl Sema {
         mut ok = self.check_stmt(params, self.tree.funcs[f].body, return_type);
         self.return_type = outer;
         self.ikwid_depth = outer_ikwid;
+        self.in_anonymous = outer_anonymous;
 
         if ok && return_type != type.VOID && !self.stmt_returns(self.tree.funcs[f].body) {
             name = self.tree.funcs[f].name;
+            if is_anonymous(&self.tree.toks[name].text) {
+                return self.fail_tok(name, String.from("missing return in func value"));
+            }
             self.fail_tok(name, f1("missing return in function '", self.text(name), "'"));
             return self.help(String.from("every path has to end in a return, a loop never counts as one"));
         }

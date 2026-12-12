@@ -1400,6 +1400,16 @@ impl Codegen {
                 llvm.LLVMBuildStore(bu, value, self.call_runtime("nili_vec_insert", p, &args));
                 return self.nothing;
             }
+            if at.op == ir.Op.VecSwap {
+                mut args = three(file, line, column);
+                args.push(a);
+                args.push(size);
+                args.push(b);
+                args.push(self.operand(at.c));
+                args.push(is_signed);
+                self.call_runtime("nili_vec_swap", void, &args);
+                return self.nothing;
+            }
             if at.op == ir.Op.VecRemove {
                 slot = self.entry_alloca(item);
                 mut args = three(file, line, column);
@@ -2148,7 +2158,8 @@ impl Codegen {
             } else if op == ir.Op.Drop {
                 self.call_drop(self.elem(at.a.ty), a);
             } else if op == ir.Op.VecPush || op == ir.Op.VecPop || op == ir.Op.VecInsert || op == ir.Op.VecRemove ||
-                      op == ir.Op.VecClear || op == ir.Op.VecContains || op == ir.Op.VecFrom || op == ir.Op.VecClone {
+                      op == ir.Op.VecClear || op == ir.Op.VecContains || op == ir.Op.VecFrom || op == ir.Op.VecClone ||
+                      op == ir.Op.VecSwap {
                 result = self.emit_vec(at, a, b);
             } else if op == ir.Op.VecPtr {
                 // a Vec, a String and a str all start with their pointer

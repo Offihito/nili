@@ -1,0 +1,30 @@
+// nili only: func(...) { } written where a value goes, and Vec.swap
+func apply(f: func(int) -> int, x: int) -> int {
+    return f(x);
+}
+
+LIMIT = 3;
+
+func add_one(x: int) -> int {
+    return x + 1;
+}
+
+func main() {
+    print(apply(func(x: int) -> int { return x * 10; }, 4));
+    twice = func(x: int) -> int {
+        return x + x;
+    };
+    print(twice(21));
+    // globals and other functions are seen from inside
+    capped = func(x: int) -> int { return min(x, LIMIT) + apply(add_one, 1); };
+    print(capped(9));
+    if apply(func(x: int) -> int { return x; }, 1) == 1 {
+        print("in a condition");
+    }
+
+    mut words = "ccc a bb".words();
+    words.swap(0, 2);
+    words.swap(1, 1);
+    print(words[0], words[1], words[2]);
+    words.swap(0, 3);
+}

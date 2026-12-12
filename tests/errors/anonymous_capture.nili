@@ -1,0 +1,5 @@
+// nili only: a func value cannot see the variables around it
+func main() {
+    n = 5;
+    f = func() -> int { return n; };
+}

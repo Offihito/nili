@@ -1,0 +1,4 @@
+tests/errors/anonymous_return.nili:3:9: error: missing return in func value
+ 3 |     f = func(x: int) -> int {
+   |         ^
+exit 1

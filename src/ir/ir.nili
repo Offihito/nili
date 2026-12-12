@@ -66,6 +66,7 @@ pub enum Op {
     PtrRead, PtrWrite, PtrOffset, FuncAddr, SizeOf, AlignOf, Asm,
     MapInsert, MapGet, MapContains, MapRemove, MapKeys, MapClear, MapAt,
     Call, Ret, Jmp, Br, Unreachable,
+    VecSwap,
 }
 
 pub struct SlotRef {
@@ -236,6 +237,7 @@ func op_name(op: Op) -> str {
         Op.Jmp => { return "jmp"; }
         Op.Br => { return "br"; }
         Op.Unreachable => { return "unreachable"; }
+        Op.VecSwap => { return "vec.swap"; }
     }
 }
 

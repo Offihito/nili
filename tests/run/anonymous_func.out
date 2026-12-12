@@ -1,0 +1,8 @@
+40
+42
+5
+in a condition
+bb a ccc
+exit 101
+stderr:
+panic at tests/run/anonymous_func.nili:29:10: index 3 out of bounds for length 3

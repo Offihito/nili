@@ -926,6 +926,7 @@ impl Lowerer {
         if self.named(name, "contains") { op = ir.Op.VecContains; }
         if self.named(name, "clone") { op = ir.Op.VecClone; }
         if self.named(name, "as_ptr") { op = ir.Op.VecPtr; }
+        if self.named(name, "swap") { op = ir.Op.VecSwap; }
         changes = op != ir.Op.VecContains && op != ir.Op.VecClone && op != ir.Op.VecPtr;
         i = self.receiver_op(e, op, changes);
         if op == ir.Op.VecContains {

@@ -119,6 +119,10 @@ func apply(f: func(int) -> int, x: int) -> int { return f(x); }
 print(apply(double, 5));
 ```
 
+`func(x: int) -> int { return x * 2; }` written where a value goes is a function without a name. It sees
+globals and other functions, but not the variables of the function it is written in. Pass those in as
+parameters.
+
 Generic, extern and builtin functions are not values. A function value has no captured variables, and a
 `String` given for a `str` parameter is not lent to it, since nothing says whether it keeps it.
 
@@ -289,7 +293,7 @@ Methods of the builtin types:
   A `str` has the methods that only read.
 - **`Vec[T]`.**
   - `Vec.new()`, `Vec.from([...])`
-  - `push(x)`, `pop() -> Option[T]`, `insert(i, x)`, `remove(i) -> T`, `clear()`
+  - `push(x)`, `pop() -> Option[T]`, `insert(i, x)`, `remove(i) -> T`, `clear()`, `swap(i, j)`
   - `contains(x)`
   - `clone()`, only when the items own nothing
   - `as_ptr() -> *T`, needs `ikwid`
