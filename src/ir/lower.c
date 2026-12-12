@@ -187,6 +187,28 @@ static bool emit_drop_at(Lowerer *lowerer, IrOperand ptr) {
 
 static bool emit_addr(Lowerer *lowerer, IrSlotRef slot, Type type, IrOperand *out);
 
+// a value made right where it is used, like f() in len(f()), that nobody else will ever own
+static bool is_fresh(const AstExpr *expr) {
+    bool fresh = expr->kind == AST_EXPR_CALL || expr->kind == AST_EXPR_STRUCT || expr->kind == AST_EXPR_ARRAY ||
+                 (expr->kind == AST_EXPR_UNARY && expr->as.unary.op == TOKEN_QUESTION);
+    return fresh && type_owned(expr->type);
+}
+
+// a fresh value that was only read is dropped once what read it is done
+static bool drop_fresh(Lowerer *lowerer, const AstExpr *expr, IrOperand value) {
+    if (!is_fresh(expr))
+        return true;
+    IrInstr keep = {.op = IR_STORE, .a = value};
+    IrOperand ptr;
+    return hidden_slot(lowerer, expr->type, &keep.slot) && emit(lowerer, keep) &&
+           emit_addr(lowerer, keep.slot, expr->type, &ptr) && emit_drop_at(lowerer, ptr);
+}
+
+// the same when it was read through its address, which lower_address gave a hidden slot
+static bool drop_fresh_at(Lowerer *lowerer, const AstExpr *expr, IrOperand ptr) {
+    return !is_fresh(expr) || emit_drop_at(lowerer, ptr);
+}
+
 // drops the value in a binding if its flag says it is still there
 static bool drop_binding(Lowerer *lowerer, const Binding *binding, Type type) {
     uint32_t drop_block;
@@ -311,7 +333,7 @@ static IrOperand int_operand(Type type, uint64_t value) {
 static bool lower_len(Lowerer *lowerer, const AstExpr *arg, IrOperand *out) {
     if (type_kind(arg->type) == TYPE_KIND_ARRAY) {
         IrOperand ignored;
-        if (arg->kind != AST_EXPR_IDENT && !lower_expr(lowerer, arg, &ignored))
+        if (arg->kind != AST_EXPR_IDENT && (!lower_expr(lowerer, arg, &ignored) || !drop_fresh(lowerer, arg, ignored)))
             return false;
         *out = int_operand(TYPE_INT, type_info(arg->type)->length);
         return true;
@@ -322,7 +344,7 @@ static bool lower_len(Lowerer *lowerer, const AstExpr *arg, IrOperand *out) {
         return false;
     len.dst = new_temp(lowerer, TYPE_INT);
     *out = len.dst;
-    return emit(lowerer, len);
+    return emit(lowerer, len) && drop_fresh(lowerer, arg, len.a);
 }
 
 static bool lower_place(Lowerer *lowerer, const AstExpr *expr, IrOperand *out);
@@ -436,8 +458,10 @@ static bool lower_helper(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) 
     if (!emit(lowerer, test))
         return false;
     if (expr->as.call.helper == AST_HELPER_IS) {
+        IrOperand ptr;
         *out = test.dst;
-        return true;
+        return !is_fresh(callee->as.field.base) ||
+               (emit_addr(lowerer, store.slot, type, &ptr) && emit_drop_at(lowerer, ptr));
     }
 
     // the default is worked out before anything is picked, like any other argument
@@ -549,7 +573,11 @@ static bool lower_vec(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) {
     if (expr->type != TYPE_VOID)
         instr.dst = new_temp(lowerer, expr->type);
     *out = instr.dst;
-    return emit(lowerer, instr);
+    if (!emit(lowerer, instr))
+        return false;
+    if (instr.op == IR_VEC_CONTAINS && !drop_fresh(lowerer, expr->as.call.args[0], instr.b))
+        return false;
+    return changes || drop_fresh_at(lowerer, base, instr.a);
 }
 
 // p.read(), p.write(x) and p.offset(n), the pointer itself is a plain value
@@ -602,7 +630,12 @@ static bool lower_map(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) {
     if (expr->type != TYPE_VOID)
         instr.dst = new_temp(lowerer, expr->type);
     *out = instr.dst;
-    return emit(lowerer, instr);
+    if (!emit(lowerer, instr))
+        return false;
+    // only insert keeps its key
+    if (instr.op != IR_MAP_INSERT && expr->as.call.arg_count > 0 && !drop_fresh(lowerer, expr->as.call.args[0], instr.b))
+        return false;
+    return changes || drop_fresh_at(lowerer, base, instr.a);
 }
 
 static Type wide_type(Type type) {
@@ -769,6 +802,12 @@ static bool lower_call(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) {
 
     *out = instr.dst;
 
+    // a receiver that is only read, through &self or by a String method, goes away after the call
+    if (has_self && !runtime_mut && (runtime_self || target->as.func_decl.self_ref) &&
+        !(runtime_self ? drop_fresh(lowerer, callee->as.field.base, instr.args[0])
+                       : drop_fresh_at(lowerer, callee->as.field.base, instr.args[0])))
+        return false;
+
     // builtins and str parameters only read a String, so one made just for the call is let go after it
     bool reads = !instr.is_builtin || instr.builtin != IR_BUILTIN_PANIC;
     for (size_t i = 0; reads && i < expr->as.call.arg_count; i++) {
@@ -879,7 +918,7 @@ static bool lower_place(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) {
             return false;
         at.dst = new_temp(lowerer, ptr);
         *out = at.dst;
-        return emit(lowerer, at);
+        return emit(lowerer, at) && drop_fresh(lowerer, expr->as.index.index, at.b);
     }
 
     IrInstr instr = {.op = IR_INDEX, .line = expr->line, .column = expr->column};
@@ -1108,7 +1147,8 @@ static bool lower_expr(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) {
                 return false;
             instr.dst = new_temp(lowerer, expr->type);
             *out = instr.dst;
-            return emit(lowerer, instr);
+            return emit(lowerer, instr) && drop_fresh(lowerer, expr->as.binary.left, instr.a) &&
+                   drop_fresh(lowerer, expr->as.binary.right, instr.b);
         }
 
         case AST_EXPR_CALL:

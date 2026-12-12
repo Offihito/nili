@@ -1,0 +1,42 @@
+// a value made right where it is only read is dropped after it, without a name
+struct Bag { items: Vec[String] }
+
+impl Bag {
+    func count(&self) -> int { return len(self.items); }
+}
+
+func make(n: int) -> Vec[String] {
+    mut v: Vec[String] = Vec.new();
+    for i in 0..n {
+        v.push(to_string(i));
+    }
+    return v;
+}
+
+func word() -> String { return String.from("b"); }
+
+func ages() -> Map[String, int] {
+    mut m: Map[String, int] = Map.new();
+    m.insert(String.from("a"), 1);
+    m.insert(String.from("b"), 2);
+    return m;
+}
+
+func find(s: str) -> Option[String] {
+    if s == "x" {
+        return None;
+    }
+    return Some(String.from(s));
+}
+
+func main() {
+    print(len(make(3)), len(word()), len([String.from("a"), String.from("b")]));
+    print(word() == "b", "a" < word(), word() != word());
+    print(make(4).contains(word()), make(3).contains("2"), make(2).contains("5"));
+    print(ages().contains(word()), ages().get(word()).unwrap(), ages().get("a").unwrap(), len(ages().keys()));
+    m = ages();
+    print(m[word()], m.contains(word()), m.get(word()).is_some());
+    print(word().contains("b"), word().slice(0, 1), word().find("b").unwrap());
+    print(Bag { items: make(5) }.count());
+    print(find("y").is_some(), find("x").is_none());
+}

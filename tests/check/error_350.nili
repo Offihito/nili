@@ -1,1 +1,1 @@
-func f() { b = String.from("x") == "x"; }
+func f() { ikwid { p = String.from("x").as_ptr(); } }

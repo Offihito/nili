@@ -207,7 +207,9 @@ These are the rules from [why.md](why.md) in short:
 - In one call, a variable can be lent as `&mut` once, or as `&` any number of times, but not both.
 - A `String` given to a `str` parameter is lent, unless the function keeps the `str`, for example by storing it
   or returning it. The compiler works that out for every function.
-- A fresh owned value, like the result of a call, can't be read in part. Store it in a variable first.
+- A fresh owned value, like the result of a call, can be used where it is only read: compared, given to `len`,
+  used as a key, or the receiver of a method that only reads it, like `make().contains(x)` or an `&self` method.
+  It is dropped right after. Taking a field, an item or a slice of it, or `as_ptr`, needs a variable first.
 
 Items that own memory can't be looped over with `for x in items` yet. Loop over the indexes instead.
 

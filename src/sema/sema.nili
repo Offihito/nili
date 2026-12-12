@@ -1953,9 +1953,6 @@ impl Sema {
         if l != r && !is_text {
             return self.fail_expr(e, f2("mismatched types ", self.tname(l), " and ", self.tname(r), ""));
         }
-        if is_text && (!self.not_owned_temp(left) || !self.not_owned_temp(right)) {
-            return false;
-        }
 
         is_equality = op == token.Kind.EqualEqual || op == token.Kind.BangEqual;
         k = self.kind(l);
@@ -2162,7 +2159,7 @@ impl Sema {
         self.notes[callee].ty = type.FUNC;
         if is_check {
             self.notes[call].ty = type.BOOL;
-            return self.not_owned_temp(base);
+            return true;
         }
         self.notes[call].ty = self.elem(t);
         return self.take(scope, base) && (wanted == 0 || self.check_value(scope, args[0], self.elem(t)));
@@ -2175,7 +2172,7 @@ impl Sema {
 
     // a key or a searched item: a String one takes a str too, and a reference to either, and it is only read
     func check_text_key(mut self, scope: int, arg: int) -> bool {
-        if !self.check_expr(scope, arg, type.UNKNOWN) || !self.not_owned_temp(arg) {
+        if !self.check_expr(scope, arg, type.UNKNOWN) {
             return false;
         }
         r = self.ty(arg);
@@ -2254,11 +2251,12 @@ impl Sema {
 
         changes = self.is_word(name, "push") || self.is_word(name, "pop") || self.is_word(name, "insert") ||
                   self.is_word(name, "remove") || self.is_word(name, "clear");
+        // a fresh vec that is only read goes away after the call, so only as_ptr, which points into it, needs a name
         if changes {
             if !self.check_place(scope, base, PLACE_METHOD) {
                 return false;
             }
-        } else if !self.not_owned_temp(base) {
+        } else if self.is_word(name, "as_ptr") && !self.not_owned_temp(base) {
             return false;
         }
 
@@ -2382,11 +2380,7 @@ impl Sema {
         }
 
         changes = self.is_word(name, "insert") || self.is_word(name, "remove") || self.is_word(name, "clear");
-        if changes {
-            if !self.check_place(scope, base, PLACE_METHOD) {
-                return false;
-            }
-        } else if !self.not_owned_temp(base) {
+        if changes && !self.check_place(scope, base, PLACE_METHOD) {
             return false;
         }
 
@@ -2621,9 +2615,9 @@ impl Sema {
         if self_mutable && !self.check_place(scope, base, PLACE_METHOD) {
             return FAIL;
         }
-        // runtime methods and &self only read the receiver, so it stays where it is
+        // runtime methods and &self only read the receiver, a fresh one goes away after the call. as_ptr points into it
         reads = self.symbols[method].decl < 0 || self.symbols[method].self_ref;
-        if !is_static && !self_mutable && reads && !self.not_owned_temp(base) {
+        if !is_static && !self_mutable && reads && self.is_word(name, "as_ptr") && !self.not_owned_temp(base) {
             return FAIL;
         }
         if !is_static && !self_mutable && !reads && !self.take(scope, base) {
@@ -3098,7 +3092,7 @@ impl Sema {
                 return self.fail_expr(e, f1("expected 1 arguments, got ", to_string(len(args)), ""));
             }
             arg = args[0];
-            if !self.check_expr(scope, arg, type.UNKNOWN) || !self.not_owned_temp(arg) || !self.auto_deref(arg) {
+            if !self.check_expr(scope, arg, type.UNKNOWN) || !self.auto_deref(arg) {
                 return false;
             }
             t = self.ty(arg);

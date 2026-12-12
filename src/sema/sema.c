@@ -1074,9 +1074,6 @@ static bool check_binary(Sema *sema, Scope *scope, AstExpr *expr, Type expected)
         return false;
     }
 
-    if (is_text && (!not_owned_temp(sema, expr->as.binary.left) || !not_owned_temp(sema, expr->as.binary.right)))
-        return false;
-
     bool is_equality = op == TOKEN_EQUAL_EQUAL || op == TOKEN_BANG_EQUAL;
     bool allowed = is_bits ? type_is_integer(left)
                  : is_arithmetic ? is_numeric(left)
@@ -1252,7 +1249,7 @@ static bool check_helper(Sema *sema, Scope *scope, AstExpr *call, const TypeInfo
         callee->type = TYPE_FUNC;
         if (helpers[i].helper == AST_HELPER_IS) {
             call->type = TYPE_BOOL;
-            return not_owned_temp(sema, base);
+            return true;
         }
 
         call->type = info->elem;
@@ -1277,7 +1274,7 @@ static bool check_vec_item(Sema *sema, Scope *scope, AstExpr *value, Type elem) 
 
 // a key or a searched item: a String one takes a str too, and a reference to either, and it is only read
 static bool check_text_key(Sema *sema, Scope *scope, AstExpr **slot) {
-    if (!check_expr(sema, scope, *slot, TYPE_UNKNOWN) || !not_owned_temp(sema, *slot))
+    if (!check_expr(sema, scope, *slot, TYPE_UNKNOWN))
         return false;
     const TypeInfo *ref = type_kind((*slot)->type) == TYPE_KIND_REF ? type_info((*slot)->type) : NULL;
     if (ref && (ref->elem == TYPE_STR || ref->elem == TYPE_STRING) && !auto_deref(sema, slot))
@@ -1335,8 +1332,9 @@ static bool check_vec_method(Sema *sema, Scope *scope, AstExpr *call, Type vec) 
         return false;
     }
 
+    // a fresh vec that is only read goes away after the call, so only as_ptr, which points into it, needs a name
     bool changes = methods[found].changes;
-    if (changes ? !check_place(sema, scope, base, PLACE_METHOD) : !not_owned_temp(sema, base))
+    if (changes ? !check_place(sema, scope, base, PLACE_METHOD) : is_word(name, "as_ptr") && !not_owned_temp(sema, base))
         return false;
 
     bool ok = true;
@@ -1454,7 +1452,7 @@ static bool check_map_method(Sema *sema, Scope *scope, AstExpr *call, Type map) 
     }
 
     bool changes = methods[found].changes;
-    if (changes ? !check_place(sema, scope, base, PLACE_METHOD) : !not_owned_temp(sema, base))
+    if (changes && !check_place(sema, scope, base, PLACE_METHOD))
         return false;
 
     bool ok = true;
@@ -1622,9 +1620,9 @@ static bool check_method_callee(Sema *sema, Scope *scope, AstExpr *call, Type ex
     // a mut self method changes the receiver, so it has to be a mutable place. a plain self takes it
     if (method->self_mutable && !check_place(sema, scope, base, PLACE_METHOD))
         return false;
-    // runtime methods and &self only read the receiver, so it stays where it is
+    // runtime methods and &self only read the receiver, a fresh one goes away after the call. as_ptr points into it
     bool reads = !method->decl || method->self_ref;
-    if (!is_static && !method->self_mutable && reads && !not_owned_temp(sema, base))
+    if (!is_static && !method->self_mutable && reads && is_word(name, "as_ptr") && !not_owned_temp(sema, base))
         return false;
     if (!is_static && !method->self_mutable && !reads && !take(sema, scope, base))
         return false;
@@ -2143,8 +2141,7 @@ static bool check_call(Sema *sema, Scope *scope, AstExpr *expr, Type expected) {
             return false;
         }
 
-        if (!check_expr(sema, scope, expr->as.call.args[0], TYPE_UNKNOWN) ||
-            !not_owned_temp(sema, expr->as.call.args[0]) || !auto_deref(sema, &expr->as.call.args[0]))
+        if (!check_expr(sema, scope, expr->as.call.args[0], TYPE_UNKNOWN) || !auto_deref(sema, &expr->as.call.args[0]))
             return false;
         AstExpr *arg = expr->as.call.args[0];
         TypeKind kind = type_kind(arg->type);

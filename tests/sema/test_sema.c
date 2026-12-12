@@ -700,7 +700,8 @@ static void test_strings(void) {
     expect_ok("func f() -> Option[int] { s = String.new(); return s.find(\"a\"); }");
     expect_error("func f() { s = String.from(\"a\"); t = s; print(s); }", "use of moved value 's'");
     expect_ok("func f() { print(String.from(\"x\")); }");
-    expect_error("func f() { b = String.from(\"x\") == \"x\"; }", "store this String in a variable first, it owns memory");
+    expect_ok("func f() { b = String.from(\"x\") == \"x\" && len(String.from(\"y\")) == 1; }");
+    expect_error("func f() { ikwid { p = String.from(\"x\").as_ptr(); } }", "store this String in a variable first, it owns memory");
     expect_error("func f() { s = String.new(); s.push(\"x\"); }", "cannot call a mut method on immutable 's'");
     expect_error("func f() { s = String.from(1); }", "expected str, found int");
     expect_error("func f() { s = String.new(); s.nope(); }", "no method 'nope' in String");
