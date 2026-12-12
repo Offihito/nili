@@ -1875,18 +1875,52 @@ impl Codegen {
         ikwid {
             code = decode(&self.l.m.texts[at.a.text]).bytes();
             constraints = decode(&self.l.m.texts[at.b.text]).bytes();
+            // the first places args are where the outputs after the result go, the rest are inputs
+            mut places = 0;
+            if at.c.kind == ir.OperandKind.Int {
+                places = int(at.c.bits);
+            }
+            mut outputs: Vec[*u8] = Vec.new();
+            has_result = at.dst.kind == ir.OperandKind.Temp;
+            if has_result {
+                outputs.push(self.llvm_type(at.dst.ty));
+            }
+            for i in 0..places {
+                outputs.push(self.llvm_type(self.elem(self.l.m.args[at.args + i].ty)));
+            }
             mut params: Vec[*u8] = Vec.new();
-            for i in 0..len(args) {
+            mut inputs: Vec[*u8] = Vec.new();
+            for i in places..len(args) {
                 params.push(llvm.LLVMTypeOf(args[i]));
+                inputs.push(args[i]);
             }
             mut result = self.void_type();
-            if at.dst.kind == ir.OperandKind.Temp {
-                result = self.llvm_type(at.dst.ty);
+            if len(outputs) == 1 {
+                result = outputs[0];
+            } else if len(outputs) > 1 {
+                result = llvm.LLVMStructTypeInContext(self.context, outputs.as_ptr(), u32(len(outputs)), 0);
             }
-            ty = llvm.LLVMFunctionType(result, params.as_ptr(), u32(len(args)), 0);
+            ty = llvm.LLVMFunctionType(result, params.as_ptr(), u32(len(params)), 0);
             asm_value = llvm.LLVMGetInlineAsm(ty, code.as_ptr(), u64(len(code)), constraints.as_ptr(),
                                               u64(len(constraints)), 1, 0, i32(llvm.DIALECT_ATT), 0);
-            return llvm.LLVMBuildCall2(bu, ty, asm_value, args.as_ptr(), u32(len(args)), "");
+            call = llvm.LLVMBuildCall2(bu, ty, asm_value, inputs.as_ptr(), u32(len(inputs)), "");
+            if len(outputs) < 2 {
+                if places == 1 {
+                    llvm.LLVMBuildStore(bu, call, args[0]);
+                }
+                return call;
+            }
+            mut first = 0;
+            if has_result {
+                first = 1;
+            }
+            for i in 0..places {
+                llvm.LLVMBuildStore(bu, llvm.LLVMBuildExtractValue(bu, call, u32(first + i), ""), args[i]);
+            }
+            if has_result {
+                return llvm.LLVMBuildExtractValue(bu, call, 0, "");
+            }
+            return call;
         }
     }
 

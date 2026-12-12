@@ -999,9 +999,23 @@ impl Lowerer {
                 code.a = self.lower_expr(self.call_arg(e, 0));
                 code.b = self.lower_expr(self.call_arg(e, 1));
                 mut args: Vec[ir.Operand] = Vec.new();
+                mut places = 0;
                 for k in 2..count {
-                    args.push(self.lower_expr(self.call_arg(e, k)));
+                    arg = self.call_arg(e, k);
+                    // an output goes to the address of its place, which comes first
+                    match self.s.tree.exprs[arg] {
+                        ast.Expr.Ref(is_mut, operand) => {
+                            mut place = self.lower_place(operand);
+                            place.ty = self.ty(arg);
+                            args.push(place);
+                            places += 1;
+                        }
+                        _ => {
+                            args.push(self.lower_expr(arg));
+                        }
+                    }
                 }
+                code.c = ir.int_operand(type.INT, uint(places));
                 if self.ty(e) != type.VOID {
                     code.dst = self.temp(self.ty(e));
                 }

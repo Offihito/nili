@@ -13,7 +13,7 @@ for source in tests/run/*.nili examples/*.nili; do
     name=$(basename "$base")
     exe="$tmp/$(echo "$base" | tr / _)"
     # their asm is x86_64
-    if { [ "$name" = asm ] || [ "$name" = module_asm ]; } && [ "$(uname -m)" != x86_64 ]; then
+    if { [ "$name" = asm ] || [ "$name" = module_asm ] || [ "$name" = asm_outputs ]; } && [ "$(uname -m)" != x86_64 ]; then
         continue
     fi
 

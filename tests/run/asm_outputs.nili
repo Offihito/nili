@@ -1,0 +1,41 @@
+// nili only: every "=" after the result writes to a &mut place, here cpuid's four registers and a split value
+func vendor() -> String {
+    mut b: u32 = 0;
+    mut c: u32 = 0;
+    mut d: u32 = 0;
+    ikwid {
+        top: u32 = asm("cpuid", "={eax},={ebx},={ecx},={edx},{eax},{ecx}", &mut b, &mut c, &mut d, u32(0), u32(0));
+        print(top > 0);
+    }
+    mut name = String.new();
+    for word in [b, d, c] {
+        for i in 0..4 {
+            name.push_char(char((word >> u32(8 * i)) & 0xff));
+        }
+    }
+    return name;
+}
+
+struct Pair {
+    low: u32,
+    high: u32,
+}
+
+func main() {
+    v = vendor();
+    print(v == "GenuineIntel" || v == "AuthenticAMD" || len(v) == 12);
+
+    // no result at all, both outputs go to places, one of them a field
+    mut p = Pair { low: 0, high: 0 };
+    ikwid {
+        asm("movl $$7, $0\n movl $$9, $1", "=r,=r", &mut p.low, &mut p.high);
+    }
+    print(p.low, p.high);
+
+    // a result and a place, swapped on the way, & keeps the outputs off the inputs
+    mut other: u32 = 0;
+    ikwid {
+        first: u32 = asm("movl $3, $0\n movl $2, $1", "=&r,=&r,r,r", &mut other, u32(5), u32(6));
+        print(first, other);
+    }
+}

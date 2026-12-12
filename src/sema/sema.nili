@@ -1883,22 +1883,54 @@ impl Sema {
             }
             start = c == ',';
         }
-        mut want = 0;
-        if result != type.VOID {
-            want = 1;
+        if result != type.VOID && outputs == 0 {
+            return self.fail_expr(e, String.from("asm with a result needs one \"=\" constraint"));
         }
-        if outputs != want {
-            if result != type.VOID {
-                return self.fail_expr(e, String.from("asm with a result needs one \"=\" constraint"));
-            }
+        // the first "=" is the result when there is one, every other "=" writes to a &mut place after the constraints
+        mut places = outputs;
+        if result != type.VOID {
+            places -= 1;
+        }
+        if result == type.VOID && outputs > 0 && count == 2 {
             self.fail_expr(e, String.from("asm with an \"=\" constraint needs a result"));
             return self.help(String.from("give it a type, like `value: u64 = asm(...);`"));
         }
-        if inputs != count - 2 {
-            return self.fail_expr(e, f2("asm constraints take ", to_string(inputs), " values, got ", to_string(count - 2), ""));
+        if places + inputs != count - 2 {
+            self.fail_expr(e, f2("asm constraints take ", to_string(places + inputs), " values, got ", to_string(count - 2), ""));
+            if places > 0 {
+                return self.help(f2("outputs after the result: ", to_string(places), ", each a place like `&mut high`, then inputs: ",
+                                    to_string(inputs), ""));
+            }
+            return false;
+        }
+        for i in 2..2 + places {
+            arg = args[i];
+            mut place = -1;
+            match self.tree.exprs[arg] {
+                ast.Expr.Ref(is_mut, operand) => {
+                    if is_mut {
+                        place = operand;
+                    }
+                }
+                _ => {}
+            }
+            if place < 0 {
+                self.fail_expr(arg, String.from("an asm output needs a place to go, like `&mut high`"));
+                return self.help(String.from("a \"=\" that is not the result writes to the place given for it, in order"));
+            }
+            if !self.check_place(scope, place, PLACE_BORROW) {
+                return false;
+            }
+            if !self.register_sized(self.ty(place)) {
+                return self.fail_expr(place, f1("asm writes numbers, bool, char and pointers, not ", self.tname(self.ty(place)), ""));
+            }
+            if !self.not_in_packed(place, "write to") {
+                return false;
+            }
+            self.notes[arg].ty = self.types.ptr(self.ty(place));
         }
 
-        for i in 2..count {
+        for i in 2 + places..count {
             arg = args[i];
             if !self.check_value(scope, arg, type.UNKNOWN) {
                 return false;

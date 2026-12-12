@@ -1,0 +1,5 @@
+tests/errors/asm_output_place.nili:4:23: error: asm constraints take 2 values, got 1
+ 4 |         low: u32 = asm("cpuid", "={eax},={ebx},{eax}", u32(0));
+   |                       ^
+   = help: outputs after the result: 1, each a place like `&mut high`, then inputs: 1
+exit 1

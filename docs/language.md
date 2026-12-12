@@ -363,17 +363,24 @@ ikwid func read_cr3() -> u64 {
     cr3: u64 = asm("movq %cr3, $0", "=r");
     return cr3;
 }
+
+// eax is the result, ebx, ecx and edx go to the places
+ikwid func cpuid(leaf: u32, b: &mut u32, c: &mut u32, d: &mut u32) -> u32 {
+    return asm("cpuid", "={eax},={ebx},={ecx},={edx},{eax},{ecx}", &mut *b, &mut *c, &mut *d, leaf, u32(0));
+}
 ```
 
 `asm` needs `ikwid`. The first two arguments are string literals: the code, in AT&T syntax on x86_64, and the
 constraints in LLVM's form, one per value and comma separated:
 
 - `"=r"` is the result, in a register. `asm` has a result only when it goes somewhere with a type, like
-  `x: u64 = asm(...)`, and then exactly one `=` constraint has to be there.
-- `"r"`, `"{dx}"`, `"i"` and the like take the values after the constraints, in order. `"0"` puts a value in
+  `x: u64 = asm(...)`, and then the first `=` constraint is the result.
+- Every other `=` constraint writes to a place, given as `&mut place` right after the constraints, in order.
+  `"=&r"` keeps an output off the registers of the inputs, for code that writes it before it reads them all.
+- `"r"`, `"{dx}"`, `"i"` and the like take the values after that, in order. `"0"` puts a value in
   the same register as the result.
 - `"~{memory}"` and `"~{rax}"` say what the code clobbers.
-- `$0`, `$1`, ... in the code are the result and the values, and `$$` is a plain `$`.
+- `$0`, `$1`, ... in the code are the outputs and then the values, and `$$` is a plain `$`.
 
 The values and the result are numbers, `bool`, `char` or raw pointers. Assembly is never moved or dropped by
 the optimizer. Bad assembly is an error at the line of the `asm`.
