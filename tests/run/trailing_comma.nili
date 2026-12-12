@@ -1,0 +1,16 @@
+// nili only: array items and call arguments may end with a comma, like struct fields
+func add(a: int, b: int) -> int {
+    return a + b;
+}
+
+func main() {
+    table = [
+        1,
+        2,
+        3,
+    ];
+    print(len(table), add(
+        table[0],
+        table[2],
+    ));
+}

@@ -247,7 +247,8 @@ impl Parser {
             } else {
                 items.push(self.nested()?);
             }
-            while self.eat(token.Kind.Comma) {
+            // a comma may end the list too, like in a struct literal, so long tables read one item a line
+            while self.eat(token.Kind.Comma) && !self.check(closing) {
                 items.push(self.nested()?);
             }
         }
