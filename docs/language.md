@@ -247,6 +247,9 @@ Methods of the builtin types:
   - `String.new()`, `String.from(s)`
   - `push(s)`, `push_char(c)`
   - `contains(s)`, `find(s) -> Option[int]`, `slice(start, end)`, `clone()`
+  - `starts_with(s)`, `ends_with(s)`, `trim()`, which drops spaces, tabs and line ends at both ends
+  - `split(sep) -> Vec[String]`, the pieces between each `sep`, empty ones too, and `words() -> Vec[String]`,
+    the runs of text between spaces, tabs and line ends
   - `chars() -> Vec[char]`, `bytes() -> Vec[u8]`
   - `as_ptr() -> *u8`, the bytes in place, needs `ikwid`
 

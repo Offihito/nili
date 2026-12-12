@@ -572,6 +572,75 @@ void nili_string_bytes(const char *file, uint32_t line, uint32_t column, NiliVec
     out->len = len;
 }
 
+int64_t nili_string_starts_with(const char *file, uint32_t line, uint32_t column, const char *ptr, int64_t len,
+                                const char *prefix, int64_t prefix_len) {
+    (void)file;
+    (void)line;
+    (void)column;
+    return prefix_len <= len && (prefix_len == 0 || memcmp(ptr, prefix, (size_t)prefix_len) == 0);
+}
+
+int64_t nili_string_ends_with(const char *file, uint32_t line, uint32_t column, const char *ptr, int64_t len,
+                              const char *suffix, int64_t suffix_len) {
+    (void)file;
+    (void)line;
+    (void)column;
+    return suffix_len <= len && (suffix_len == 0 || memcmp(ptr + len - suffix_len, suffix, (size_t)suffix_len) == 0);
+}
+
+static bool is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+// spaces, tabs and line ends at either end go
+void nili_string_trim(const char *file, uint32_t line, uint32_t column, NiliString *out, const char *ptr,
+                      int64_t len) {
+    int64_t start = 0;
+    int64_t end = len;
+    while (start < end && is_space(ptr[start]))
+        start++;
+    while (end > start && is_space(ptr[end - 1]))
+        end--;
+    nili_string_from(file, line, column, out, len ? ptr + start : ptr, end - start);
+}
+
+static void push_piece(const char *file, uint32_t line, uint32_t column, NiliVec *out, const char *ptr,
+                       int64_t len) {
+    NiliString piece;
+    nili_string_from(file, line, column, &piece, ptr, len);
+    memcpy(nili_vec_push(file, line, column, out, sizeof(NiliString)), &piece, sizeof(piece));
+}
+
+// the pieces between each sep, empty ones too, so "a,,b" gives "a", "" and "b"
+void nili_string_split(const char *file, uint32_t line, uint32_t column, NiliVec *out, const char *ptr, int64_t len,
+                       const char *sep, int64_t sep_len) {
+    static const char empty[] = "split by an empty string";
+    if (sep_len == 0)
+        nili_panic(file, line, column, empty, (int64_t)sizeof(empty) - 1);
+    *out = (NiliVec){0};
+    int64_t start = 0;
+    int64_t at;
+    while (len > 0 && (at = find(ptr + start, len - start, sep, sep_len)) >= 0) {
+        push_piece(file, line, column, out, ptr + start, at);
+        start += at + sep_len;
+    }
+    push_piece(file, line, column, out, len ? ptr + start : ptr, len - start);
+}
+
+// the runs of text between spaces, tabs and line ends, never an empty one
+void nili_string_words(const char *file, uint32_t line, uint32_t column, NiliVec *out, const char *ptr, int64_t len) {
+    *out = (NiliVec){0};
+    for (int64_t i = 0; i < len;) {
+        while (i < len && is_space(ptr[i]))
+            i++;
+        int64_t start = i;
+        while (i < len && !is_space(ptr[i]))
+            i++;
+        if (i > start)
+            push_piece(file, line, column, out, ptr + start, i - start);
+    }
+}
+
 // 1 and the last item in out, or 0 when the vec is empty
 int64_t nili_vec_pop(NiliVec *v, int64_t size, char *out) {
     if (v->len == 0)

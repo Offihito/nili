@@ -128,6 +128,11 @@ func string_function(name: str) -> str {
     if name == "clone" { return "nili_string_clone"; }
     if name == "chars" { return "nili_string_chars"; }
     if name == "bytes" { return "nili_string_bytes"; }
+    if name == "starts_with" { return "nili_string_starts_with"; }
+    if name == "ends_with" { return "nili_string_ends_with"; }
+    if name == "trim" { return "nili_string_trim"; }
+    if name == "split" { return "nili_string_split"; }
+    if name == "words" { return "nili_string_words"; }
     return "";
 }
 

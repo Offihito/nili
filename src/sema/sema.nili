@@ -4913,6 +4913,12 @@ impl Sema {
         self.add_string_method("chars", 1, &none, chars);
         self.add_string_method("bytes", 1, &none, bytes);
         self.add_string_method("as_ptr", 1, &none, self.types.ptr(type.U8));
+        pieces = self.types.vec_of(type.STRING);
+        self.add_string_method("starts_with", 1, &text, type.BOOL);
+        self.add_string_method("ends_with", 1, &text, type.BOOL);
+        self.add_string_method("trim", 1, &none, type.STRING);
+        self.add_string_method("split", 1, &text, pieces);
+        self.add_string_method("words", 1, &none, pieces);
     }
 
     // input, files and arguments, all in the c runtime

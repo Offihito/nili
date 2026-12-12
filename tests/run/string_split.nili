@@ -1,0 +1,15 @@
+// nili only: starts_with, ends_with, trim, split and words
+func main() {
+    line = "  mem   alloc 4096\t";
+    print(line.trim(), len(line.trim()));
+    words = line.words();
+    print(len(words), words[0], words[1], words[2]);
+    parts = "a,,b,".split(",");
+    print(len(parts), parts[0], parts[1] == "", parts[2], parts[3] == "");
+    print("kernel.nili".ends_with(".nili"), "kernel.nili".starts_with("ker"), "ab".starts_with("abc"));
+    print(len("".split(",")), len("".words()), len("   ".words()));
+    name = String.from("hello world");
+    halves = name.split(" ");
+    print(name.starts_with("hello"), halves[1]);
+    print(len("x".split("")));
+}

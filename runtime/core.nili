@@ -414,6 +414,93 @@ extern func nili_string_bytes(file: *u8, line: u32, column: u32, out: *Text, byt
     }
 }
 
+extern func nili_string_starts_with(file: *u8, line: u32, column: u32, bytes: *u8, count: int, prefix: *u8,
+                                    prefix_count: int) -> int {
+    ikwid {
+        if prefix_count <= count && (prefix_count == 0 || memcmp(bytes, prefix, uint(prefix_count)) == 0) {
+            return 1;
+        }
+        return 0;
+    }
+}
+
+extern func nili_string_ends_with(file: *u8, line: u32, column: u32, bytes: *u8, count: int, suffix: *u8,
+                                  suffix_count: int) -> int {
+    ikwid {
+        if suffix_count <= count &&
+           (suffix_count == 0 || memcmp(bytes.offset(count - suffix_count), suffix, uint(suffix_count)) == 0) {
+            return 1;
+        }
+        return 0;
+    }
+}
+
+func is_space(c: u8) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+// spaces, tabs and line ends at either end go
+extern func nili_string_trim(file: *u8, line: u32, column: u32, out: *Text, bytes: *u8, count: int) {
+    ikwid {
+        mut start = 0;
+        mut end = count;
+        while start < end && is_space(byte_at(bytes, start)) {
+            start += 1;
+        }
+        while end > start && is_space(byte_at(bytes, end - 1)) {
+            end -= 1;
+        }
+        nili_string_from(file, line, column, out, bytes.offset(start), end - start);
+    }
+}
+
+ikwid func push_piece(file: *u8, line: u32, column: u32, out: *Text, bytes: *u8, count: int) {
+    slot: *Text = ptr_from(uint(nili_vec_push(file, line, column, out, 24)));
+    nili_string_from(file, line, column, slot, bytes, count);
+}
+
+// the pieces between each sep, empty ones too, so "a,,b" gives "a", "" and "b"
+extern func nili_string_split(file: *u8, line: u32, column: u32, out: *Text, bytes: *u8, count: int, sep: *u8,
+                              sep_count: int) {
+    ikwid {
+        if sep_count == 0 {
+            message = "split by an empty string";
+            nili_panic(file, line, column, message.as_ptr(), len(message));
+        }
+        empty(out);
+        mut start = 0;
+        while true {
+            at = find(bytes.offset(start), count - start, sep, sep_count);
+            if at < 0 {
+                break;
+            }
+            push_piece(file, line, column, out, bytes.offset(start), at);
+            start += at + sep_count;
+        }
+        push_piece(file, line, column, out, bytes.offset(start), count - start);
+    }
+}
+
+// the runs of text between spaces, tabs and line ends, never an empty one
+extern func nili_string_words(file: *u8, line: u32, column: u32, out: *Text, bytes: *u8, count: int) {
+    ikwid {
+        empty(out);
+        mut i = 0;
+        while i < count {
+            while i < count && is_space(byte_at(bytes, i)) {
+                i += 1;
+            }
+            start = i;
+            while i < count && !is_space(byte_at(bytes, i)) {
+                i += 1;
+            }
+            if i > start {
+                push_piece(file, line, column, out, bytes.offset(start), i - start);
+            }
+        }
+    }
+}
+
 // 1 and the last item in out, or 0 when the vec is empty
 extern func nili_vec_pop(v: *Text, size: int, out: *u8) -> int {
     ikwid {
