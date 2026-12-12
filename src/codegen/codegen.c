@@ -1142,14 +1142,27 @@ static bool emit_aggregate(Codegen *gen, const IrInstr *instr, LLVMValueRef *out
 }
 
 // a loop stores the value into a stack array, so [0; 100000] does not become 100000 instructions
+// past this many items a constant [v; n] is filled by a loop, so huge tables do not blow up the module
+static const uint64_t FILL_LIMIT = 65536;
+
 static LLVMValueRef emit_fill(Codegen *gen, const IrInstr *instr, LLVMValueRef value) {
     LLVMBuilderRef builder = gen->builder;
     LLVMTypeRef i64 = LLVMInt64TypeInContext(gen->context);
     LLVMTypeRef type = llvm_type(gen, instr->dst.type);
     uint64_t length = type_info(instr->dst.type)->length;
 
-    if (length == 0)
+    if (length == 0 || LLVMIsNull(value))
         return LLVMConstNull(type);
+    // a constant array, so a global of one needs no code to start, the loop is for values only known later
+    // without memory for the list the loop below still works
+    LLVMValueRef *items = LLVMIsConstant(value) && length <= FILL_LIMIT ? malloc(length * sizeof(*items)) : NULL;
+    if (items) {
+        for (uint64_t i = 0; i < length; i++)
+            items[i] = value;
+        LLVMValueRef array = LLVMConstArray2(LLVMTypeOf(value), items, length);
+        free(items);
+        return array;
+    }
 
     LLVMValueRef buffer = entry_alloca(gen, type);
     LLVMBasicBlockRef before = LLVMGetInsertBlock(builder);

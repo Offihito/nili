@@ -6,6 +6,8 @@ extern func exit(code: i32);
 mut ticks: u64 = 5;
 table = [10, 20, 30];
 screen: *u16 = ptr_from(0xb8000);
+// a constant fill is a constant array, so this needs no code at start either
+mut keys: [u8; 256] = [7; 256];
 
 ikwid func say(text: str) {
     bytes = text.as_ptr();
@@ -34,6 +36,11 @@ extern func kmain(buffer: *u32, count: int) -> u32 {
         say("hello from nili\n");
     }
     return sum + u32(ticks) + u32(table[2]) + u32(uint(screen) >> 16);
+}
+
+extern func key(i: int) -> u8 {
+    keys[i] += 1;
+    return keys[i];
 }
 
 extern func kfail(i: int) -> int {

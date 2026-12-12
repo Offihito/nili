@@ -225,6 +225,74 @@ func decode(raw: &String) -> String {
     return out;
 }
 
+// the global a constant points into, through casts and offsets, or null
+ikwid func global_under(value: *u8) -> *u8 {
+    mut v = value;
+    while !is_null(v) && is_null(llvm.LLVMIsAGlobalVariable(v)) && !is_null(llvm.LLVMIsAConstantExpr(v)) {
+        v = llvm.LLVMGetOperand(v, 0);
+    }
+    if is_null(v) {
+        return v;
+    }
+    return llvm.LLVMIsAGlobalVariable(v);
+}
+
+// the globals the constructor that is left still touches, as the program names them
+ikwid func unfolded_globals(ctors: *u8) -> String {
+    mut seen: Vec[String] = Vec.new();
+    mut names = String.new();
+    entry = llvm.LLVMGetOperand(llvm.LLVMGetInitializer(ctors), 0);
+    init = llvm.LLVMGetOperand(entry, 1);
+    mut block = llvm.LLVMGetFirstBasicBlock(init);
+    while !is_null(block) {
+        mut at = llvm.LLVMGetFirstInstruction(block);
+        while !is_null(at) {
+            for i in 0..int(llvm.LLVMGetNumOperands(at)) {
+                global = global_under(llvm.LLVMGetOperand(at, u32(i)));
+                if is_null(global) {
+                    continue;
+                }
+                length: Vec[u64] = Vec.from([0]);
+                full = from_c(llvm.LLVMGetValueName2(global, length.as_ptr()));
+                // strings and other constants of the compiler's own are not the program's globals
+                mut prefix = String.new();
+                if len(full) > 5 {
+                    prefix = full.slice(0, 5);
+                }
+                if prefix != "nili." {
+                    continue;
+                }
+                // llvm adds .1 to one of two same names and .0, .1 to the fields of a global it split
+                bytes = full.bytes();
+                mut end = len(full);
+                mut cut = end;
+                while cut > 5 && bytes[cut - 1] >= 48 && bytes[cut - 1] <= 57 {
+                    cut -= 1;
+                    if bytes[cut - 1] == 46 && cut < end {
+                        cut -= 1;
+                        end = cut;
+                    }
+                }
+                name = full.slice(5, end);
+                if seen.contains(&name) {
+                    continue;
+                }
+                if len(names) > 0 {
+                    names.push(", ");
+                }
+                names.push(&name);
+                seen.push(name);
+            }
+            at = llvm.LLVMGetNextInstruction(at);
+        }
+        block = llvm.LLVMGetNextBasicBlock(block);
+    }
+    return names;
+}
+
+// past this many items a constant [v; n] is filled by a loop, so huge tables do not blow up the module
+FILL_LIMIT = 65536;
+
 func name_of(prefix: str, name: &String) -> String {
     mut out = String.from(prefix);
     out.push(name);
@@ -1544,8 +1612,16 @@ impl Codegen {
             t64 = self.i64_type();
             ty = self.llvm_type(at.dst.ty);
             length = self.l.s.types.infos[self.at(at.dst.ty)].length;
-            if length == 0 {
+            if length == 0 || llvm.LLVMIsNull(value) != 0 {
                 return llvm.LLVMConstNull(ty);
+            }
+            // a constant array, so a global of one needs no code to start, the loop is for values only known later
+            if llvm.LLVMIsConstant(value) != 0 && length <= FILL_LIMIT {
+                mut items: Vec[*u8] = Vec.new();
+                for i in 0..length {
+                    items.push(value);
+                }
+                return llvm.LLVMConstArray2(llvm.LLVMTypeOf(value), items.as_ptr(), u64(length));
             }
 
             buffer = self.entry_alloca(ty);
