@@ -172,6 +172,11 @@ func dir_of(path: str) -> String {
     return path.slice(0, slash);
 }
 
+// what import_path gives for std, no file on disk has a path this short without ./ or a directory first
+func is_std(path: str) -> bool {
+    return len(path) > 9 && path.slice(0, 4) == "std/" && path.slice(len(path) - 5, len(path)) == ".nili";
+}
+
 // reads a program file by file into one tree, the main one first
 struct Loader {
     root: String,
@@ -181,8 +186,15 @@ struct Loader {
 }
 
 impl Loader {
-    // import a.b names root/a/b.nili, whichever file the import is in
+    // import a.b names root/a/b.nili, whichever file the import is in. import std.name is std/name.nili from
+    // inside the compiler, that path is only its name
     func import_path(&self, start: int, count: int) -> String {
+        if count == 2 && self.parser.tree.toks[self.parser.tree.lists[start]].text == "std" {
+            mut path = String.from("std/");
+            path.push(self.parser.tree.toks[self.parser.tree.lists[start + 1]].text);
+            path.push(".nili");
+            return path;
+        }
         mut path = self.root.clone();
         for i in start..start + count {
             path.push("/");
@@ -208,7 +220,16 @@ impl Loader {
 
         mut at = -1;
         mut source: Result[String, String] = Ok(String.from(runtime_text.CORE));
-        if path != CORE_PATH {
+        if is_std(path) {
+            text = runtime_text.std_source(path.slice(4, len(path) - 5));
+            if text == "" {
+                mut message = String.from(path);
+                message.push(": no such module in std\n");
+                put(2, message);
+                return -1;
+            }
+            source = Ok(text);
+        } else if path != CORE_PATH {
             source = read_file(path);
         }
         match source {
@@ -264,7 +285,13 @@ impl Loader {
 // the tree of the file and of everything it imports, or why there is none
 func load(path: str, builds: bool) -> Result[ast.Tree, int] {
     mut loader = Loader { root: dir_of(path), parser: parser.new(), states: Vec.new() };
-    if loader.load(path) < 0 {
+    // a main file that happens to be called std/x.nili is still the one on disk
+    mut main_path = String.from(path);
+    if is_std(path) {
+        main_path = String.from("./");
+        main_path.push(path);
+    }
+    if loader.load(main_path) < 0 {
         return Err(1);
     }
     // String, Vec and the rest come from the core in a freestanding build

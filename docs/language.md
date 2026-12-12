@@ -311,6 +311,28 @@ Methods of the builtin types:
 `Vec.new()`, `Map.new()`, `None`, `Ok(x)` and `Err(e)` take their type from where they go. Write the type out
 when there is nothing to take it from: `v: Vec[int] = Vec.new();`.
 
+## The standard library
+
+`import std.name;` takes a module that comes inside the compiler, so `std` is not a directory name the program's
+own imports can use.
+
+- `std.vec`, for any `Vec[T]`:
+  - `sort_by(&mut v, less)`, stable
+  - `reverse(&mut v)`
+  - `map(&v, f) -> Vec[U]`
+  - `retain(&mut v, keep)`
+  - `find(&v, test) -> Option[int]`
+  - `any`, `all` and `count` with a test
+  - `fold(&v, start, step)`
+
+  Each one takes a function that gets `&T`.
+- `std.text`: `join(&parts, sep)`, `repeat(text, n)`, `pad_left(text, width)` and `pad_right(text, width)`.
+
+```
+import std.vec;
+vec.sort_by(&mut people, func(a: &Person, b: &Person) -> bool { return a.age < b.age; });
+```
+
 ## Panics
 
 These stop the program with exit code 101, and print a message with the place it happened:

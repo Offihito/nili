@@ -1,0 +1,2 @@
+std/nope.nili: no such module in std
+exit 1

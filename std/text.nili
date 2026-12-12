@@ -1,0 +1,45 @@
+// helpers for text
+
+// the parts with sep between each two
+pub func join(parts: &Vec[String], sep: str) -> String {
+    mut out = String.new();
+    for i in 0..len(parts) {
+        if i > 0 {
+            out.push(sep);
+        }
+        out.push(&parts[i]);
+    }
+    return out;
+}
+
+// text n times over
+pub func repeat(text: str, n: int) -> String {
+    mut out = String.new();
+    for i in 0..n {
+        out.push(text);
+    }
+    return out;
+}
+
+// text with spaces on the right until it is width chars long
+pub func pad_right(text: str, width: int) -> String {
+    mut out = String.from(text);
+    mut n = len(text.chars());
+    while n < width {
+        out.push(" ");
+        n += 1;
+    }
+    return out;
+}
+
+// text with spaces on the left until it is width chars long
+pub func pad_left(text: str, width: int) -> String {
+    mut out = String.new();
+    mut n = len(text.chars());
+    while n < width {
+        out.push(" ");
+        n += 1;
+    }
+    out.push(text);
+    return out;
+}

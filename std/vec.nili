@@ -1,0 +1,135 @@
+// helpers for any Vec, each takes a function for what it needs to know about the items
+
+// sorts in place so that less(a, b) holds for every item before another. stable, equal items keep their order.
+// merge sort, n log n compares, with one extra Vec of positions
+pub func sort_by[T](v: &mut Vec[T], less: func(&T, &T) -> bool) {
+    n = len(v);
+    if n < 2 {
+        return;
+    }
+    // sort positions first, the items only move once at the end
+    mut order: Vec[int] = Vec.new();
+    mut spare: Vec[int] = Vec.new();
+    for i in 0..n {
+        order.push(i);
+        spare.push(0);
+    }
+    mut width = 1;
+    while width < n {
+        mut lo = 0;
+        while lo < n {
+            mid = min(lo + width, n);
+            hi = min(lo + 2 * width, n);
+            mut a = lo;
+            mut b = mid;
+            mut k = lo;
+            while k < hi {
+                if a < mid && (b >= hi || !less(&v[order[b]], &v[order[a]])) {
+                    spare[k] = order[a];
+                    a += 1;
+                } else {
+                    spare[k] = order[b];
+                    b += 1;
+                }
+                k += 1;
+            }
+            lo = hi;
+        }
+        for i in 0..n {
+            order[i] = spare[i];
+        }
+        width *= 2;
+    }
+    // follow each cycle of the permutation, swapping items into place
+    for i in 0..n {
+        mut at = i;
+        while order[at] != i {
+            next = order[at];
+            v.swap(at, next);
+            order[at] = at;
+            at = next;
+        }
+        order[at] = at;
+    }
+}
+
+// last item first
+pub func reverse[T](v: &mut Vec[T]) {
+    mut a = 0;
+    mut b = len(v) - 1;
+    while a < b {
+        v.swap(a, b);
+        a += 1;
+        b -= 1;
+    }
+}
+
+// a new Vec with f of every item, in order
+pub func map[T, U](v: &Vec[T], f: func(&T) -> U) -> Vec[U] {
+    mut out: Vec[U] = Vec.new();
+    for i in 0..len(v) {
+        out.push(f(&v[i]));
+    }
+    return out;
+}
+
+// keeps the items keep says yes to, in order, and drops the rest
+pub func retain[T](v: &mut Vec[T], keep: func(&T) -> bool) {
+    mut kept = 0;
+    for i in 0..len(v) {
+        if keep(&v[i]) {
+            v.swap(kept, i);
+            kept += 1;
+        }
+    }
+    while len(v) > kept {
+        v.pop();
+    }
+}
+
+// the position of the first item test says yes to
+pub func find[T](v: &Vec[T], test: func(&T) -> bool) -> Option[int] {
+    for i in 0..len(v) {
+        if test(&v[i]) {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+pub func any[T](v: &Vec[T], test: func(&T) -> bool) -> bool {
+    for i in 0..len(v) {
+        if test(&v[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub func all[T](v: &Vec[T], test: func(&T) -> bool) -> bool {
+    for i in 0..len(v) {
+        if !test(&v[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+pub func count[T](v: &Vec[T], test: func(&T) -> bool) -> int {
+    mut n = 0;
+    for i in 0..len(v) {
+        if test(&v[i]) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// start, then step(start, first item), then step of that and the second, and so on
+pub func fold[T, A](v: &Vec[T], start: A, step: func(A, &T) -> A) -> A {
+    mut acc = start;
+    for i in 0..len(v) {
+        acc = step(acc, &v[i]);
+    }
+    return acc;
+}

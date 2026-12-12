@@ -91,14 +91,17 @@ $(RUNTIME_INC): runtime/runtime.c
 	mkdir -p build
 	awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); print "\"" $$0 "\\n\"" }' runtime/runtime.c > $(RUNTIME_INC)
 
-$(RUNTIME_TEXT): runtime/runtime.c runtime/core.nili
-	{ echo '// made by make from runtime/runtime.c and runtime/core.nili, edit those instead'; \
+STD_SRC = $(sort $(wildcard std/*.nili))
+
+$(RUNTIME_TEXT): runtime/runtime.c runtime/core.nili runtime/std_text.sh $(STD_SRC)
+	{ echo '// made by make from runtime/ and std/, edit those instead'; \
 	  printf 'pub RUNTIME_C = "'; \
 	  awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $$0 }' runtime/runtime.c; \
 	  echo '";'; \
 	  printf 'pub CORE = "'; \
 	  awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $$0 }' runtime/core.nili; \
-	  echo '";'; } > $(RUNTIME_TEXT)
+	  echo '";'; \
+	  sh runtime/std_text.sh $(STD_SRC); } > $(RUNTIME_TEXT)
 
 $(CORE_INC): runtime/core.nili
 	mkdir -p build

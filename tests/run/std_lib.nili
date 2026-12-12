@@ -1,0 +1,52 @@
+// nili only: std.vec and std.text come with the compiler, func values written in place
+import std.vec;
+import std.text;
+
+struct Person {
+    name: String,
+    age: int,
+}
+
+func older(a: &Person, b: &Person) -> bool {
+    return a.age > b.age;
+}
+
+func main() {
+    mut people: Vec[Person] = Vec.new();
+    people.push(Person { name: String.from("ada"), age: 36 });
+    people.push(Person { name: String.from("alan"), age: 41 });
+    people.push(Person { name: String.from("grace"), age: 85 });
+    people.push(Person { name: String.from("linus"), age: 36 });
+    vec.sort_by(&mut people, older);
+    names = vec.map(&people, func(p: &Person) -> String { return p.name.clone(); });
+    print(text.join(&names, ", "));
+    mut nums = Vec.from([5, 3, 9, 1, 4, 8, 2, 7, 6, 0]);
+    vec.sort_by(&mut nums, func(a: &int, b: &int) -> bool { return a < b; });
+    vec.reverse(&mut nums);
+    total = vec.fold(&nums, 0, func(acc: int, x: &int) -> int { return acc + x; });
+    print(nums[0], nums[9], total);
+    vec.retain(&mut nums, func(x: &int) -> bool { return x % 2 == 0; });
+    print(len(nums), vec.count(&nums, func(x: &int) -> bool { return x > 4; }));
+    check_sort();
+    print(f"[{text.pad_left("7", 3)}|{text.pad_right("ab", 4)}]", text.repeat("-", 5));
+}
+
+// sorting many items, and a vec that is already sorted, empty or has one item
+func check_sort() {
+    mut v: Vec[int] = Vec.new();
+    mut x = 12345;
+    for i in 0..1000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        v.push(x % 100);
+    }
+    vec.sort_by(&mut v, func(a: &int, b: &int) -> bool { return a < b; });
+    ok = vec.all(&v, func(p: &int) -> bool { return p >= 0; });
+    mut sorted = true;
+    for i in 1..len(v) {
+        sorted = sorted && v[i - 1] <= v[i];
+    }
+    mut empty: Vec[int] = Vec.new();
+    vec.sort_by(&mut empty, func(a: &int, b: &int) -> bool { return a < b; });
+    vec.reverse(&mut empty);
+    print(sorted, ok, len(v), vec.find(&v, func(p: &int) -> bool { return p == 99; }).is_some());
+}
