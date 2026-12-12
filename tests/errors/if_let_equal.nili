@@ -1,0 +1,6 @@
+// nili only: if let needs = between the pattern and the value
+func main() {
+    x: Option[int] = None;
+    if let Some(v) x {
+    }
+}

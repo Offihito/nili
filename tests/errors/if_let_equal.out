@@ -1,0 +1,4 @@
+tests/errors/if_let_equal.nili:4:20: error: expected '=' after the pattern
+ 4 |     if let Some(v) x {
+   |                    ^
+exit 1

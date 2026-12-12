@@ -852,7 +852,49 @@ impl Parser {
         return Ok(self.add_stmt(ast.Stmt.Impl(name, tp, tp_count, self.list(methods), count), start));
     }
 
+    // let is only a word, and only means something right after if or while
+    func is_let(&self) -> bool {
+        return self.check(token.Kind.Identifier) && self.tree.toks[self.pos].text == "let";
+    }
+
+    func block_of(mut self, stmts: Vec[int]) -> int {
+        count = len(stmts);
+        return self.add_stmt(ast.Stmt.Block(self.list(stmts), count), self.pos);
+    }
+
+    // if let PATTERN = value { a } else { b } is match value { PATTERN => { a } _ => { b } }
+    func if_let(mut self, start: int) -> Result[int, Fail] {
+        self.advance();
+        mut arm = self.pattern()?;
+        self.expect(token.Kind.Equal, "expected '=' after the pattern")?;
+        value = self.header()?;
+        self.expect(token.Kind.LeftBrace, "expected '{' after if let")?;
+        arm.body = self.block()?;
+        mut other: Vec[int] = Vec.new();
+        if self.eat(token.Kind.KwElse) {
+            if self.eat(token.Kind.KwIf) {
+                other.push(self.if_stmt(self.pos - 1)?);
+            } else {
+                self.expect(token.Kind.LeftBrace, "expected '{' or 'if' after 'else'")?;
+                other.push(self.block()?);
+            }
+        }
+        return Ok(self.let_match(value, arm, self.block_of(other), start));
+    }
+
+    func let_match(mut self, value: int, arm: ast.Arm, other: int, start: int) -> int {
+        first = len(self.tree.arms);
+        self.tree.arms.push(arm);
+        self.tree.arms.push(ast.Arm {
+            is_wildcard: true, module: -1, enum_name: -1, variant: -1, bindings: 0, binding_count: 0, body: other,
+        });
+        return self.add_stmt(ast.Stmt.Match(value, first, 2), start);
+    }
+
     func if_stmt(mut self, start: int) -> Result[int, Fail] {
+        if self.is_let() {
+            return self.if_let(start);
+        }
         condition = self.header()?;
         self.expect(token.Kind.LeftBrace, "expected '{' after if condition")?;
         then_at = self.block()?;
@@ -869,6 +911,24 @@ impl Parser {
     }
 
     func while_stmt(mut self, start: int) -> Result[int, Fail] {
+        // while let PATTERN = value { body } runs body while value matches, a new value each time round
+        if self.is_let() {
+            self.advance();
+            mut arm = self.pattern()?;
+            self.expect(token.Kind.Equal, "expected '=' after the pattern")?;
+            value = self.header()?;
+            self.expect(token.Kind.LeftBrace, "expected '{' after while let")?;
+            arm.body = self.block()?;
+            mut stop: Vec[int] = Vec.new();
+            stop.push(self.add_stmt(ast.Stmt.Break, start));
+            matched = self.let_match(value, arm, self.block_of(stop), start);
+            yes = self.extra_token(token.Kind.KwTrue, String.from("true"), self.tree.toks[start].line,
+                                   self.tree.toks[start].column);
+            always = self.add_expr(ast.Expr.Literal(yes), yes);
+            mut body: Vec[int] = Vec.new();
+            body.push(matched);
+            return Ok(self.add_stmt(ast.Stmt.While(always, self.block_of(body)), start));
+        }
         condition = self.header()?;
         self.expect(token.Kind.LeftBrace, "expected '{' after while condition")?;
         body = self.block()?;

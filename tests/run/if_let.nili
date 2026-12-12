@@ -1,0 +1,56 @@
+// nili only: if let and while let take the value out when it matches one pattern
+enum Shape {
+    Circle(int),
+    Rect(int, int),
+    Empty,
+}
+
+func find(words: &Vec[String], wanted: str) -> Option[int] {
+    for i in 0..len(words) {
+        if words[i] == wanted {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+func main() {
+    words = "the quick brown fox".words();
+    if let Some(at) = find(&words, "brown") {
+        print("brown at", at);
+    }
+    if let Some(at) = find(&words, "cat") {
+        print("cat at", at);
+    } else {
+        print("no cat");
+    }
+
+    shapes = [Shape.Rect(2, 3), Shape.Circle(4), Shape.Empty];
+    for s in shapes {
+        if let Shape.Rect(w, h) = s {
+            print("rect", w * h);
+        } else if let Shape.Circle(r) = s {
+            print("circle", r);
+        } else {
+            print("nothing");
+        }
+    }
+
+    // pops until the vec is empty, continue and break work as in any loop
+    mut stack: Vec[String] = Vec.from([String.from("a"), String.from("b"), String.from("c"), String.from("d")]);
+    while let Some(top) = stack.pop() {
+        if top == "c" {
+            continue;
+        }
+        print("popped", top);
+        if top == "b" {
+            break;
+        }
+    }
+    print(len(stack));
+
+    parsed: Result[int, String] = Err(String.from("bad"));
+    if let Err(why) = parsed {
+        print(f"failed: {why}");
+    }
+}

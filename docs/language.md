@@ -200,8 +200,13 @@ match shape {
     Shape.Rect(w, _) => { ... }
     _ => { ... }
 }
+if let Some(at) = find(x) { ... } else { ... }      // one pattern, its names only in the first block
+while let Some(top) = stack.pop() { ... }           // until the value stops matching
 defer cleanup();                // runs when the block ends, however it ends
 ```
+
+`if let` and `while let` are a `match` with one pattern and `_`, so they take, lend and drop the value the
+same way.
 
 - `break` and `continue` work in `while` and `for`.
 - A `match` has to cover every variant, or end with `_`. Matching through `&` only looks at the value, and
