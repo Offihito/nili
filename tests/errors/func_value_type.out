@@ -1,0 +1,4 @@
+tests/errors/func_value_type.nili:7:28: error: expected func(int) -> bool, found func(int) -> int
+ 7 |     f: func(int) -> bool = inc;
+   |                            ^
+exit 1

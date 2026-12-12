@@ -353,6 +353,10 @@ impl Printer {
                     self.out.push("print");
                 }
                 self.out.push_char('(');
+            } else if i.target < 0 {
+                self.out.push(" indirect ");
+                self.operand(m, i.a);
+                self.out.push_char('(');
             } else {
                 self.out.push(" @");
                 self.out.push(m.funcs[i.target].name.clone());

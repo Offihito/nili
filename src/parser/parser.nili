@@ -160,6 +160,24 @@ impl Parser {
             elem = self.parse_type()?;
             return Ok(self.add_type(ast.Type.Ptr(elem)));
         }
+        // func(int, str) -> bool is a function that takes those and gives that back
+        if self.eat(token.Kind.KwFunc) {
+            self.expect(token.Kind.LeftParen, "expected '(' after func in a type")?;
+            mut params: Vec[int] = Vec.new();
+            while !self.check(token.Kind.RightParen) {
+                params.push(self.parse_type()?);
+                if !self.eat(token.Kind.Comma) {
+                    break;
+                }
+            }
+            self.expect(token.Kind.RightParen, "expected ')' after the parameter types")?;
+            mut result = -1;
+            if self.eat(token.Kind.Arrow) {
+                result = self.parse_type()?;
+            }
+            count = len(params);
+            return Ok(self.add_type(ast.Type.Func(self.list(params), count, result)));
+        }
         if !is_type_token(self.cur()) {
             return Err(self.fail("expected type name"));
         }

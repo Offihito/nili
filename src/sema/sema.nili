@@ -173,6 +173,8 @@ pub enum Helper {
     Vec,
     Map,
     Ptr,
+    // a call through a value of a function type
+    Indirect,
 }
 
 func note() -> Note {
@@ -1055,6 +1057,24 @@ impl Sema {
                 }
                 return self.types.ptr(e);
             }
+            ast.Type.Func(start, count, result) => {
+                mut params: Vec[int] = Vec.new();
+                for i in 0..count {
+                    p = self.resolve_type(scope, self.list(start + i));
+                    if p == FAIL {
+                        return FAIL;
+                    }
+                    params.push(p);
+                }
+                mut back = type.VOID;
+                if result >= 0 {
+                    back = self.resolve_type(scope, result);
+                    if back == FAIL {
+                        return FAIL;
+                    }
+                }
+                return self.types.func_type(&params, back);
+            }
         }
     }
 
@@ -1409,6 +1429,17 @@ impl Sema {
                 }
                 return self.unify(inner, self.elem(actual), params, count, args, at);
             }
+            ast.Type.Func(start, n, result) => {
+                if !compound || self.kind(actual) != type.Kind.Func || self.types.field_count(actual) != n {
+                    return true;
+                }
+                for i in 0..n {
+                    if !self.unify(self.list(start + i), self.types.field_type(actual, i), params, count, args, at) {
+                        return false;
+                    }
+                }
+                return result < 0 || self.unify(result, self.elem(actual), params, count, args, at);
+            }
             ast.Type.Generic(module, name, start, arg_count) => {
                 if !compound {
                     return true;
@@ -1461,6 +1492,14 @@ impl Sema {
             }
             ast.Type.Ptr(inner) => {
                 return self.mentions_unbound(inner, params, count, args);
+            }
+            ast.Type.Func(start, n, result) => {
+                for i in 0..n {
+                    if self.mentions_unbound(self.list(start + i), params, count, args) {
+                        return true;
+                    }
+                }
+                return result >= 0 && self.mentions_unbound(result, params, count, args);
             }
             ast.Type.Generic(module, name, start, arg_count) => {
                 for i in 0..arg_count {
@@ -2090,6 +2129,55 @@ impl Sema {
         return true;
     }
 
+    // a function named where a value goes is a value of its function type. only plain nili functions are:
+    // extern ones have c's rules and builtins and generic ones have no single signature
+    func function_value(mut self, e: int, name: int, sym: int) -> bool {
+        s = self.symbols[sym];
+        if s.decl < 0 || s.generic >= 0 {
+            self.fail_tok(name, f1("function '", self.text(name), "' is not a value"));
+            if s.generic >= 0 {
+                return self.help(String.from("a generic function has no single type, wrap the copy you need in a plain function"));
+            }
+            return false;
+        }
+        if self.tree.funcs[self.func_of(s.decl)].is_extern {
+            self.fail_tok(name, f1("extern function '", self.text(name), "' is not a value"));
+            return self.help(String.from("uint(f) is its address, for c or the cpu"));
+        }
+        mut params: Vec[int] = Vec.new();
+        for i in 0..s.param_count {
+            params.push(self.pool[s.params + i]);
+        }
+        self.notes[e].ty = self.types.func_type(&params, s.return_type);
+        self.notes[e].target = s.decl;
+        return true;
+    }
+
+    // f(args) where f is a value of a function type. the arguments have the exact types, since nothing says
+    // whether the function keeps a str, a String is not lent to one here
+    func check_indirect_call(mut self, scope: int, e: int, callee: int, args: &Vec[int]) -> bool {
+        t = self.ty(callee);
+        count = self.types.field_count(t);
+        if len(args) != count {
+            return self.fail_expr(e, f2("expected ", to_string(count), " arguments, got ", to_string(len(args)), ""));
+        }
+        for i in 0..count {
+            pt = self.types.field_type(t, i);
+            if !self.check_value(scope, args[i], pt) {
+                if pt == type.STR && self.ty(args[i]) == type.STRING {
+                    return self.help(String.from("a function value may keep its str, so give it a str, or a String it can own"));
+                }
+                return false;
+            }
+        }
+        if !self.check_borrows(scope, e, false) {
+            return false;
+        }
+        self.notes[e].ty = self.elem(t);
+        self.notes[e].helper = Helper.Indirect;
+        return true;
+    }
+
     // == works on what holds only such values all the way down: structs and arrays compare item by item.
     // shortcut: Vec, Map, Box and enums with values compare by hand still
     func equatable(&self, t: int) -> bool {
@@ -2097,7 +2185,7 @@ impl Sema {
             return false;
         }
         k = self.kind(t);
-        if k == type.Kind.Basic || k == type.Kind.Ptr {
+        if k == type.Kind.Basic || k == type.Kind.Ptr || k == type.Kind.Func {
             return true;
         }
         if k == type.Kind.Enum {
@@ -2823,6 +2911,16 @@ impl Sema {
         if method >= 0 && is_text && (!self.symbols[method].has_self || self.symbols[method].self_mutable) {
             method = -1;
         }
+        // b.on_click(x) calls what a field of a function type holds, when no method has that name
+        if method < 0 && !is_static && k == type.Kind.Struct && self.find_field(owner, name) >= 0 &&
+           self.kind(self.types.field_type(owner, self.find_field(owner, name))) == type.Kind.Func {
+            self.notes[callee].ty = self.types.field_type(owner, self.find_field(owner, name));
+            args = self.call_args(call);
+            if self.check_indirect_call(scope, call, callee, &args) {
+                return DONE;
+            }
+            return FAIL;
+        }
         if method < 0 {
             self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(owner), ""));
             return FAIL;
@@ -3201,8 +3299,11 @@ impl Sema {
         } else if sym >= 0 && self.symbols[sym].ty == type.FUNC {
             self.notes[callee].ty = type.FUNC;
         } else {
-            if !self.check_expr(scope, callee, type.UNKNOWN) {
+            if !self.check_expr(scope, callee, type.UNKNOWN) || !self.deref_ref(callee) {
                 return false;
+            }
+            if self.kind(self.ty(callee)) == type.Kind.Func {
+                return self.check_indirect_call(scope, e, callee, &args);
             }
             return self.fail_expr(callee, String.from("only functions can be called"));
         }
@@ -3777,7 +3878,7 @@ impl Sema {
             return self.suggest_name(scope, name);
         }
         if self.symbols[sym].ty == type.FUNC {
-            return self.fail_tok(name, f1("function '", self.text(name), "' is not a value"));
+            return self.function_value(e, name, sym);
         }
         if self.symbols[sym].is_type {
             return self.fail_tok(name, f1("'", self.text(name), "' is a type, not a value"));

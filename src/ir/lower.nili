@@ -993,6 +993,9 @@ impl Lowerer {
             return self.lower_variant(self.ty(e), self.s.notes[e].variant, self.call_start(e), count);
         }
         helper = self.s.notes[e].helper;
+        if helper == sema.Helper.Indirect {
+            return self.lower_indirect(e, callee, count);
+        }
         if helper == sema.Helper.Vec {
             return self.lower_vec(e);
         }
@@ -1372,6 +1375,22 @@ impl Lowerer {
         return self.load(out, type.STRING);
     }
 
+    // f(args) through a function value: a call with no target, the function to call is a
+    func lower_indirect(mut self, e: int, callee: int, count: int) -> ir.Operand {
+        mut call = self.at_expr(ir.Op.Call, e);
+        call.target = -1;
+        call.a = self.lower_expr(callee);
+        mut args: Vec[ir.Operand] = Vec.new();
+        for i in 0..count {
+            args.push(self.lower_expr(self.call_arg(e, i)));
+        }
+        if self.ty(e) != type.VOID {
+            call.dst = self.temp(self.ty(e));
+        }
+        self.emit_args(call, &args);
+        return call.dst;
+    }
+
     // a runtime function by its c name, the result in a new temp unless it is void
     func runtime(mut self, e: int, name: str, args: &Vec[ir.Operand], result: int) -> ir.Operand {
         mut call = self.at_expr(ir.Op.Call, e);
@@ -1586,6 +1605,14 @@ impl Lowerer {
             ast.Expr.Ident(name) => {
                 if self.s.notes[e].is_variant {
                     return self.lower_variant(t, 0, 0, 0);
+                }
+                // a function used as a value is where it starts
+                if self.s.notes[e].target >= 0 && self.kind(t) == type.Kind.Func {
+                    mut addr = ir.instr(ir.Op.FuncAddr);
+                    addr.target = self.ids[self.s.notes[e].target];
+                    addr.dst = self.temp(t);
+                    self.emit(addr);
+                    return addr.dst;
                 }
                 if self.is_ref(e) {
                     return self.read_place(e);

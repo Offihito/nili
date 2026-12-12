@@ -35,6 +35,8 @@ pub enum Kind {
     Ref,
     // only used inside the compiler for addresses in the ir
     Ptr,
+    // func(params) -> result, the params in field_types and the result in elem
+    Func,
 }
 
 pub enum Generic {
@@ -207,7 +209,11 @@ impl Types {
             kind = self.infos[i].kind;
             generic = self.infos[i].generic;
             nominal = kind == Kind.Struct || (kind == Kind.Enum && generic == Generic.NoGeneric);
-            if kind == info.kind && !nominal && generic == info.generic && self.infos[i].elem == info.elem &&
+            // a function type is its parameters and result, all of them in its name
+            if kind == Kind.Func && info.kind == Kind.Func && self.infos[i].name == info.name {
+                return FIRST_COMPOUND + i;
+            }
+            if kind == info.kind && kind != Kind.Func && !nominal && generic == info.generic && self.infos[i].elem == info.elem &&
                self.infos[i].error == info.error && self.infos[i].key == info.key &&
                self.infos[i].length == info.length && self.infos[i].mutable == info.mutable {
                 return FIRST_COMPOUND + i;
@@ -238,6 +244,27 @@ impl Types {
 
     func ptr(mut self, elem: int) -> int {
         return self.prefixed(Kind.Ptr, "*", elem);
+    }
+
+    func func_type(mut self, params: &Vec[int], result: int) -> int {
+        mut name = String.from("func(");
+        for i in 0..len(params) {
+            if i > 0 {
+                name.push(", ");
+            }
+            name.push(self.name(params[i]));
+        }
+        name.push(")");
+        if result != VOID {
+            name.push(" -> ");
+            name.push(self.name(result));
+        }
+        mut info = info_of(Kind.Func, name);
+        info.elem = result;
+        for p in params {
+            info.field_types.push(p);
+        }
+        return self.intern(info);
     }
 
     func slice(mut self, elem: int) -> int {

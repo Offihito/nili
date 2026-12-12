@@ -1,0 +1,5 @@
+tests/errors/func_value_generic.nili:7:9: error: function 'first' is not a value
+ 7 |     f = first;
+   |         ^
+   = help: a generic function has no single type, wrap the copy you need in a plain function
+exit 1

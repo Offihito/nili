@@ -1,0 +1,57 @@
+// nili only: functions are values of a func(...) -> T type and can be called through one
+func double(x: int) -> int {
+    return x * 2;
+}
+
+func square(x: int) -> int {
+    return x * x;
+}
+
+func shout(s: str) {
+    print(s, "!");
+}
+
+func apply(f: func(int) -> int, x: int) -> int {
+    return f(x);
+}
+
+func map_all(items: &Vec[int], f: func(int) -> int) -> Vec[int] {
+    mut out: Vec[int] = Vec.new();
+    for x in items {
+        out.push(f(x));
+    }
+    return out;
+}
+
+struct Button {
+    label: String,
+    on_click: func(str),
+}
+
+func pick(big: bool) -> func(int) -> int {
+    if big {
+        return square;
+    }
+    return double;
+}
+
+func main() {
+    print(apply(double, 5), apply(square, 5));
+    mut f = double;
+    print(f(10));
+    f = square;
+    print(f(10));
+    print(f == square, f == double);
+
+    ops: [func(int) -> int; 2] = [double, square];
+    for op in ops {
+        print(op(3));
+    }
+    items = Vec.from([1, 2, 3]);
+    v = map_all(&items, square);
+    print(v[0], v[1], v[2]);
+
+    b = Button { label: String.from("ok"), on_click: shout };
+    b.on_click("clicked");
+    print(pick(true)(7), pick(false)(7));
+}

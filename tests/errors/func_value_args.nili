@@ -1,0 +1,9 @@
+// nili only: a function value checks its arguments like a call does
+func inc(x: int) -> int {
+    return x + 1;
+}
+
+func main() {
+    f = inc;
+    print(f(1, 2));
+}

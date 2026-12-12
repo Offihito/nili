@@ -1,0 +1,8 @@
+// nili only: a generic function has no single type to be a value of
+func first[T](a: T, b: T) -> T {
+    return a;
+}
+
+func main() {
+    f = first;
+}

@@ -110,6 +110,18 @@ result goes:
 func first[T](items: &Vec[T]) -> T { return items[0]; }
 ```
 
+A function's name is a value of its function type, `func(int, str) -> bool`, or `func(int)` when it gives back
+nothing. Such a value is called like the function, compares with `==`, and goes into variables, fields, arrays
+and arguments. A struct field of a function type is called as `b.on_click(x)` when no method has that name.
+
+```
+func apply(f: func(int) -> int, x: int) -> int { return f(x); }
+print(apply(double, 5));
+```
+
+Generic, extern and builtin functions are not values. A function value has no captured variables, and a
+`String` given for a `str` parameter is not lent to it, since nothing says whether it keeps it.
+
 ## Structs, enums and methods
 
 ```

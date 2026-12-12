@@ -514,7 +514,7 @@ impl Codegen {
                 length = self.l.s.types.infos[self.at(t)].length;
                 return llvm.LLVMArrayType2(self.llvm_type(self.elem(t)), u64(length));
             }
-            if k == type.Kind.Ptr || k == type.Kind.Box || k == type.Kind.Ref {
+            if k == type.Kind.Ptr || k == type.Kind.Box || k == type.Kind.Ref || k == type.Kind.Func {
                 return llvm.LLVMPointerTypeInContext(c, 0);
             }
             if k == type.Kind.Slice {
@@ -1936,6 +1936,27 @@ impl Codegen {
         return true;
     }
 
+    // a call through a function value, its type says the parameters and the result
+    func emit_indirect(mut self, at: ir.Instr) -> bool {
+        ikwid {
+            t = at.a.ty;
+            mut params: Vec[*u8] = Vec.new();
+            for i in 0..self.l.s.types.field_count(t) {
+                params.push(self.llvm_type(self.l.s.types.field_type(t, i)));
+            }
+            ty = llvm.LLVMFunctionType(self.llvm_type(self.elem(t)), params.as_ptr(), u32(len(params)), 0);
+            mut args: Vec[*u8] = Vec.new();
+            for i in 0..at.arg_count {
+                args.push(self.operand(self.l.m.args[at.args + i]));
+            }
+            result = llvm.LLVMBuildCall2(self.builder, ty, self.operand(at.a), args.as_ptr(), u32(len(args)), "");
+            if at.dst.kind == ir.OperandKind.Temp {
+                self.temps[at.dst.index] = result;
+            }
+            return true;
+        }
+    }
+
     func emit_call(mut self, at: ir.Instr) -> bool {
         ikwid {
             bu = self.builder;
@@ -1950,6 +1971,9 @@ impl Codegen {
             }
             if at.is_builtin {
                 return self.emit_print(at);
+            }
+            if at.target < 0 {
+                return self.emit_indirect(at);
             }
 
             // c wants a nul at the end of a str, so it gets a copy that is freed once the call returns
@@ -2066,7 +2090,12 @@ impl Codegen {
             } else if op == ir.Op.Asm {
                 return self.emit_asm(at);
             } else if op == ir.Op.FuncAddr {
-                result = llvm.LLVMBuildPtrToInt(bu, self.funcs[at.target], self.i64_type(), "");
+                // uint(f) is a number, a function value stays a pointer
+                if at.dst.ty == type.UINT {
+                    result = llvm.LLVMBuildPtrToInt(bu, self.funcs[at.target], self.i64_type(), "");
+                } else {
+                    result = self.funcs[at.target];
+                }
             } else if op == ir.Op.Write {
                 store = llvm.LLVMBuildStore(bu, b, a);
                 if self.is_unaligned(at.a) {
