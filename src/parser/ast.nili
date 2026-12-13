@@ -159,6 +159,9 @@ pub struct Variant {
     name: int,
     types: int,
     count: int,
+    // Red = 1: the number's token, -1 when not written, and a minus in front
+    value: int,
+    negative: bool,
 }
 
 // _ or module.Enum.Variant(a, b), the parts not written are -1

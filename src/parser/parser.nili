@@ -833,8 +833,15 @@ impl Parser {
                 }
                 self.expect(token.Kind.RightParen, "expected ')' after variant types")?;
             }
+            // a number for int(e), like c's enums
+            mut value = -1;
+            mut negative = false;
+            if self.eat(token.Kind.Equal) {
+                negative = self.eat(token.Kind.Minus);
+                value = self.expect(token.Kind.Integer, "expected a number after '=' in an enum")?;
+            }
             count = len(types);
-            variants.push(ast.Variant { name: variant, types: self.list(types), count: count });
+            variants.push(ast.Variant { name: variant, types: self.list(types), count: count, value: value, negative: negative });
             if !self.eat(token.Kind.Comma) {
                 break;
             }
@@ -1249,8 +1256,63 @@ impl Parser {
         return Ok(self.add_stmt(ast.Stmt.Expr(e), start));
     }
 
+    // const N = 10; is N = 10;, a variable without mut never changes. the word is only for readers from c
+    func is_word_then(&self, word: str, next: token.Kind) -> bool {
+        return self.check(token.Kind.Identifier) && self.tree.toks[self.pos].text == word && self.next_kind() == next;
+    }
+
+    // do { body } while cond; runs body once before the first test. a hidden flag lets the first round in,
+    // so continue still goes to the test
+    func do_while(mut self, start: int) -> Result[int, Fail] {
+        self.advance();
+        self.expect(token.Kind.LeftBrace, "expected '{' after do")?;
+        body = self.block()?;
+        self.expect(token.Kind.KwWhile, "expected 'while' after the body of do")?;
+        cond = self.expression()?;
+        self.expect(token.Kind.Semicolon, "expected ';' after the condition of do while")?;
+        line = self.tree.toks[start].line;
+        column = self.tree.toks[start].column;
+        mut text = String.from("do.");
+        text.push(to_string(len(self.tree.stmts)));
+        name = self.extra_token(token.Kind.Identifier, text.clone(), line, column);
+        yes = self.extra_token(token.Kind.KwTrue, String.from("true"), line, column);
+        no = self.extra_token(token.Kind.KwFalse, String.from("false"), line, column);
+        flag = self.add_stmt(ast.Stmt.Var(false, true, name, -1, self.add_expr(ast.Expr.Literal(yes), yes), -1), start);
+        first = self.add_expr(ast.Expr.Ident(name), name);
+        test = self.add_expr(ast.Expr.Binary(token.Kind.PipePipe, first, cond), start);
+        target = self.add_expr(ast.Expr.Ident(name), name);
+        clear = self.add_stmt(ast.Stmt.Assign(token.Kind.Equal, target, self.add_expr(ast.Expr.Literal(no), no)), start);
+        mut inner: Vec[int] = Vec.new();
+        inner.push(clear);
+        inner.push(body);
+        looped = self.add_stmt(ast.Stmt.While(test, self.block_of(inner)), start);
+        mut outer: Vec[int] = Vec.new();
+        outer.push(flag);
+        outer.push(looped);
+        return Ok(self.block_of(outer));
+    }
+
     func statement(mut self) -> Result[int, Fail] {
         start = self.pos;
+        if self.is_word_then("do", token.Kind.LeftBrace) {
+            return self.do_while(start);
+        }
+        if self.is_word_then("const", token.Kind.KwMut) {
+            return Err(Fail { at: start, message: "a const never changes, so it cannot be mut" });
+        }
+        if self.is_word_then("const", token.Kind.Identifier) {
+            self.advance();
+            s = self.statement()?;
+            match self.tree.stmts[s] {
+                ast.Stmt.Var(is_pub, is_mut, name, type_at, value, align_tok) => {
+                    if !is_mut && value >= 0 {
+                        return Ok(s);
+                    }
+                }
+                _ => {}
+            }
+            return Err(Fail { at: start, message: "const goes before a name and its value, like const N = 10;" });
+        }
         if self.eat(token.Kind.KwIkwid) {
             if self.eat(token.Kind.LeftBrace) {
                 body = self.block()?;
@@ -1470,9 +1532,6 @@ impl Parser {
     // the whole file, or why it is not a program
     // what is wrong with a token the lexer could not read, said as plainly as it can be
     func bad_message(&self, t: int) -> str {
-        if self.tree.toks[t].text == "~" {
-            return "invalid token '~', nili writes bitwise not as !x";
-        }
         first = self.tree.toks[t].text.slice(0, 1);
         if (first == "\"" || first == "'") && self.tree.toks[t].text.contains("\\x") {
             return "invalid escape, \\x goes from \\x00 to \\x7f, a higher char is written \\u{...}";

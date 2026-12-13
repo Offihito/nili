@@ -1,0 +1,4 @@
+tests/errors/const_mut.nili:3:5: error: a const never changes, so it cannot be mut
+ 3 |     const mut n = 1;
+   |     ^
+exit 1

@@ -1,4 +1,0 @@
-// nili only: ~ is not an operator
-func main() {
-    x = ~5;
-}

@@ -63,6 +63,8 @@ pub struct Info {
     args: Vec[int],
     // enums only, variant i owns field_types from variant_starts[i] on, variant_sizes[i] of them
     variant_names: Vec[String],
+    // what int(e) gives per variant when the enum says, empty for 0, 1, 2 and on
+    variant_values: Vec[int],
     variant_starts: Vec[int],
     variant_sizes: Vec[int],
     // a packed struct has no padding, its fields can sit on any byte
@@ -92,6 +94,7 @@ func info_of(kind: Kind, name: String) -> Info {
         origin: -1,
         args: Vec.new(),
         variant_names: Vec.new(),
+        variant_values: Vec.new(),
         variant_starts: Vec.new(),
         variant_sizes: Vec.new(),
         is_packed: false,

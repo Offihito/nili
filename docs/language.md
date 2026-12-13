@@ -82,6 +82,7 @@ mut count = 0;            // mutable
 limit: uint = 10;         // with a type
 count = count + 1;        // assigns, because count is visible and mut
 count += 1;               // += -= *= /= %= on numbers, &= |= ^= <<= >>= on integers
+const LIMIT = 10;         // the same as LIMIT = 10;, for readers used to c
 ```
 
 A plain `x = value` assigns when a mutable `x` is visible. Otherwise it declares a new immutable `x`. If an
@@ -167,6 +168,13 @@ e = Shape.Empty;
 - `mut self` changes the caller's variable, so that variable has to be `mut`.
 - `self` takes the value, which moves it if it owns memory.
 
+When no variant holds anything, the variants can be given numbers like in C, and `int(e)` gives them.
+A variant without a number is one more than the one before it, and the first one is 0:
+
+```
+enum Color { Red = 1, Green, Blue = 10 }      // int(Color.Green) is 2
+```
+
 Structs and enums can be generic (`struct Pair[A, B]`, `enum Tree[T]`), and so can their impls
 (`impl Pair[A, B]`). Methods can't have type parameters of their own yet.
 
@@ -198,12 +206,12 @@ From loosest to tightest:
 | 8 | `<<` `>>` |
 | 9 | `+` `-` |
 | 10 | `*` `/` `%` |
-| 11 | `-x`, `!x`, `&x`, `&mut x`, `*x` |
+| 11 | `-x`, `!x`, `~x`, `&x`, `&mut x`, `*x` |
 | 12 | calls, `a[i]`, `a[i..j]`, `a.field`, `x?` |
 
 - **Arithmetic.** Both sides must have the same type. Overflow, division by zero and an out of range index
   stop the program (see [Panics](#panics)).
-- **Bits.** `&`, `|`, `^`, `<<` and `>>` work on integers of the same type, and `!x` flips every bit of an
+- **Bits.** `&`, `|`, `^`, `<<` and `>>` work on integers of the same type, and `!x` or `~x` flips every bit of an
   integer. They bind tighter than comparisons, so `flags & MASK == 0` tests the masked bits. `>>` keeps the
   sign of a signed integer. Shifting by the width of the type or more stops the program.
 - **Comparing with `==`.** Works on numbers, `bool`, `char`, text, pointers, enums whose variants hold
@@ -221,6 +229,7 @@ From loosest to tightest:
 ```
 if x > 0 { ... } else if x < 0 { ... } else { ... }
 while running { ... }
+do { ... } while again;          // the body runs once before the first test
 for i in 0..10 { ... }          // 0 to 9, ..= includes the end
 for c in text { ... }           // the chars of a str or String
 for item in items { ... }       // an array, slice, Vec or &Vec, owned items are lent

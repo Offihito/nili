@@ -1,0 +1,4 @@
+// nili only: ~ flips the bits of an integer
+func main() {
+    b = ~true;
+}

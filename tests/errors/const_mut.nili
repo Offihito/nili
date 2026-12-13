@@ -1,0 +1,4 @@
+// nili only: const is for a value that never changes
+func main() {
+    const mut n = 1;
+}

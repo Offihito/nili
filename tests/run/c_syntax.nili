@@ -1,0 +1,21 @@
+// nili only: const, do while and ~, for code coming from c
+const LIMIT = 5;
+pub const NAME: str = "nili";
+
+func main() {
+    const step = 2;
+    mut i = 0;
+    do {
+        i += step;
+        if i == 4 {
+            continue;
+        }
+        print("i", i);
+    } while i < LIMIT;
+    mut n = 100;
+    do {
+        print("once", n);
+    } while n < 10;
+    x: u8 = 0x0f;
+    print(~x, ~0, NAME);
+}

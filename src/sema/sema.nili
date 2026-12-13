@@ -2114,14 +2114,18 @@ impl Sema {
         }
         // ! flips a bool, or every bit of an integer
         if op == token.Kind.Bang {
+            tilde = self.tree.toks[self.tree.expr_at[e]].text == "~";
             mut hint = type.BOOL;
-            if type.is_integer(expected) {
+            if type.is_integer(expected) || tilde {
                 hint = expected;
             }
             if !self.check_expr(scope, operand, hint) {
                 return false;
             }
             t = self.ty(operand);
+            if tilde && !type.is_integer(t) && t != type.UNKNOWN {
+                return self.fail_expr(operand, f1("~ needs an integer, found ", self.tname(t), ""));
+            }
             if t != type.BOOL && !type.is_integer(t) && t != type.UNKNOWN {
                 return self.fail_expr(operand, f1("! needs a bool or an integer, found ", self.tname(t), ""));
             }
@@ -3673,6 +3677,15 @@ impl Sema {
         // an address is a uint, ptr_from turns it back
         if self.kind(from) == type.Kind.Ptr {
             return to == type.UINT;
+        }
+        // int(e) of an enum whose variants hold nothing is its number
+        if self.kind(from) == type.Kind.Enum && self.generic_of(from) == type.Generic.NoGeneric {
+            for size in self.types.infos[self.at(from)].variant_sizes {
+                if size > 0 {
+                    return false;
+                }
+            }
+            return type.is_integer(to);
         }
         from_ok = is_numeric(from) || from == type.BOOL || from == type.CHAR;
         return from_ok && is_numeric(to);
@@ -5470,6 +5483,38 @@ impl Sema {
             names.push(self.text(name));
         }
         self.types.set_variants(t, names, sizes, types);
+
+        // numbers like c: one not written is one more than the one before, the first is 0
+        mut numbered = false;
+        for i in 0..count {
+            numbered = numbered || self.tree.variants[start + i].value >= 0;
+        }
+        if numbered {
+            mut values: Vec[int] = Vec.new();
+            mut next = 0;
+            for i in 0..count {
+                v = self.tree.variants[start + i];
+                if v.count > 0 {
+                    return self.fail_tok(v.name, String.from("only an enum whose variants hold nothing can give them numbers"));
+                }
+                if v.value >= 0 {
+                    match int_value(self.tree.toks[v.value].text) {
+                        Some(n) => {
+                            next = int(n);
+                        }
+                        None => {
+                            return self.fail_tok(v.value, String.from("number too big for an enum value"));
+                        }
+                    }
+                    if v.negative {
+                        next = -next;
+                    }
+                }
+                values.push(next);
+                next += 1;
+            }
+            self.types.infos[self.at(t)].variant_values = values;
+        }
         return true;
     }
 

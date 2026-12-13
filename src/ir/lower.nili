@@ -1454,6 +1454,38 @@ impl Lowerer {
         return self.load(out, type.STRING);
     }
 
+    // the number of a plain enum value: its tag, or the number the enum gave that variant
+    func enum_number(mut self, e: int, value: ir.Operand) -> ir.Operand {
+        t = value.ty;
+        slot = self.hidden_slot(t);
+        self.store(slot, value);
+        tag = self.read_field(slot, t, 0, type.INT);
+        values = self.s.types.infos[self.at(t)].variant_values.clone();
+        if len(values) == 0 {
+            return tag;
+        }
+        mut items: Vec[ir.Operand] = Vec.new();
+        for v in values {
+            items.push(ir.int_operand(type.INT, uint(v)));
+        }
+        table_type = self.s.types.array(type.INT, len(values));
+        mut table = ir.instr(ir.Op.Array);
+        table.dst = self.temp(table_type);
+        self.emit_args(table, &items);
+        table_slot = self.hidden_slot(table_type);
+        self.store(table_slot, table.dst);
+        mut at = self.at_expr(ir.Op.Index, e);
+        at.a = self.emit_addr(table_slot, table_type);
+        at.b = tag;
+        at.dst = self.temp(self.ptr(type.INT));
+        self.emit(at);
+        mut read = ir.instr(ir.Op.Read);
+        read.a = at.dst;
+        read.dst = self.temp(type.INT);
+        self.emit(read);
+        return read.dst;
+    }
+
     // the side that runs stores into a hidden slot, temps never cross blocks
     func lower_choose(mut self, e: int, c: int, a: int, b: int) -> ir.Operand {
         t = self.ty(e);
@@ -1820,6 +1852,9 @@ impl Lowerer {
                 }
                 mut i = self.at_expr(ir.Op.Convert, e);
                 i.a = self.lower_expr(value);
+                if self.kind(i.a.ty) == type.Kind.Enum {
+                    i.a = self.enum_number(e, i.a);
+                }
                 // a conversion to the same type is a no-op
                 if i.a.ty == t {
                     return i.a;

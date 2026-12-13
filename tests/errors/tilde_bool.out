@@ -1,0 +1,4 @@
+tests/errors/tilde_bool.nili:3:10: error: ~ needs an integer, found bool
+ 3 |     b = ~true;
+   |          ^
+exit 1

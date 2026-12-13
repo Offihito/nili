@@ -1,0 +1,4 @@
+tests/errors/enum_value_payload.nili:3:5: error: only an enum whose variants hold nothing can give them numbers
+ 3 |     Circle(int) = 1,
+   |     ^
+exit 1
