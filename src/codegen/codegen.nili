@@ -1347,34 +1347,40 @@ impl Codegen {
             is_signed = llvm.LLVMConstInt(t64, u64(self.is_int_flag(at.b.ty)), 0);
 
             // with room left the item goes straight in, only a full vec calls the runtime to grow
+            // a full one grows to twice its size, at least 4, and the vec's address never leaves the function
             if at.op == ir.Op.VecPush {
+                items_at = llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 0, "");
                 count_at = llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 1, "");
+                cap_at = llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 2, "");
+                items = llvm.LLVMBuildLoad2(bu, p, items_at, "");
                 count = llvm.LLVMBuildLoad2(bu, t64, count_at, "");
-                cap = llvm.LLVMBuildLoad2(bu, t64, llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 2, ""), "");
-                room = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "push.room");
+                cap = llvm.LLVMBuildLoad2(bu, t64, cap_at, "");
+                room = llvm.LLVMGetInsertBlock(bu);
                 grow = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "push.grow");
                 done = llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, "push.done");
-                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_ULT), count, cap, ""), room, grow);
-
-                llvm.LLVMPositionBuilderAtEnd(bu, room);
-                items = llvm.LLVMBuildLoad2(bu, p, llvm.LLVMBuildStructGEP2(bu, self.vec_type, a, 0, ""), "");
-                indices = one(count);
-                fast = llvm.LLVMBuildGEP2(bu, item, items, indices.as_ptr(), 1, "");
-                llvm.LLVMBuildStore(bu, llvm.LLVMBuildAdd(bu, count, llvm.LLVMConstInt(t64, 1, 0), ""), count_at);
-                llvm.LLVMBuildBr(bu, done);
+                llvm.LLVMBuildCondBr(bu, llvm.LLVMBuildICmp(bu, i32(llvm.INT_ULT), count, cap, ""), done, grow);
 
                 llvm.LLVMPositionBuilderAtEnd(bu, grow);
+                small = llvm.LLVMBuildICmp(bu, i32(llvm.INT_ULT), cap, llvm.LLVMConstInt(t64, 4, 0), "");
+                doubled = llvm.LLVMBuildShl(bu, cap, llvm.LLVMConstInt(t64, 1, 0), "");
+                bigger = llvm.LLVMBuildSelect(bu, small, llvm.LLVMConstInt(t64, 4, 0), doubled, "");
                 mut args = three(file, line, column);
-                args.push(a);
+                args.push(items);
+                args.push(bigger);
                 args.push(size);
-                slow = self.call_runtime("nili_vec_push", p, &args);
+                grown = self.call_runtime("nili_vec_grow", p, &args);
+                llvm.LLVMBuildStore(bu, grown, items_at);
+                llvm.LLVMBuildStore(bu, bigger, cap_at);
                 llvm.LLVMBuildBr(bu, done);
 
                 llvm.LLVMPositionBuilderAtEnd(bu, done);
-                slot = llvm.LLVMBuildPhi(bu, p, "");
-                values = two(fast, slow);
+                base = llvm.LLVMBuildPhi(bu, p, "");
+                values = two(items, grown);
                 froms = two(room, grow);
-                llvm.LLVMAddIncoming(slot, values.as_ptr(), froms.as_ptr(), 2);
+                llvm.LLVMAddIncoming(base, values.as_ptr(), froms.as_ptr(), 2);
+                indices = one(count);
+                slot = llvm.LLVMBuildGEP2(bu, item, base, indices.as_ptr(), 1, "");
+                llvm.LLVMBuildStore(bu, llvm.LLVMBuildAdd(bu, count, llvm.LLVMConstInt(t64, 1, 0), ""), count_at);
                 llvm.LLVMBuildStore(bu, b, slot);
                 return self.nothing;
             }
@@ -2635,6 +2641,36 @@ impl Codegen {
         return true;
     }
 
+    // the c runtime never throws and never keeps a pointer it is given, so a Vec or String whose address goes
+    // to it can stay in registers around the call. nili_set_args keeps argv, the one that does.
+    // the panics are cold so the checks that lead to them are laid out off the hot path
+    func runtime_attributes(mut self) {
+        ikwid {
+            nounwind = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("nounwind", 8), 0);
+            captures = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("captures", 8), 0);
+            cold = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("cold", 4), 0);
+            mut f = llvm.LLVMGetFirstFunction(self.module);
+            while !is_null(f) {
+                mut length: Vec[u64] = Vec.new();
+                length.push(0);
+                name = from_c(llvm.LLVMGetValueName2(f, length.as_ptr()));
+                if llvm.LLVMIsDeclaration(f) != 0 && len(name) >= 5 && name.slice(0, 5) == "nili_" &&
+                   name != "nili_set_args" {
+                    llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, nounwind);
+                    if len(name) >= 10 && name.slice(0, 10) == "nili_panic" {
+                        llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, cold);
+                    }
+                    for i in 0..int(llvm.LLVMCountParams(f)) {
+                        if llvm.LLVMGetTypeKind(llvm.LLVMTypeOf(llvm.LLVMGetParam(f, u32(i)))) == llvm.POINTER_TYPE_KIND {
+                            llvm.LLVMAddAttributeAtIndex(f, u32(i + 1), captures);
+                        }
+                    }
+                }
+                f = llvm.LLVMGetNextFunction(f);
+            }
+        }
+    }
+
     // a kernel runs with no os under it. interrupts may land on the stack below the stack pointer,
     // so there is no red zone
     func bare_functions(mut self) {
@@ -2727,6 +2763,7 @@ impl Codegen {
             llvm_failed = false;
             llvm.LLVMContextSetDiagnosticHandler(self.context, ptr_from(uint(nili_on_diagnostic)), self.nothing);
             mut ok = self.check_all_asm(machine, &triple);
+            self.runtime_attributes();
 
             if ok {
                 options = llvm.LLVMCreatePassBuilderOptions();

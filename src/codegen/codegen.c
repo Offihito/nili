@@ -911,31 +911,37 @@ static bool emit_vec(Codegen *gen, const IrInstr *instr, LLVMValueRef a, LLVMVal
 
     switch (instr->op) {
         // with room left the item goes straight in, only a full vec calls the runtime to grow
+        // a full one grows to twice its size, at least 4, and the vec's address never leaves the function
         case IR_VEC_PUSH: {
+            LLVMValueRef items_at = LLVMBuildStructGEP2(builder, gen->vec_type, a, 0, "");
             LLVMValueRef count_at = LLVMBuildStructGEP2(builder, gen->vec_type, a, 1, "");
+            LLVMValueRef cap_at = LLVMBuildStructGEP2(builder, gen->vec_type, a, 2, "");
+            LLVMValueRef items = LLVMBuildLoad2(builder, ptr, items_at, "");
             LLVMValueRef count = LLVMBuildLoad2(builder, i64, count_at, "");
-            LLVMValueRef cap = LLVMBuildLoad2(builder, i64, LLVMBuildStructGEP2(builder, gen->vec_type, a, 2, ""), "");
-            LLVMBasicBlockRef room = LLVMAppendBasicBlockInContext(gen->context, gen->func, "push.room");
+            LLVMValueRef cap = LLVMBuildLoad2(builder, i64, cap_at, "");
+            LLVMBasicBlockRef room = LLVMGetInsertBlock(builder);
             LLVMBasicBlockRef grow = LLVMAppendBasicBlockInContext(gen->context, gen->func, "push.grow");
             LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(gen->context, gen->func, "push.done");
-            LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntULT, count, cap, ""), room, grow);
-
-            LLVMPositionBuilderAtEnd(builder, room);
-            LLVMValueRef items = LLVMBuildLoad2(builder, ptr, LLVMBuildStructGEP2(builder, gen->vec_type, a, 0, ""), "");
-            LLVMValueRef fast = LLVMBuildGEP2(builder, item, items, &count, 1, "");
-            LLVMBuildStore(builder, LLVMBuildAdd(builder, count, LLVMConstInt(i64, 1, false), ""), count_at);
-            LLVMBuildBr(builder, done);
+            LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntULT, count, cap, ""), done, grow);
 
             LLVMPositionBuilderAtEnd(builder, grow);
-            LLVMValueRef args[] = {file, line, column, a, size};
-            LLVMValueRef slow = call_runtime(gen, "nili_vec_push", ptr, args, 5);
+            LLVMValueRef four = LLVMConstInt(i64, 4, false);
+            LLVMValueRef small = LLVMBuildICmp(builder, LLVMIntULT, cap, four, "");
+            LLVMValueRef doubled = LLVMBuildShl(builder, cap, LLVMConstInt(i64, 1, false), "");
+            LLVMValueRef bigger = LLVMBuildSelect(builder, small, four, doubled, "");
+            LLVMValueRef args[] = {file, line, column, items, bigger, size};
+            LLVMValueRef grown = call_runtime(gen, "nili_vec_grow", ptr, args, 6);
+            LLVMBuildStore(builder, grown, items_at);
+            LLVMBuildStore(builder, bigger, cap_at);
             LLVMBuildBr(builder, done);
 
             LLVMPositionBuilderAtEnd(builder, done);
-            LLVMValueRef slot = LLVMBuildPhi(builder, ptr, "");
-            LLVMValueRef values[] = {fast, slow};
+            LLVMValueRef base = LLVMBuildPhi(builder, ptr, "");
+            LLVMValueRef values[] = {items, grown};
             LLVMBasicBlockRef froms[] = {room, grow};
-            LLVMAddIncoming(slot, values, froms, 2);
+            LLVMAddIncoming(base, values, froms, 2);
+            LLVMValueRef slot = LLVMBuildGEP2(builder, item, base, &count, 1, "");
+            LLVMBuildStore(builder, LLVMBuildAdd(builder, count, LLVMConstInt(i64, 1, false), ""), count_at);
             LLVMBuildStore(builder, b, slot);
             return true;
         }
@@ -1543,6 +1549,28 @@ static bool check_asm_alone(Codegen *gen, LLVMTargetMachineRef machine, const ch
     LLVMDisposeBuilder(builder);
     LLVMDisposeModule(module);
     return ok;
+}
+
+// the c runtime never throws and never keeps a pointer it is given, so a Vec or String whose address goes
+// to it can stay in registers around the call. nili_set_args keeps argv, the one that does.
+// the panics are cold so the checks that lead to them are laid out off the hot path
+static void runtime_attributes(Codegen *gen) {
+    LLVMAttributeRef nounwind = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("nounwind", 8), 0);
+    LLVMAttributeRef captures = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("captures", 8), 0);
+    LLVMAttributeRef cold = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("cold", 4), 0);
+    for (LLVMValueRef f = LLVMGetFirstFunction(gen->module); f; f = LLVMGetNextFunction(f)) {
+        size_t length;
+        const char *name = LLVMGetValueName2(f, &length);
+        if (!LLVMIsDeclaration(f) || length < 5 || strncmp(name, "nili_", 5) != 0 || strcmp(name, "nili_set_args") == 0)
+            continue;
+        LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, nounwind);
+        if (length >= 10 && strncmp(name, "nili_panic", 10) == 0)
+            LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, cold);
+        unsigned count = LLVMCountParams(f);
+        for (unsigned i = 0; i < count; i++)
+            if (LLVMGetTypeKind(LLVMTypeOf(LLVMGetParam(f, i))) == LLVMPointerTypeKind)
+                LLVMAddAttributeAtIndex(f, i + 1, captures);
+    }
 }
 
 static bool check_all_asm(Codegen *gen, LLVMTargetMachineRef machine, const char *triple) {
@@ -2295,6 +2323,7 @@ bool codegen_object(const IrModule *module, const char *path, bool freestanding,
         LLVMDisposeTargetData(layout);
         LLVMContextSetDiagnosticHandler(gen.context, on_diagnostic, &gen);
         ok = check_all_asm(&gen, machine, triple);
+        runtime_attributes(&gen);
 
         LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
         LLVMErrorRef pass_error = !ok ? NULL : LLVMRunPasses(gen.module, "default<O2>", machine, options);

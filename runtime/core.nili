@@ -332,6 +332,24 @@ ikwid func vec_reserve(file: *u8, line: u32, column: u32, v: *Text, size: int, e
     v.cap.write(cap);
 }
 
+// the items of a full vec moved to room for cap of them, see runtime.c
+extern func nili_vec_grow(file: *u8, line: u32, column: u32, items: *u8, cap: int, size: int) -> *u8 {
+    ikwid {
+        if cap <= 0 || (size > 0 && cap > 9223372036854775807 / size) {
+            out_of_memory(file, line, column);
+        }
+        mut bytes = uint(cap * size);
+        if bytes == 0 {
+            bytes = 1;
+        }
+        grown = realloc(items, bytes);
+        if is_null(grown) {
+            out_of_memory(file, line, column);
+        }
+        return grown;
+    }
+}
+
 // makes room at the end and returns where the new item goes
 extern func nili_vec_push(file: *u8, line: u32, column: u32, v: *Text, size: int) -> *u8 {
     ikwid {

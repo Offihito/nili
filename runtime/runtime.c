@@ -601,6 +601,18 @@ static void vec_reserve(const char *file, uint32_t line, uint32_t column, NiliVe
     v->cap = cap;
 }
 
+// the items of a full vec moved to room for cap of them. push passes what the vec holds instead of where it
+// is, so a vec in a local stays in registers and only this call is out of line
+char *nili_vec_grow(const char *file, uint32_t line, uint32_t column, char *ptr, int64_t cap, int64_t size) {
+    if (cap <= 0 || (size > 0 && cap > INT64_MAX / size))
+        out_of_memory(file, line, column);
+    size_t bytes = (size_t)(cap * size);
+    char *grown = realloc(ptr, bytes > 0 ? bytes : 1);
+    if (!grown)
+        out_of_memory(file, line, column);
+    return grown;
+}
+
 // makes room at the end and returns where the new item goes
 char *nili_vec_push(const char *file, uint32_t line, uint32_t column, NiliVec *v, int64_t size) {
     vec_reserve(file, line, column, v, size, 1);
