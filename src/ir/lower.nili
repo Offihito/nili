@@ -1024,6 +1024,9 @@ impl Lowerer {
         if helper == sema.Helper.Indirect {
             return self.lower_indirect(e, callee, count);
         }
+        if helper == sema.Helper.Closure {
+            return self.lower_closure_call(e, callee, count);
+        }
         if helper == sema.Helper.Vec {
             return self.lower_vec(e);
         }
@@ -1460,6 +1463,129 @@ impl Lowerer {
         return self.load(out, type.STRING);
     }
 
+    // a &func is the address of words on the stack: the function, 1 when it takes the words as its last
+    // argument, then the address of each variable a closure uses
+    func closure_object(mut self, e: int, fn_word: ir.Operand, takes_env: int, places: &Vec[int]) -> ir.Operand {
+        n = 2 + len(places);
+        words_type = self.s.types.array(type.UINT, n);
+        slot = self.hidden_slot(words_type);
+        mut base = self.emit_addr(slot, words_type);
+        base.ty = self.ptr(type.UINT);
+        self.put_word(base, 0, fn_word);
+        self.put_word(base, 1, ir.int_operand(type.UINT, uint(takes_env)));
+        for k in 0..len(places) {
+            mut at = self.lower_place(places[k]);
+            at.ty = self.ptr(type.U8);
+            word = self.temp(type.UINT);
+            mut convert = ir.instr(ir.Op.Convert);
+            convert.a = at;
+            convert.dst = word;
+            self.emit(convert);
+            self.put_word(base, k + 2, word);
+        }
+        mut out = base;
+        out.ty = self.ty(e);
+        return out;
+    }
+
+    func word_at(mut self, base: ir.Operand, k: int) -> ir.Operand {
+        mut at = ir.instr(ir.Op.PtrOffset);
+        at.a = base;
+        at.b = ir.int_operand(type.INT, uint(k));
+        at.dst = self.temp(self.ptr(type.UINT));
+        self.emit(at);
+        return at.dst;
+    }
+
+    func put_word(mut self, base: ir.Operand, k: int, value: ir.Operand) {
+        mut write = ir.instr(ir.Op.Write);
+        write.a = self.word_at(base, k);
+        write.b = value;
+        self.emit(write);
+    }
+
+    func read_word(mut self, base: ir.Operand, k: int) -> ir.Operand {
+        mut read = ir.instr(ir.Op.Read);
+        read.a = self.word_at(base, k);
+        read.dst = self.temp(type.UINT);
+        self.emit(read);
+        return read.dst;
+    }
+
+    // f(args) through a &func: a plain function is called as it is, a closure also gets its words
+    func lower_closure_call(mut self, e: int, callee: int, count: int) -> ir.Operand {
+        mut inner = callee;
+        match self.s.tree.exprs[callee] {
+            ast.Expr.Deref(operand) => {
+                inner = operand;
+            }
+            _ => {}
+        }
+        mut words = self.lower_expr(inner);
+        words.ty = self.ptr(type.UINT);
+        fn_word = self.read_word(words, 0);
+        takes_env = self.read_word(words, 1);
+        mut args: Vec[ir.Operand] = Vec.new();
+        for i in 0..count {
+            args.push(self.lower_expr(self.call_arg(e, i)));
+        }
+        plain = self.ty(callee);
+        mut params: Vec[int] = Vec.new();
+        for i in 0..self.s.types.field_count(plain) {
+            params.push(self.s.types.field_type(plain, i));
+        }
+        params.push(self.ptr(type.UINT));
+        with_env = self.s.types.func_type(&params, self.ty(e));
+
+        returns = self.ty(e) != type.VOID;
+        mut result = ir.SlotRef { is_global: false, index: 0 };
+        if returns {
+            result = self.hidden_slot(self.ty(e));
+        }
+        env_block = self.new_block();
+        plain_block = self.new_block();
+        done = self.new_block();
+        flag = self.temp(type.BOOL);
+        self.op2(ir.Op.Ne, flag, takes_env, ir.int_operand(type.UINT, 0));
+        self.br(flag, env_block, plain_block);
+        for round in 0..2 {
+            mut fn_type = plain;
+            if round == 0 {
+                self.block = env_block;
+                fn_type = with_env;
+            } else {
+                self.block = plain_block;
+            }
+            mut convert = ir.instr(ir.Op.Convert);
+            convert.a = fn_word;
+            convert.dst = self.temp(self.ptr(type.U8));
+            self.emit(convert);
+            mut fn_value = convert.dst;
+            fn_value.ty = fn_type;
+            mut call = self.at_expr(ir.Op.Call, e);
+            call.target = -1;
+            call.a = fn_value;
+            if returns {
+                call.dst = self.temp(self.ty(e));
+            }
+            got = call.dst;
+            mut these = args.clone();
+            if round == 0 {
+                these.push(words);
+            }
+            self.emit_args(call, &these);
+            if returns {
+                self.store(result, got);
+            }
+            self.jmp(done);
+        }
+        self.block = done;
+        if returns {
+            return self.load(result, self.ty(e));
+        }
+        return ir.none();
+    }
+
     // where a value is, read through a reference
     func value_address(mut self, e: int) -> ir.Operand {
         if self.kind(self.ty(e)) == type.Kind.Ref {
@@ -1884,6 +2010,19 @@ impl Lowerer {
                 args.push(self.value_address(value));
                 return self.trait_call(e, &args, value, -1);
             }
+            ast.Expr.Lambda(decl) => {
+                mut addr = ir.instr(ir.Op.FuncAddr);
+                addr.target = self.ids[decl];
+                if self.kind(t) == type.Kind.Func {
+                    addr.dst = self.temp(t);
+                    self.emit(addr);
+                    return addr.dst;
+                }
+                addr.dst = self.temp(type.UINT);
+                self.emit(addr);
+                places = self.s.lambdas[self.s.notes[e].lambda].places.clone();
+                return self.closure_object(e, addr.dst, 1, &places);
+            }
             ast.Expr.SizeOf(name, ty) => {
                 mut i = ir.instr(ir.Op.AlignOf);
                 if self.named(name, "size_of") {
@@ -1930,6 +2069,18 @@ impl Lowerer {
             }
             // a reference is the address of its place
             ast.Expr.Ref(is_mut, operand) => {
+                // a plain function lent as a &func goes in an object a closure call can read
+                if !is_mut && self.kind(self.ty(operand)) == type.Kind.Func {
+                    mut f = self.lower_expr(operand);
+                    f.ty = self.ptr(type.U8);
+                    word = self.temp(type.UINT);
+                    mut convert = ir.instr(ir.Op.Convert);
+                    convert.a = f;
+                    convert.dst = word;
+                    self.emit(convert);
+                    none: Vec[int] = Vec.new();
+                    return self.closure_object(e, word, 0, &none);
+                }
                 if !self.is_place(operand) {
                     return self.keep_fresh(operand);
                 }
@@ -2543,6 +2694,24 @@ impl Lowerer {
             has_self = 1;
         }
         count = self.s.tree.funcs[f].param_count;
+        // a closure reaches what it uses through its last argument, params declared after them hide them
+        l = self.lambda_of(s);
+        if l >= 0 && self.s.lambdas[l].closure {
+            mut env = ir.operand(ir.OperandKind.Param, self.m.funcs[self.cur].params[count]);
+            env.index = count;
+            for k in 0..len(self.s.lambdas[l].syms) {
+                sym = self.s.lambdas[l].syms[k];
+                t = self.ptr(self.s.symbols[sym].ty);
+                word = self.read_word(env, k + 2);
+                mut convert = ir.instr(ir.Op.Convert);
+                convert.a = word;
+                convert.dst = self.temp(t);
+                self.emit(convert);
+                slot = self.declare_slot(self.s.symbols[sym].name, t);
+                self.store(slot, convert.dst);
+                self.bindings[len(self.bindings) - 1].is_ref = true;
+            }
+        }
         for i in 0..count + has_self {
             mut arg = ir.operand(ir.OperandKind.Param, self.m.funcs[self.cur].params[i]);
             arg.index = i;
@@ -2601,6 +2770,10 @@ impl Lowerer {
         }
         for i in 0..self.s.symbols[sym].param_count {
             params.push(self.s.pool[self.s.symbols[sym].params + i]);
+        }
+        l = self.lambda_of(s);
+        if l >= 0 && self.s.lambdas[l].closure {
+            params.push(self.ptr(type.UINT));
         }
 
         self.ids[s] = len(self.m.funcs);
@@ -2672,6 +2845,16 @@ impl Lowerer {
         }
     }
 
+    // the func value written as this func statement, -1 for any other function
+    func lambda_of(&self, s: int) -> int {
+        for i in 0..len(self.s.lambdas) {
+            if self.s.lambdas[i].decl == s {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     func impl_count(&self, s: int) -> int {
         match self.s.tree.stmts[s] {
             ast.Stmt.Impl(name, tp, tp_count, start, count) => {
@@ -2707,6 +2890,9 @@ impl Lowerer {
             if decl >= 0 {
                 self.declare_func(decl, self.s.stmt_module[self.s.instances[i].origin]);
             }
+        }
+        for i in 0..len(self.s.lambdas) {
+            self.declare_func(self.s.lambdas[i].decl, 0);
         }
 
         for i in 0..len(self.s.prog) {
@@ -2746,6 +2932,10 @@ impl Lowerer {
                 self.file = self.s.stmt_module[self.s.instances[i].origin];
                 self.lower_func(decl);
             }
+        }
+        for i in 0..len(self.s.lambdas) {
+            self.file = self.s.lambdas[i].module;
+            self.lower_func(self.s.lambdas[i].decl);
         }
 
         if self.has_init {

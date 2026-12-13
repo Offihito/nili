@@ -37,6 +37,8 @@ pub enum Expr {
     Spec(int, int),
     // a value shown through its type's show method, sema puts it around what print and f strings show
     Show(int),
+    // func(x: int) -> int { ... } as a value: its func statement
+    Lambda(int),
 }
 
 // what comes after : between the braces of an f string, [<>^][0][width][.precision][x X b o]
@@ -422,6 +424,9 @@ impl Printer {
             }
             Expr.Show(value) => {
                 self.expr(t, value, depth);
+            }
+            Expr.Lambda(decl) => {
+                self.stmt(t, decl, depth);
             }
             Expr.Spec(value, spec) => {
                 self.out.push("spec ");

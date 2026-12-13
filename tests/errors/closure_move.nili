@@ -1,0 +1,7 @@
+// nili only: a closure cannot move what it uses away
+func each(n: int, f: &func(int)) { f(n); }
+func take(s: String) {}
+func main() {
+    s = String.from("a");
+    each(1, func(i: int) { take(s); });
+}

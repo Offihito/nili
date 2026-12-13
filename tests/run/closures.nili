@@ -1,0 +1,53 @@
+// nili only: closures use the variables around them and are lent as &func, plain functions go there too
+func apply(xs: &Vec[int], f: &func(int) -> int) -> Vec[int] {
+    mut out: Vec[int] = Vec.new();
+    for x in xs {
+        out.push(f(x));
+    }
+    return out;
+}
+
+func each(n: int, f: &func(int)) {
+    for i in 0..n {
+        f(i);
+    }
+}
+
+func double(x: int) -> int {
+    return x * 2;
+}
+
+func count_if[T](xs: []T, keep: &func(&T) -> bool) -> int {
+    mut n = 0;
+    for i in 0..len(xs) {
+        if keep(&xs[i]) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+func above[T: Ord](xs: []T, limit: T) -> int {
+    return count_if(xs, func(x: &T) -> bool { return x > limit; });
+}
+
+func main() {
+    v = Vec.from([1, 2, 3]);
+    k = 10;
+    print(apply(&v, func(x: int) -> int { return x + k; })[2]);
+    print(apply(&v, double)[2]);
+    mut total = 0;
+    each(5, func(i: int) { total += i; });
+    print(total);
+    name = String.from("nili");
+    each(2, func(i: int) { print(name, i); });
+    print(name);
+    plain = func(x: int) -> int { return x - 1; };
+    print(plain(5), apply(&v, plain)[0], apply(&v, &plain)[1]);
+    print(above([3, 8, 1, 9], 2), above([String.from("a"), String.from("c")], String.from("b")));
+    mut seen = 0;
+    each(3, func(i: int) {
+        each(2, func(j: int) { seen += i * j; });
+    });
+    print(seen);
+}

@@ -1,0 +1,5 @@
+tests/errors/closure_move.nili:6:33: error: cannot move 's' out from around a func value
+ 6 |     each(1, func(i: int) { take(s); });
+   |                                 ^
+   = help: a func value can read and change the variables around it, what it keeps comes in as a parameter
+exit 1

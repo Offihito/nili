@@ -170,6 +170,8 @@ pub struct Note {
     to_slice: bool,
     // a call whose rest arguments were already put in one array
     packed: bool,
+    // a func value written here, its index in lambdas
+    lambda: int,
 }
 
 pub enum Helper {
@@ -182,6 +184,8 @@ pub enum Helper {
     Ptr,
     // a call through a value of a function type
     Indirect,
+    // a call through a &func, which may carry the variables a closure uses
+    Closure,
 }
 
 // func(...) { } values get names like func.12, a dot no written name has
@@ -192,7 +196,7 @@ func is_anonymous(name: &String) -> bool {
 func note() -> Note {
     return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
                   lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0, to_slice: false,
-                  packed: false };
+                  packed: false, lambda: -1 };
 }
 
 // the moved flags of every visible variable, so branches can be checked from the same start
@@ -205,6 +209,20 @@ struct Use {
     root: int,
     kind: int,
     at: int,
+}
+
+// a func value written in a function body. syms are the variables from around it that it uses, places are
+// idents for them that lowering takes the address of where the value is made
+pub struct Lambda {
+    decl: int,
+    sym: int,
+    // goes where a &func is wanted, so it gets the address of what it uses
+    closure: bool,
+    // symbols from here on are its own
+    mark: int,
+    module: int,
+    syms: Vec[int],
+    places: Vec[int],
 }
 
 pub struct Sema {
@@ -238,6 +256,9 @@ pub struct Sema {
     pool: Vec[int],
     instances: Vec[Instance],
     impls: Vec[GenericImpl],
+    lambdas: Vec[Lambda],
+    // the func values being checked, innermost last
+    lambda_stack: Vec[int],
     // the type symbol each impl Trait for Type is for, in the order of tree.trait_impls
     trait_owners: Vec[int],
     lends: Vec[Lend],
@@ -279,6 +300,8 @@ pub func new(tree: ast.Tree) -> Sema {
         pool: Vec.new(),
         instances: Vec.new(),
         impls: Vec.new(),
+        lambdas: Vec.new(),
+        lambda_stack: Vec.new(),
         trait_owners: Vec.new(),
         lends: Vec.new(),
         type_count: 0,
@@ -853,7 +876,11 @@ impl Sema {
         if self.notes[e].module_tok >= 0 {
             return self.lookup_in(self.notes[e].module_tok, name);
         }
-        return self.lookup(scope, name);
+        found = self.lookup(scope, name);
+        if found >= 0 {
+            self.capture(found, e);
+        }
+        return found;
     }
 
     // module.name becomes an ident that remembers the module, then everything else treats it like a plain name.
@@ -1450,6 +1477,10 @@ impl Sema {
                 return self.unify(inner, self.elem(actual), params, count, args, at);
             }
             ast.Type.Ref(is_mut, inner) => {
+                // a plain func value goes where a &func is wanted, lent as one
+                if compound && !is_mut && self.kind(actual) == type.Kind.Func {
+                    return self.unify(inner, actual, params, count, args, at);
+                }
                 if !compound || self.kind(actual) != type.Kind.Ref {
                     return true;
                 }
@@ -1668,6 +1699,15 @@ impl Sema {
             }
             ast.Expr.Show(value) => {
                 copy = ast.Expr.Show(self.clone_expr(value));
+            }
+            ast.Expr.Lambda(decl) => {
+                d = self.clone_stmt(decl);
+                f = self.func_of(d);
+                mut text = String.from("func.");
+                text.push(to_string(f));
+                self.tree.funcs[f].name = self.add_tok(token.Kind.Identifier, text, self.tok_line(self.tree.funcs[f].name),
+                                                       self.tok_column(self.tree.funcs[f].name));
+                copy = ast.Expr.Lambda(d);
             }
             ast.Expr.Array(start, count) => {
                 copy = ast.Expr.Array(self.clone_list(start, count, true), count);
@@ -2275,7 +2315,117 @@ impl Sema {
         }
         self.notes[e].ty = self.elem(t);
         self.notes[e].helper = Helper.Indirect;
+        // through a &func: a closure, or a plain function lent like one
+        match self.tree.exprs[callee] {
+            ast.Expr.Deref(inner) => {
+                rt = self.ty(inner);
+                if self.kind(rt) == type.Kind.Ref && !self.types.infos[self.at(rt)].mutable {
+                    self.notes[e].helper = Helper.Closure;
+                }
+            }
+            _ => {}
+        }
         return true;
+    }
+
+    // a plain func value where a &func is wanted is lent as one, the same as writing &f
+    func lend_func(mut self, value: int, expected: int) -> bool {
+        t = self.ty(value);
+        if self.kind(t) != type.Kind.Func || self.kind(expected) != type.Kind.Ref || self.elem(expected) != t ||
+           self.types.infos[self.at(expected)].mutable {
+            return false;
+        }
+        moved = self.add_expr(self.tree.exprs[value], self.tree.expr_at[value]);
+        self.notes[moved] = self.notes[value];
+        self.tree.exprs[value] = ast.Expr.Ref(false, moved);
+        self.notes[value] = note();
+        self.notes[value].ty = expected;
+        return true;
+    }
+
+    // func(...) { ... } as a value. its body is checked here, so it sees the variables and type parameters
+    // around it. one that uses those variables borrows them, so like a reference it only goes into a call,
+    // where a &func is wanted
+    func check_lambda(mut self, scope: int, e: int, decl: int, expected: int) -> bool {
+        if self.notes[e].lambda >= 0 {
+            return true;
+        }
+        sym = self.declare_signature(scope, decl);
+        if sym < 0 {
+            return false;
+        }
+        mut params: Vec[int] = Vec.new();
+        for i in 0..self.symbols[sym].param_count {
+            params.push(self.pool[self.symbols[sym].params + i]);
+        }
+        plain = self.types.func_type(&params, self.symbols[sym].return_type);
+        closure = self.kind(expected) == type.Kind.Ref && self.kind(self.elem(expected)) == type.Kind.Func &&
+                  !self.types.infos[self.at(expected)].mutable;
+        index = len(self.lambdas);
+        self.lambdas.push(Lambda { decl: decl, sym: sym, closure: closure, mark: len(self.symbols), module: self.module,
+                                   syms: Vec.new(), places: Vec.new() });
+        self.notes[e].lambda = index;
+        self.lambda_stack.push(index);
+        loops = self.loop_depth;
+        defers = self.defer_depth;
+        self.loop_depth = 0;
+        self.defer_depth = 0;
+        ok = self.check_func_body(scope, decl, sym);
+        self.loop_depth = loops;
+        self.defer_depth = defers;
+        self.lambda_stack.pop();
+        if !ok {
+            return false;
+        }
+        // one that uses what is around it with nothing to say what is wanted, like a generic parameter not
+        // inferred yet, is a closure. kept in a variable, the rule for references says why it can't be
+        if !closure && expected == type.UNKNOWN && len(self.lambdas[index].syms) > 0 {
+            self.lambdas[index].closure = true;
+            self.notes[e].ty = self.types.ref(plain, false);
+            self.notes[e].target = decl;
+            return true;
+        }
+        if closure {
+            if self.elem(expected) != plain {
+                return self.fail_expr(e, f2("expected ", self.tname(expected), ", found &", self.tname(plain), ""));
+            }
+            self.notes[e].ty = expected;
+        } else {
+            if len(self.lambdas[index].syms) > 0 {
+                name = self.symbols[self.lambdas[index].syms[0]].name;
+                self.fail_expr(e, f1("this func uses '", self.text(name), "' from around it, so it can only be lent"));
+                return self.help(String.from("pass it straight to a parameter of type &func(...), or give it what it needs as parameters"));
+            }
+            self.notes[e].ty = plain;
+        }
+        self.notes[e].target = decl;
+        return true;
+    }
+
+    // a local from outside the func values being checked is captured by each of them on the way out
+    func capture(mut self, sym: int, e: int) {
+        s = self.symbols[sym];
+        if len(self.lambda_stack) == 0 || s.is_global || s.is_type || s.ty == type.FUNC {
+            return;
+        }
+        mut i = len(self.lambda_stack);
+        while i > 0 {
+            l = self.lambda_stack[i - 1];
+            if sym >= self.lambdas[l].mark {
+                return;
+            }
+            mut seen = false;
+            for k in 0..len(self.lambdas[l].syms) {
+                seen = seen || self.lambdas[l].syms[k] == sym;
+            }
+            if !seen {
+                place = self.add_expr(ast.Expr.Ident(s.name), self.tree.expr_at[e]);
+                self.notes[place].ty = s.ty;
+                self.lambdas[l].syms.push(sym);
+                self.lambdas[l].places.push(place);
+            }
+            i -= 1;
+        }
     }
 
     // == works on what holds only such values all the way down: structs and arrays compare item by item.
@@ -3171,6 +3321,18 @@ impl Sema {
         args = self.call_args(e);
         for i in 0..len(args) {
             uses.push(self.use_of(scope, args[i], false, false));
+            // a closure borrows what it uses for the whole call
+            l = self.notes[args[i]].lambda;
+            if l >= 0 && self.lambdas[l].closure {
+                for k in 0..len(self.lambdas[l].syms) {
+                    sym = self.lambdas[l].syms[k];
+                    mut kind = USE_SHARED;
+                    if self.symbols[sym].is_mutable {
+                        kind = USE_MUT;
+                    }
+                    uses.push(Use { root: sym, kind: kind, at: args[i] });
+                }
+            }
         }
         for i in 0..len(uses) {
             for j in i + 1..len(uses) {
@@ -3198,6 +3360,9 @@ impl Sema {
 
     // the values were checked before their types were known, so moving them out happens here
     func expect_checked(mut self, scope: int, value: int, expected: int) -> bool {
+        if self.lend_func(value, expected) {
+            return true;
+        }
         t = self.ty(value);
         if t != expected && t != type.UNKNOWN {
             return self.fail_expr(value, f2("expected ", self.tname(expected), ", found ", self.tname(t), ""));
@@ -4106,10 +4271,6 @@ impl Sema {
             self.notes[e].ty = expected;
             return true;
         }
-        if sym < 0 && self.in_anonymous {
-            self.fail_tok(name, f1("undefined name '", self.text(name), "'"));
-            return self.help(String.from("a func value only sees globals and functions, not the variables around it, pass them in as parameters"));
-        }
         if sym < 0 {
             self.fail_tok(name, f1("undefined name '", self.text(name), "'"));
             return self.suggest_name(scope, name);
@@ -4197,6 +4358,9 @@ impl Sema {
             ast.Expr.Show(value) => {
                 return self.check_show(scope, e, value);
             }
+            ast.Expr.Lambda(decl) => {
+                return self.check_lambda(scope, e, decl, expected);
+            }
             ast.Expr.SizeOf(name, ty) => {
                 measured = self.resolve_type(scope, ty);
                 if measured == FAIL {
@@ -4249,6 +4413,10 @@ impl Sema {
         }
         if !self.not_looped(sym, name) {
             return false;
+        }
+        if len(self.lambda_stack) > 0 && sym < self.lambdas[self.lambda_stack[len(self.lambda_stack) - 1]].mark {
+            self.fail_tok(name, f1("cannot move '", self.text(name), "' out from around a func value"));
+            return self.help(String.from("a func value can read and change the variables around it, what it keeps comes in as a parameter"));
         }
         if self.symbols[sym].lent {
             self.fail_tok(name, f1("cannot move out of '", self.text(name), "', it belongs to the caller"));
@@ -4360,6 +4528,12 @@ impl Sema {
         }
         self.fail_expr(value, f1("references can only be passed to functions, cannot keep ",
                                         self.tname(self.ty(value)), ""));
+        l = self.notes[value].lambda;
+        if l >= 0 && len(self.lambdas[l].syms) > 0 {
+            name = self.symbols[self.lambdas[l].syms[0]].name;
+            return self.help(f1("this func uses '", self.text(name),
+                                "' from around it, so it is lent like a reference. pass it straight to a &func parameter"));
+        }
         return self.help(String.from("a reference only lives for the call it is passed to, keep the value itself or where to find it"));
     }
 
@@ -4490,6 +4664,9 @@ impl Sema {
     func check_value(mut self, scope: int, value: int, expected: int) -> bool {
         if !self.check_expr(scope, value, expected) {
             return false;
+        }
+        if self.lend_func(value, expected) {
+            return true;
         }
         t = self.ty(value);
         if t != expected && t != type.UNKNOWN && expected != type.UNKNOWN {

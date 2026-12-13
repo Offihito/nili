@@ -1,0 +1,5 @@
+tests/errors/closure_borrow.nili:5:17: error: cannot borrow 'v' as mutable more than once in a call
+ 5 |     run(&mut v, func(i: int) { print(len(v)); });
+   |                 ^
+   = help: one call can change 'v' or look at it, not both, copy what it reads into a variable first
+exit 1

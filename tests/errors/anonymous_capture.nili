@@ -1,4 +1,4 @@
-// nili only: a func value cannot see the variables around it
+// nili only: a func value that uses the variables around it is lent, it cannot be kept
 func main() {
     n = 5;
     f = func() -> int { return n; };

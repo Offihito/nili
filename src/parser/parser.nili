@@ -1557,9 +1557,7 @@ impl Parser {
         };
         self.tree.funcs.push(f);
         decl = self.add_stmt(ast.Stmt.Func(len(self.tree.funcs) - 1), start);
-        self.tree.top.push(decl);
-        self.tree.top_file.push(self.file);
-        return Ok(self.add_expr(ast.Expr.Ident(name), start));
+        return Ok(self.add_expr(ast.Expr.Lambda(decl), start));
     }
 
     func program(mut self) -> Result[int, Fail] {

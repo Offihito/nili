@@ -1,0 +1,6 @@
+// nili only: a closure does not go where a plain func is wanted
+func run(f: func(int) -> int) -> int { return f(1); }
+func main() {
+    k = 1;
+    print(run(func(x: int) -> int { return x + k; }));
+}

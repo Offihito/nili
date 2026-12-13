@@ -1,5 +1,5 @@
-tests/errors/anonymous_capture.nili:4:32: error: undefined name 'n'
+tests/errors/anonymous_capture.nili:4:9: error: references can only be passed to functions, cannot keep &func() -> int
  4 |     f = func() -> int { return n; };
-   |                                ^
-   = help: a func value only sees globals and functions, not the variables around it, pass them in as parameters
+   |         ^
+   = help: this func uses 'n' from around it, so it is lent like a reference. pass it straight to a &func parameter
 exit 1

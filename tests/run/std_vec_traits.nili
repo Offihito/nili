@@ -1,0 +1,46 @@
+// nili only: std.vec sort, contains and max_at by the traits, and closures given to its helpers
+import std.vec;
+
+struct Job { name: String, cost: int }
+impl Ord for Job {
+    func cmp(&self, other: &Job) -> int {
+        return self.cost - other.cost;
+    }
+}
+impl Show for Job {
+    func show(&self) -> String {
+        return f"{self.name}:{self.cost}";
+    }
+}
+
+func main() {
+    mut v = Vec.from([5, 3, 9, 1]);
+    vec.sort(&mut v);
+    print(v[0], v[1], v[2], v[3]);
+    limit = 4;
+    vec.retain(&mut v, func(x: &int) -> bool { return x > limit; });
+    print(len(v), vec.contains(&v, &9), vec.contains(&v, &1));
+    mut jobs: Vec[Job] = Vec.new();
+    jobs.push(Job { name: String.from("b"), cost: 7 });
+    jobs.push(Job { name: String.from("a"), cost: 2 });
+    vec.sort(&mut jobs);
+    print(jobs[0], jobs[1]);
+    match vec.max_at(&jobs) {
+        Some(i) => { print("max", jobs[i]); }
+        None => {}
+    }
+    words = Vec.from([String.from("x"), String.from("yy")]);
+    mut longest = 0;
+    print(vec.count(&words, func(w: &String) -> bool { longest = max(longest, len(w)); return true; }), longest);
+    uninferred();
+}
+
+
+func uninferred() {
+    k = 3;
+    v = Vec.from([1, 2]);
+    w = vec.map(&v, func(x: &int) -> int { return x + k; });
+    print(w[1]);
+    s = vec.fold(&v, 0, func(a: int, x: &int) -> int { return a + x * k; });
+    print(s);
+}

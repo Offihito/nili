@@ -134,11 +134,24 @@ print(apply(double, 5));
 ```
 
 `func(x: int) -> int { return x * 2; }` written where a value goes is a function without a name. It sees
-globals and other functions, but not the variables of the function it is written in. Pass those in as
-parameters.
+everything around it: globals, the variables and parameters of the function it is written in, and that
+function's type parameters.
 
-Generic, extern and builtin functions are not values. A function value has no captured variables, and a
-`String` given for a `str` parameter is not lent to it, since nothing says whether it keeps it.
+One that uses variables from around it is a closure. It reads and changes those variables in place, so it
+borrows them, and like a reference it only goes into a call, for a `&func(...)` parameter:
+
+```
+func each(n: int, f: &func(int)) { for i in 0..n { f(i); } }
+
+mut total = 0;
+each(5, func(i: int) { total += i; });     // total is 10
+```
+
+A `&func` parameter also takes a plain function or func value, so the callee doesn't care which it gets.
+A closure can't move what it uses away, and a call can't also lend a variable it changes with `&mut`.
+
+Generic, extern and builtin functions are not values. A `String` given for a `str` parameter of a function
+value is not lent to it, since nothing says whether it keeps it.
 
 ## Structs, enums and methods
 
@@ -382,8 +395,10 @@ when there is nothing to take it from: `v: Vec[int] = Vec.new();`.
 `import std.name;` takes a module that comes inside the compiler, so `std` is not a directory name the program's
 own imports can use.
 
-- `std.vec`, for any `Vec[T]`:
-  - `sort_by(&mut v, less)`, stable
+- `std.vec`, for any `Vec[T]`. The helpers take a `&func`, so a closure can go in:
+  - `sort(&mut v)` for a `T: Ord`, and `sort_by(&mut v, less)`, both stable
+  - `contains(&v, &x)` and `index_of(&v, &x) -> Option[int]` for a `T: Eq`
+  - `max_at(&v)` and `min_at(&v) -> Option[int]` for a `T: Ord`
   - `reverse(&mut v)`
   - `map(&v, f) -> Vec[U]`
   - `retain(&mut v, keep)`

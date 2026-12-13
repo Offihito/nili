@@ -1,8 +1,9 @@
-// helpers for any Vec, each takes a function for what it needs to know about the items
+// helpers for any Vec, each takes a function for what it needs to know about the items. the functions are
+// &func, so a func value written in place can use the variables around it
 
 // sorts in place so that less(a, b) holds for every item before another. stable, equal items keep their order.
 // merge sort, n log n compares, with one extra Vec of positions
-pub func sort_by[T](v: &mut Vec[T], less: func(&T, &T) -> bool) {
+pub func sort_by[T](v: &mut Vec[T], less: &func(&T, &T) -> bool) {
     n = len(v);
     if n < 2 {
         return;
@@ -53,6 +54,57 @@ pub func sort_by[T](v: &mut Vec[T], less: func(&T, &T) -> bool) {
     }
 }
 
+// smallest first, by <, so by cmp for a type with impl Ord
+pub func sort[T: Ord](v: &mut Vec[T]) {
+    sort_by(v, func(a: &T, b: &T) -> bool { return a < b; });
+}
+
+pub func contains[T: Eq](v: &Vec[T], x: &T) -> bool {
+    for i in 0..len(v) {
+        if v[i] == x {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the position of the first item equal to x
+pub func index_of[T: Eq](v: &Vec[T], x: &T) -> Option[int] {
+    for i in 0..len(v) {
+        if v[i] == x {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+// the position of the largest item, the first one when several are equal
+pub func max_at[T: Ord](v: &Vec[T]) -> Option[int] {
+    if len(v) == 0 {
+        return None;
+    }
+    mut best = 0;
+    for i in 1..len(v) {
+        if v[i] > v[best] {
+            best = i;
+        }
+    }
+    return Some(best);
+}
+
+pub func min_at[T: Ord](v: &Vec[T]) -> Option[int] {
+    if len(v) == 0 {
+        return None;
+    }
+    mut best = 0;
+    for i in 1..len(v) {
+        if v[i] < v[best] {
+            best = i;
+        }
+    }
+    return Some(best);
+}
+
 // last item first
 pub func reverse[T](v: &mut Vec[T]) {
     mut a = 0;
@@ -65,7 +117,7 @@ pub func reverse[T](v: &mut Vec[T]) {
 }
 
 // a new Vec with f of every item, in order
-pub func map[T, U](v: &Vec[T], f: func(&T) -> U) -> Vec[U] {
+pub func map[T, U](v: &Vec[T], f: &func(&T) -> U) -> Vec[U] {
     mut out: Vec[U] = Vec.new();
     for i in 0..len(v) {
         out.push(f(&v[i]));
@@ -74,7 +126,7 @@ pub func map[T, U](v: &Vec[T], f: func(&T) -> U) -> Vec[U] {
 }
 
 // keeps the items keep says yes to, in order, and drops the rest
-pub func retain[T](v: &mut Vec[T], keep: func(&T) -> bool) {
+pub func retain[T](v: &mut Vec[T], keep: &func(&T) -> bool) {
     mut kept = 0;
     for i in 0..len(v) {
         if keep(&v[i]) {
@@ -88,7 +140,7 @@ pub func retain[T](v: &mut Vec[T], keep: func(&T) -> bool) {
 }
 
 // the position of the first item test says yes to
-pub func find[T](v: &Vec[T], test: func(&T) -> bool) -> Option[int] {
+pub func find[T](v: &Vec[T], test: &func(&T) -> bool) -> Option[int] {
     for i in 0..len(v) {
         if test(&v[i]) {
             return Some(i);
@@ -97,7 +149,7 @@ pub func find[T](v: &Vec[T], test: func(&T) -> bool) -> Option[int] {
     return None;
 }
 
-pub func any[T](v: &Vec[T], test: func(&T) -> bool) -> bool {
+pub func any[T](v: &Vec[T], test: &func(&T) -> bool) -> bool {
     for i in 0..len(v) {
         if test(&v[i]) {
             return true;
@@ -106,7 +158,7 @@ pub func any[T](v: &Vec[T], test: func(&T) -> bool) -> bool {
     return false;
 }
 
-pub func all[T](v: &Vec[T], test: func(&T) -> bool) -> bool {
+pub func all[T](v: &Vec[T], test: &func(&T) -> bool) -> bool {
     for i in 0..len(v) {
         if !test(&v[i]) {
             return false;
@@ -115,7 +167,7 @@ pub func all[T](v: &Vec[T], test: func(&T) -> bool) -> bool {
     return true;
 }
 
-pub func count[T](v: &Vec[T], test: func(&T) -> bool) -> int {
+pub func count[T](v: &Vec[T], test: &func(&T) -> bool) -> int {
     mut n = 0;
     for i in 0..len(v) {
         if test(&v[i]) {
@@ -126,7 +178,7 @@ pub func count[T](v: &Vec[T], test: func(&T) -> bool) -> int {
 }
 
 // start, then step(start, first item), then step of that and the second, and so on
-pub func fold[T, A](v: &Vec[T], start: A, step: func(A, &T) -> A) -> A {
+pub func fold[T, A](v: &Vec[T], start: A, step: &func(A, &T) -> A) -> A {
     mut acc = start;
     for i in 0..len(v) {
         acc = step(acc, &v[i]);
