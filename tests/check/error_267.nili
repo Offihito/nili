@@ -1,1 +1,2 @@
+// nili only: the help names impl Show
 struct P { x: int } print(P { x: 1 });

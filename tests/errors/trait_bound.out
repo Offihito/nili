@@ -1,0 +1,5 @@
+tests/errors/trait_bound.nili:4:16: error: P does not implement Show, which T needs here
+ 4 | func main() { f(P { x: 1 }); }
+   |                ^
+   = help: add impl Show for P { ... }
+exit 1

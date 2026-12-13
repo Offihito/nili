@@ -1,0 +1,4 @@
+tests/errors/trait_signature.nili:4:10: error: for Show this has to be func show(&self) -> String
+ 4 |     func show(&self) -> int { return 1; }
+   |          ^
+exit 1

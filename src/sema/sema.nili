@@ -238,6 +238,8 @@ pub struct Sema {
     pool: Vec[int],
     instances: Vec[Instance],
     impls: Vec[GenericImpl],
+    // the type symbol each impl Trait for Type is for, in the order of tree.trait_impls
+    trait_owners: Vec[int],
     lends: Vec[Lend],
     type_count: int,
     // the top statements in program order and their files
@@ -277,6 +279,7 @@ pub func new(tree: ast.Tree) -> Sema {
         pool: Vec.new(),
         instances: Vec.new(),
         impls: Vec.new(),
+        trait_owners: Vec.new(),
         lends: Vec.new(),
         type_count: 0,
         prog: Vec.new(),
@@ -1663,6 +1666,9 @@ impl Sema {
             ast.Expr.Spec(value, spec) => {
                 copy = ast.Expr.Spec(self.clone_expr(value), spec);
             }
+            ast.Expr.Show(value) => {
+                copy = ast.Expr.Show(self.clone_expr(value));
+            }
             ast.Expr.Array(start, count) => {
                 copy = ast.Expr.Array(self.clone_list(start, count, true), count);
             }
@@ -1864,6 +1870,9 @@ impl Sema {
                 return true;
             }
             ast.Expr.Choose(c, a, b) => {
+                return true;
+            }
+            ast.Expr.Show(value) => {
                 return true;
             }
             _ => {
@@ -2169,12 +2178,17 @@ impl Sema {
                 }
                 _ => {}
             }
+            self.wrap_show(part);
             if !self.check_expr(scope, part, type.UNKNOWN) || !self.deref_ref(part) {
                 return false;
             }
             t = self.ty(part);
             if t != type.STR && t != type.STRING && !is_numeric(t) && t != type.BOOL && t != type.CHAR {
                 self.fail_expr(part, f1("an f string takes numbers, bool, char and text, not ", self.tname(t), ""));
+                k = self.kind(t);
+                if k == type.Kind.Struct || k == type.Kind.Enum {
+                    return self.show_help(t);
+                }
                 return self.help(String.from("turn it into text first, or put the parts of it you need between braces"));
             }
             if spec_tok >= 0 {
@@ -2348,6 +2362,28 @@ impl Sema {
             allowed = self.equatable(l);
         } else {
             allowed = is_numeric(l) || l == type.CHAR || is_text;
+        }
+        // == goes through eq of an impl Eq, < and the rest through cmp of an impl Ord
+        if (k == type.Kind.Struct || k == type.Kind.Enum) && !is_arithmetic {
+            mut method = "cmp";
+            mut wanted = "Ord";
+            if is_equality {
+                method = "eq";
+                wanted = "Eq";
+            }
+            if self.has_impl(l, wanted) {
+                m = self.find_method_for(l, self.add_tok(token.Kind.Identifier, method, 0, 0));
+                if m < 0 {
+                    return false;
+                }
+                self.notes[e].target = self.symbols[m].decl;
+                self.notes[e].ty = type.BOOL;
+                return true;
+            }
+            if !is_equality {
+                self.fail_expr(e, f1("operator not supported for ", self.tname(l), ""));
+                return self.help(f1("< and the rest need impl Ord for ", self.tname(l), " with func cmp(&self, other: &T) -> int"));
+            }
         }
         if !allowed {
             return self.fail_expr(e, f1("operator not supported for ", self.tname(l), ""));
@@ -3224,7 +3260,7 @@ impl Sema {
             }
         }
 
-        if !self.all_inferred(e, params, count, &found) {
+        if !self.all_inferred(e, params, count, &found) || !self.check_bounds(e, params, count, &found) {
             return false;
         }
         instance = self.instance_func(origin, &found, type.UNKNOWN, params);
@@ -3463,6 +3499,19 @@ impl Sema {
             if len(args) != 1 {
                 return self.fail_expr(e, f1("expected 1 arguments, got ", to_string(len(args)), ""));
             }
+            self.wrap_show(args[0]);
+            if !self.check_expr(scope, args[0], type.UNKNOWN) {
+                return false;
+            }
+            // to_string(p) of a type with Show is p's show(), nothing else is left to do
+            match self.tree.exprs[args[0]] {
+                ast.Expr.Show(value) => {
+                    self.tree.exprs[e] = self.tree.exprs[args[0]];
+                    self.notes[e] = self.notes[args[0]];
+                    return true;
+                }
+                _ => {}
+            }
             if !self.check_text(scope, args[0], type.UNKNOWN) {
                 return false;
             }
@@ -3471,7 +3520,8 @@ impl Sema {
             }
             t = self.ty(args[0]);
             if self.kind(t) != type.Kind.Basic || t == type.VOID || t == type.FUNC {
-                return self.fail_expr(args[0], f1("cannot turn ", self.tname(t), " into a string"));
+                self.fail_expr(args[0], f1("cannot turn ", self.tname(t), " into a string"));
+                return self.show_help(t);
             }
             self.notes[e].ty = type.STRING;
             return true;
@@ -3604,6 +3654,9 @@ impl Sema {
             }
             // builtins never keep what they read, so a String given for text is lent, not moved
             reads_text = s.is_variadic || expected_arg == type.STR;
+            if s.is_variadic {
+                self.wrap_show(arg);
+            }
             // an array goes where a slice is wanted as a view of it, kept until the statement ends
             if self.kind(expected_arg) == type.Kind.Slice {
                 mut hint = type.UNKNOWN;
@@ -3654,7 +3707,8 @@ impl Sema {
             }
             // print is the only variadic builtin and only knows the basic types
             if s.is_variadic && self.kind(self.ty(arg)) != type.Kind.Basic {
-                return self.fail_expr(arg, f1("cannot print ", self.tname(self.ty(arg)), ""));
+                self.fail_expr(arg, f1("cannot print ", self.tname(self.ty(arg)), ""));
+                return self.show_help(self.ty(arg));
             }
         }
 
@@ -4140,6 +4194,9 @@ impl Sema {
             ast.Expr.Spec(value, spec) => {
                 return self.fail_expr(e, String.from("a format spec only goes between the braces of an f string"));
             }
+            ast.Expr.Show(value) => {
+                return self.check_show(scope, e, value);
+            }
             ast.Expr.SizeOf(name, ty) => {
                 measured = self.resolve_type(scope, ty);
                 if measured == FAIL {
@@ -4245,6 +4302,9 @@ impl Sema {
                 return true;
             }
             ast.Expr.Choose(c, a, b) => {
+                return true;
+            }
+            ast.Expr.Show(value) => {
                 return true;
             }
             // a field of a variable takes the whole variable, the other fields are dropped right there
@@ -5220,6 +5280,12 @@ impl Sema {
             ast.Stmt.Alias(is_pub, name, type_at) => {
                 return true;
             }
+            ast.Stmt.Trait(is_pub, name, start, count) => {
+                if scope != self.module_scope(self.module) {
+                    return self.fail_stmt(s, String.from("a trait is declared at the top of a file"));
+                }
+                return true;
+            }
             ast.Stmt.Func(f) => {
                 if self.is_template(s) || (self.tree.funcs[f].is_extern && self.tree.funcs[f].body < 0) {
                     return true;
@@ -5869,6 +5935,273 @@ impl Sema {
         return true;
     }
 
+    // ---- traits
+
+    // Show, Eq and Ord come with the language, numbers and text have them already
+    func builtin_trait(&self, name: int) -> bool {
+        return self.is_word(name, "Show") || self.is_word(name, "Eq") || self.is_word(name, "Ord");
+    }
+
+    // shortcut: a trait is found by its name in any file, mod.Trait is not read, upgrade when two files clash
+    func find_trait(&self, name: int) -> int {
+        for i in 0..len(self.prog) {
+            s = self.prog[i];
+            match self.tree.stmts[s] {
+                ast.Stmt.Trait(is_pub, n, start, count) => {
+                    if self.same(n, name) {
+                        return s;
+                    }
+                }
+                _ => {}
+            }
+        }
+        return -1;
+    }
+
+    // an impl Trait for t, or the generic type t is a copy of
+    func has_impl(&self, t: int, word: str) -> bool {
+        for k in 0..len(self.trait_owners) {
+            owner = self.trait_owners[k];
+            if self.tree.toks[self.tree.trait_impls[2 * k + 1]].text != word {
+                continue;
+            }
+            if self.symbols[owner].generic >= 0 {
+                if self.origin_of(t) == self.symbols[owner].generic {
+                    return true;
+                }
+            } else if self.symbols[owner].ty == t {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    func implements(&self, t: int, word: str) -> bool {
+        if word == "Show" && self.kind(t) == type.Kind.Basic && t != type.VOID && t != type.FUNC {
+            return true;
+        }
+        if word == "Eq" && self.equatable(t) {
+            return true;
+        }
+        if word == "Ord" && (is_numeric(t) || t == type.CHAR || t == type.STR || t == type.STRING) {
+            return true;
+        }
+        return self.has_impl(t, word);
+    }
+
+    func check_bounds(mut self, e: int, params: int, count: int, found: &Vec[int]) -> bool {
+        for i in 0..count {
+            p = self.list(params + i);
+            for k in 0..len(self.tree.bounds) / 2 {
+                trait_name = self.tree.bounds[2 * k + 1];
+                if self.tree.bounds[2 * k] == p && !self.implements(found[i], self.tree.toks[trait_name].text) {
+                    self.fail_expr(e, f2("", self.tname(found[i]), " does not implement ", self.text(trait_name),
+                                         f1(", which ", self.text(p), " needs here")));
+                    return self.help(f2("add impl ", self.text(trait_name), " for ", self.tname(found[i]), " { ... }"));
+                }
+            }
+        }
+        return true;
+    }
+
+    func show_help(mut self, t: int) -> bool {
+        k = self.kind(t);
+        if k == type.Kind.Struct || k == type.Kind.Enum {
+            return self.help(f1("add impl Show for ", self.tname(t), " { func show(&self) -> String { ... } }"));
+        }
+        return false;
+    }
+
+    // arg's node moves down one, and arg becomes Show of it. checking undoes it when the type has no Show
+    func wrap_show(mut self, arg: int) {
+        moved = self.add_expr(self.tree.exprs[arg], self.tree.expr_at[arg]);
+        self.tree.exprs[arg] = ast.Expr.Show(moved);
+    }
+
+    func check_show(mut self, scope: int, e: int, value: int) -> bool {
+        if !self.check_expr(scope, value, type.UNKNOWN) {
+            return false;
+        }
+        mut t = self.ty(value);
+        if self.kind(t) == type.Kind.Ref {
+            t = self.elem(t);
+        }
+        k = self.kind(t);
+        if (k != type.Kind.Struct && k != type.Kind.Enum) || !self.has_impl(t, "Show") {
+            self.tree.exprs[e] = self.tree.exprs[value];
+            self.notes[e] = self.notes[value];
+            return true;
+        }
+        m = self.find_method_for(t, self.add_tok(token.Kind.Identifier, "show", 0, 0));
+        if m < 0 {
+            return false;
+        }
+        self.notes[e].ty = type.STRING;
+        self.notes[e].target = self.symbols[m].decl;
+        return true;
+    }
+
+    // the method of an impl's list with this name, -1 when it has none
+    func impl_method_named(&self, start: int, count: int, name: str) -> int {
+        for i in 0..count {
+            m = self.list(start + i);
+            if self.tree.toks[self.tree.funcs[self.func_of(m)].name].text == name {
+                return m;
+            }
+        }
+        return -1;
+    }
+
+    // every bound names a trait, every impl Trait for Type has the trait's methods with its types
+    func check_traits(mut self) -> bool {
+        for k in 0..len(self.tree.bounds) / 2 {
+            name = self.tree.bounds[2 * k + 1];
+            if !self.builtin_trait(name) && self.find_trait(name) < 0 {
+                return self.fail_tok(name, f1("unknown trait '", self.text(name), "'"));
+            }
+        }
+        // shortcut: bounds are only read on functions, a struct or impl with them says so
+        for i in 0..len(self.prog) {
+            s = self.prog[i];
+            mut tp = 0;
+            mut tp_count = 0;
+            match self.tree.stmts[s] {
+                ast.Stmt.Struct(is_pub, name, p, pc, fields, count, is_packed) => {
+                    tp = p;
+                    tp_count = pc;
+                }
+                ast.Stmt.Enum(is_pub, name, p, pc, variants, count) => {
+                    tp = p;
+                    tp_count = pc;
+                }
+                ast.Stmt.Impl(name, p, pc, start, count) => {
+                    tp = p;
+                    tp_count = pc;
+                }
+                _ => {}
+            }
+            for j in 0..tp_count {
+                for k in 0..len(self.tree.bounds) / 2 {
+                    if self.tree.bounds[2 * k] == self.list(tp + j) {
+                        return self.fail_tok(self.list(tp + j), String.from("only a function's type parameters can name traits yet"));
+                    }
+                }
+            }
+        }
+        for k in 0..len(self.tree.trait_impls) / 2 {
+            if !self.check_trait_impl(self.tree.trait_impls[2 * k], self.tree.trait_impls[2 * k + 1]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    func check_trait_impl(mut self, s: int, trait_name: int) -> bool {
+        mut name = 0;
+        mut start = 0;
+        mut count = 0;
+        match self.tree.stmts[s] {
+            ast.Stmt.Impl(n, p, pc, m, c) => {
+                name = n;
+                start = m;
+                count = c;
+            }
+            _ => {}
+        }
+        self.module = self.stmt_module[s];
+        owner = self.lookup(self.module_scope(self.module), name);
+        self.trait_owners.push(owner);
+        generic = self.symbols[owner].generic >= 0;
+        owner_type = self.symbols[owner].ty;
+
+        if self.builtin_trait(trait_name) {
+            mut method = "show";
+            mut sig = "func show(&self) -> String";
+            mut ret = type.STRING;
+            if self.is_word(trait_name, "Eq") {
+                method = "eq";
+                sig = "func eq(&self, other: &T) -> bool";
+                ret = type.BOOL;
+            } else if self.is_word(trait_name, "Ord") {
+                method = "cmp";
+                sig = "func cmp(&self, other: &T) -> int, below zero when self comes first";
+                ret = type.INT;
+            }
+            m = self.impl_method_named(start, count, method);
+            if m < 0 {
+                self.fail_tok(name, f2("impl ", self.text(trait_name), " for ", self.text(name), f1(" needs ", sig, "")));
+                return false;
+            }
+            f = self.func_of(m);
+            mut fits = self.tree.funcs[f].self_kind == ast.SelfKind.Ref;
+            wanted = int(method != "show");
+            fits = fits && self.tree.funcs[f].param_count == wanted;
+            if fits && !generic {
+                sym = self.func_sym[f];
+                fits = self.symbols[sym].return_type == ret;
+                if wanted == 1 {
+                    fits = fits && self.pool[self.symbols[sym].params] == self.types.ref(owner_type, false);
+                }
+            }
+            if !fits {
+                return self.fail_tok(self.tree.funcs[f].name, f1("for ", self.text(trait_name), f1(" this has to be ", sig, "")));
+            }
+            return true;
+        }
+
+        trait_stmt = self.find_trait(trait_name);
+        if trait_stmt < 0 {
+            return self.fail_tok(trait_name, f1("unknown trait '", self.text(trait_name), "'"));
+        }
+        mut wanted_start = 0;
+        mut wanted_count = 0;
+        match self.tree.stmts[trait_stmt] {
+            ast.Stmt.Trait(is_pub, n, m, c) => {
+                wanted_start = m;
+                wanted_count = c;
+            }
+            _ => {}
+        }
+        // the trait's own types are read where it is declared, with Self as the type of the impl
+        scope = self.new_scope(self.module_scope(self.stmt_module[trait_stmt]));
+        if !generic {
+            mut me = symbol(self.add_tok(token.Kind.Identifier, "Self", 0, 0), owner_type);
+            me.is_type = true;
+            self.scope_add_symbol(scope, me);
+        }
+        for i in 0..wanted_count {
+            tm = self.list(wanted_start + i);
+            tf = self.func_of(tm);
+            m = self.impl_method_named(start, count, self.tree.toks[self.tree.funcs[tf].name].text);
+            if m < 0 {
+                return self.fail_tok(name, f2("impl ", self.text(trait_name), " for ", self.text(name),
+                                              f1(" is missing func ", self.text(self.tree.funcs[tf].name), "")));
+            }
+            f = self.func_of(m);
+            mut fits = self.tree.funcs[f].self_kind == self.tree.funcs[tf].self_kind &&
+                       self.tree.funcs[f].param_count == self.tree.funcs[tf].param_count;
+            if fits && !generic {
+                module = self.module;
+                self.module = self.stmt_module[trait_stmt];
+                want = self.declare_signature(scope, tm);
+                self.module = module;
+                if want < 0 {
+                    return false;
+                }
+                have = self.func_sym[f];
+                fits = self.symbols[want].return_type == self.symbols[have].return_type;
+                for p in 0..self.symbols[want].param_count {
+                    fits = fits && self.pool[self.symbols[want].params + p] == self.pool[self.symbols[have].params + p];
+                }
+            }
+            if !fits {
+                return self.fail_tok(self.tree.funcs[f].name, f1("this does not take and give the same types as in trait ",
+                                                                  self.text(trait_name), ""));
+            }
+        }
+        return true;
+    }
+
     // functions are collected first so they can be called before they appear
     func declare_funcs(mut self) -> bool {
         for i in 0..len(self.prog) {
@@ -5914,7 +6247,7 @@ impl Sema {
         self.add_builtin("wrapping_sub", false, &none, type.UNKNOWN);
         self.add_builtin("wrapping_mul", false, &none, type.UNKNOWN);
         self.add_builtin("to_string", false, &none, type.STRING);
-        mut ok = self.declare_structs() && self.declare_funcs();
+        mut ok = self.declare_structs() && self.declare_funcs() && self.check_traits();
 
         mut all_ok = ok;
         for i in 0..len(self.prog) {
@@ -5937,6 +6270,7 @@ impl Sema {
                     ast.Stmt.Enum(is_pub, name, tp, tp_count, variants, count) => {}
                     ast.Stmt.Import(start, count) => {}
                     ast.Stmt.Alias(is_pub, name, type_at) => {}
+                    ast.Stmt.Trait(is_pub, name, start, count) => {}
                     ast.Stmt.Var(is_pub, is_mut, name, type_at, value, align_tok) => {}
                     _ => {
                         declares = false;

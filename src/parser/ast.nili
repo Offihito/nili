@@ -35,6 +35,8 @@ pub enum Expr {
     Choose(int, int, int),
     // {value:spec} in an f string: the value, the token holding the spec
     Spec(int, int),
+    // a value shown through its type's show method, sema puts it around what print and f strings show
+    Show(int),
 }
 
 // what comes after : between the braces of an f string, [<>^][0][width][.precision][x X b o]
@@ -186,6 +188,8 @@ pub enum Stmt {
     Struct(bool, int, int, int, int, int, bool),
     // name token, type params start, count, method stmts start, count
     Impl(int, int, int, int, int),
+    // trait Name { func m(&self) -> R; }: is pub, name, the method signatures as func statements
+    Trait(bool, int, int, int),
     // is pub, name token, type params start, count, variants start, count
     Enum(bool, int, int, int, int, int),
     // value, arms start, count
@@ -242,6 +246,10 @@ pub struct Tree {
     import_files: Vec[int],
     // the `extern mut` globals, which c, assembly or a boot loader also read and write
     extern_vars: Vec[int],
+    // impl Trait for Type: pairs of the impl statement and the trait's name
+    trait_impls: Vec[int],
+    // [T: Show + Ord]: pairs of the type parameter's token and a trait's name
+    bounds: Vec[int],
 }
 
 pub func new_tree() -> Tree {
@@ -263,6 +271,8 @@ pub func new_tree() -> Tree {
         imports: Vec.new(),
         import_files: Vec.new(),
         extern_vars: Vec.new(),
+        trait_impls: Vec.new(),
+        bounds: Vec.new(),
     };
 }
 
@@ -297,6 +307,18 @@ impl Printer {
                 self.out.push(", ");
             }
             self.tok(t, t.lists[start + i]);
+            mut first = true;
+            for k in 0..len(t.bounds) / 2 {
+                if t.bounds[2 * k] == t.lists[start + i] {
+                    if first {
+                        self.out.push(": ");
+                    } else {
+                        self.out.push(" + ");
+                    }
+                    first = false;
+                    self.tok(t, t.bounds[2 * k + 1]);
+                }
+            }
         }
         if count > 0 {
             self.out.push("]");
@@ -397,6 +419,9 @@ impl Printer {
                 self.out.push("\n");
                 self.expr(t, left, depth + 1);
                 self.expr(t, right, depth + 1);
+            }
+            Expr.Show(value) => {
+                self.expr(t, value, depth);
             }
             Expr.Spec(value, spec) => {
                 self.out.push("spec ");
@@ -638,8 +663,25 @@ impl Printer {
             }
             Stmt.Impl(name, tp, tp_count, start, count) => {
                 self.out.push("impl ");
+                for k in 0..len(t.trait_impls) / 2 {
+                    if t.trait_impls[2 * k] == at {
+                        self.tok(t, t.trait_impls[2 * k + 1]);
+                        self.out.push(" for ");
+                    }
+                }
                 self.tok(t, name);
                 self.type_params(t, tp, tp_count);
+                self.out.push("\n");
+                for i in 0..count {
+                    self.stmt(t, t.lists[start + i], depth + 1);
+                }
+            }
+            Stmt.Trait(is_pub, name, start, count) => {
+                if is_pub {
+                    self.out.push("pub ");
+                }
+                self.out.push("trait ");
+                self.tok(t, name);
                 self.out.push("\n");
                 for i in 0..count {
                     self.stmt(t, t.lists[start + i], depth + 1);

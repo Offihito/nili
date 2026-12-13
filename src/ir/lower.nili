@@ -630,6 +630,9 @@ impl Lowerer {
             ast.Expr.Choose(c, a, b) => {
                 fresh = true;
             }
+            ast.Expr.Show(value) => {
+                fresh = true;
+            }
             ast.Expr.Unary(op, operand) => {
                 fresh = op == token.Kind.Question;
             }
@@ -1226,6 +1229,9 @@ impl Lowerer {
                 ast.Expr.Choose(c, a, b) => {
                     fresh = true;
                 }
+                ast.Expr.Show(value) => {
+                    fresh = true;
+                }
                 ast.Expr.Unary(op, operand) => {
                     fresh = op == token.Kind.Question;
                 }
@@ -1452,6 +1458,44 @@ impl Lowerer {
             }
         }
         return self.load(out, type.STRING);
+    }
+
+    // where a value is, read through a reference
+    func value_address(mut self, e: int) -> ir.Operand {
+        if self.kind(self.ty(e)) == type.Kind.Ref {
+            return self.lower_expr(e);
+        }
+        return self.lower_address(e);
+    }
+
+    // calls the method sema found for a trait, the values made just for it are let go after
+    func trait_call(mut self, e: int, args: &Vec[ir.Operand], a: int, b: int) -> ir.Operand {
+        target = self.s.notes[e].target;
+        mut call = self.at_expr(ir.Op.Call, e);
+        call.target = self.ids[target];
+        call.dst = self.temp(self.s.symbols[self.s.func_sym[self.func_of(target)]].return_type);
+        dst = call.dst;
+        self.emit_args(call, args);
+        self.drop_fresh_at(a, args[0]);
+        if b >= 0 {
+            self.drop_fresh_at(b, args[1]);
+        }
+        return dst;
+    }
+
+    // a == b is a.eq(&b), a < b is a.cmp(&b) < 0
+    func lower_trait_op(mut self, e: int, op: token.Kind, left: int, right: int) -> ir.Operand {
+        mut args: Vec[ir.Operand] = Vec.new();
+        args.push(self.value_address(left));
+        args.push(self.value_address(right));
+        got = self.trait_call(e, &args, left, right);
+        dst = self.temp(type.BOOL);
+        if got.ty == type.BOOL {
+            self.op2(binary_op(op), dst, got, ir.int_operand(type.BOOL, 1));
+        } else {
+            self.op2(binary_op(op), dst, got, ir.int_operand(type.INT, 0));
+        }
+        return dst;
     }
 
     // the number of a plain enum value: its tag, or the number the enum gave that variant
@@ -1802,6 +1846,9 @@ impl Lowerer {
                 if op == token.Kind.AndAnd || op == token.Kind.PipePipe {
                     return self.lower_logical(op == token.Kind.AndAnd, left, right);
                 }
+                if self.s.notes[e].target >= 0 {
+                    return self.lower_trait_op(e, op, left, right);
+                }
                 lk = self.kind(self.ty(left));
                 if (op == token.Kind.EqualEqual || op == token.Kind.BangEqual) &&
                    (lk == type.Kind.Struct || lk == type.Kind.Array) {
@@ -1831,6 +1878,11 @@ impl Lowerer {
             // lower_format takes these apart, sema lets none through anywhere else
             ast.Expr.Spec(value, spec) => {
                 return self.lower_expr(value);
+            }
+            ast.Expr.Show(value) => {
+                mut args: Vec[ir.Operand] = Vec.new();
+                args.push(self.value_address(value));
+                return self.trait_call(e, &args, value, -1);
             }
             ast.Expr.SizeOf(name, ty) => {
                 mut i = ir.instr(ir.Op.AlignOf);

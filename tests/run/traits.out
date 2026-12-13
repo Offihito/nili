@@ -1,0 +1,8 @@
+rect 6.0
+circle 3.0
+v1.2 v1.10 true false true true
+[    v1.2] v3.0
+v4.0 v1.10 7
+v1.2 true v1.2
+<1, x> <1, x>
+exit 0

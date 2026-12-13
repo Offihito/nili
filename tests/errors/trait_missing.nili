@@ -1,0 +1,6 @@
+// nili only: an impl has every method of its trait
+struct P { x: int }
+trait T { func f(&self); }
+impl T for P {
+}
+func main() {}

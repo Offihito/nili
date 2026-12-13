@@ -1,0 +1,4 @@
+// nili only: a bound is checked where the function is called
+struct P { x: int }
+func f[T: Show](x: T) { print(x); }
+func main() { f(P { x: 1 }); }

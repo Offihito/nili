@@ -190,6 +190,34 @@ It can hold numbers, `bool`, `char`, raw pointers, arrays of them and other pack
 generic. Its fields may sit on any byte, so they can't be borrowed, sliced or looped over in place, and can't be
 reached through a raw pointer. Reading and writing them works as usual.
 
+## Traits
+
+A trait names methods a type promises to have. `impl Trait for Type` gives them, and it has to give every
+one with the same types. `Self` in a trait is the type of the impl:
+
+```
+trait Shape {
+    func area(&self) -> float;
+}
+
+impl Shape for Rect {
+    func area(&self) -> float { return self.w * self.h; }
+}
+
+func total[T: Shape](xs: []T) -> float { ... }     // T: A + B asks for both
+```
+
+A generic function only takes a type that implements its bounds, and says which one is missing where it is
+called. Three traits come with the language:
+
+- `Show`, with `func show(&self) -> String`. `print`, f strings and `to_string` show such a value through it.
+- `Eq`, with `func eq(&self, other: &T) -> bool`. `==` and `!=` call it. Without it, `==` compares every field.
+- `Ord`, with `func cmp(&self, other: &T) -> int`, below zero when `self` comes first. `<`, `<=`, `>` and `>=`
+  call it.
+
+Numbers, `bool`, `char` and text have all three already. Traits are only bounds for now: a value of "some
+type with Shape" can't be kept in a variable or a `Vec` without knowing the type.
+
 ## Expressions
 
 From loosest to tightest:

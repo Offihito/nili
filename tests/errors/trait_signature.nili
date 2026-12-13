@@ -1,0 +1,6 @@
+// nili only: a Show impl gives back a String
+struct P { x: int }
+impl Show for P {
+    func show(&self) -> int { return 1; }
+}
+func main() {}

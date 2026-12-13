@@ -1,0 +1,5 @@
+tests/errors/trait_ord.nili:3:32: error: operator not supported for P
+ 3 | func main() { print(P { x: 1 } < P { x: 2 }); }
+   |                                ^
+   = help: < and the rest need impl Ord for P with func cmp(&self, other: &T) -> int
+exit 1

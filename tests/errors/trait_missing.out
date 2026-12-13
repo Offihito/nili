@@ -1,0 +1,4 @@
+tests/errors/trait_missing.nili:4:12: error: impl T for P is missing func f
+ 4 | impl T for P {
+   |            ^
+exit 1

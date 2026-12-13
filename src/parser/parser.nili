@@ -737,12 +737,54 @@ impl Parser {
         if !self.eat(token.Kind.LeftBracket) {
             return Ok(names);
         }
-        names.push(self.expect(token.Kind.Identifier, "expected type parameter name")?);
+        names.push(self.type_param()?);
         while self.eat(token.Kind.Comma) {
-            names.push(self.expect(token.Kind.Identifier, "expected type parameter name")?);
+            names.push(self.type_param()?);
         }
         self.expect(token.Kind.RightBracket, "expected ']' after type parameters")?;
         return Ok(names);
+    }
+
+    // T, or T: Show + Ord for a T that has to implement those traits
+    func type_param(mut self) -> Result[int, Fail] {
+        name = self.expect(token.Kind.Identifier, "expected type parameter name")?;
+        if self.eat(token.Kind.Colon) {
+            self.tree.bounds.push(name);
+            self.tree.bounds.push(self.expect(token.Kind.Identifier, "expected a trait name after ':'")?);
+            while self.eat(token.Kind.Plus) {
+                self.tree.bounds.push(name);
+                self.tree.bounds.push(self.expect(token.Kind.Identifier, "expected a trait name after '+'")?);
+            }
+        }
+        return Ok(name);
+    }
+
+    // trait Name { func m(&self, x: int) -> R; }, only signatures
+    func trait_decl(mut self, start: int) -> Result[int, Fail] {
+        self.advance();
+        name = self.expect(token.Kind.Identifier, "expected trait name")?;
+        self.expect(token.Kind.LeftBrace, "expected '{' after trait name")?;
+        mut methods: Vec[int] = Vec.new();
+        while !self.check(token.Kind.RightBrace) {
+            at = self.expect(token.Kind.KwFunc, "expected 'func' in a trait")?;
+            m = self.expect(token.Kind.Identifier, "expected method name")?;
+            self.expect(token.Kind.LeftParen, "expected '(' after method name")?;
+            self_kind = self.self_param()?;
+            params = self.params()?;
+            mut ret = -1;
+            if self.eat(token.Kind.Arrow) {
+                ret = self.parse_type()?;
+            }
+            self.expect(token.Kind.Semicolon, "expected ';' after a trait method, a trait has no bodies")?;
+            param_count = len(params) / 2;
+            self.tree.funcs.push(ast.Func { is_pub: false, is_extern: false, is_ikwid: false, name: m, type_params: 0,
+                                            type_param_count: 0, self_kind: self_kind, params: self.list(params),
+                                            param_count: param_count, ret: ret, body: -1 });
+            methods.push(self.add_stmt(ast.Stmt.Func(len(self.tree.funcs) - 1), at));
+        }
+        self.expect(token.Kind.RightBrace, "expected '}' after trait methods")?;
+        count = len(methods);
+        return Ok(self.add_stmt(ast.Stmt.Trait(false, name, self.list(methods), count), start));
     }
 
     // struct Name { field: type, ... }
@@ -1119,7 +1161,13 @@ impl Parser {
 
     // impl Name { func ... }
     func impl_block(mut self, start: int) -> Result[int, Fail] {
-        name = self.expect(token.Kind.Identifier, "expected type name after 'impl'")?;
+        mut name = self.expect(token.Kind.Identifier, "expected type name after 'impl'")?;
+        mut trait_name = -1;
+        // impl Show for Point
+        if self.eat(token.Kind.KwFor) {
+            trait_name = name;
+            name = self.expect(token.Kind.Identifier, "expected type name after 'for'")?;
+        }
         tps = self.type_params()?;
         self.expect(token.Kind.LeftBrace, "expected '{' after impl name")?;
         mut methods: Vec[int] = Vec.new();
@@ -1131,7 +1179,12 @@ impl Parser {
         tp_count = len(tps);
         tp = self.list(tps);
         count = len(methods);
-        return Ok(self.add_stmt(ast.Stmt.Impl(name, tp, tp_count, self.list(methods), count), start));
+        s = self.add_stmt(ast.Stmt.Impl(name, tp, tp_count, self.list(methods), count), start);
+        if trait_name >= 0 {
+            self.tree.trait_impls.push(s);
+            self.tree.trait_impls.push(trait_name);
+        }
+        return Ok(s);
     }
 
     // let is only a word, and only means something right after if or while
@@ -1294,6 +1347,9 @@ impl Parser {
 
     func statement(mut self) -> Result[int, Fail] {
         start = self.pos;
+        if self.is_word_then("trait", token.Kind.Identifier) {
+            return self.trait_decl(start);
+        }
         if self.is_word_then("do", token.Kind.LeftBrace) {
             return self.do_while(start);
         }
@@ -1455,8 +1511,11 @@ impl Parser {
             ast.Stmt.Alias(is_pub, name, type_at) => {
                 self.tree.stmts[s] = ast.Stmt.Alias(true, name, type_at);
             }
+            ast.Stmt.Trait(is_pub, name, methods, count) => {
+                self.tree.stmts[s] = ast.Stmt.Trait(true, name, methods, count);
+            }
             _ => {
-                return Err(Fail { at: start, message: "only functions, structs, enums, types and variables can be pub" });
+                return Err(Fail { at: start, message: "only functions, structs, enums, traits, types and variables can be pub" });
             }
         }
         return Ok(s);
