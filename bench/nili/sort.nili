@@ -1,0 +1,17 @@
+import std.vec;
+
+func main() {
+    n = 2000000;
+    mut v: Vec[int] = Vec.new();
+    mut x = 1;
+    for i in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        v.push(x);
+    }
+    vec.sort(&mut v);
+    mut check = 0;
+    for i in 0..1000 {
+        check += v[i * 1000] % 1000;
+    }
+    print(check, v[0] <= v[n - 1]);
+}

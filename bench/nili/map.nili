@@ -1,0 +1,18 @@
+func main() {
+    n = 2000000;
+    mut m: Map[int, int] = Map.new();
+    mut x = 1;
+    for i in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        m.insert(x, i);
+    }
+    mut found = 0;
+    x = 1;
+    for i in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        if m.contains(x) {
+            found += m[x] & 1;
+        }
+    }
+    print(len(m), found);
+}

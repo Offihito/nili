@@ -1,0 +1,26 @@
+func main() {
+    n = 300;
+    mut a: Vec[float] = Vec.new();
+    mut b: Vec[float] = Vec.new();
+    mut c: Vec[float] = Vec.new();
+    for i in 0..n * n {
+        a.push(float(i % 7) * 0.5);
+        b.push(float(i % 11) * 0.25);
+        c.push(0.0);
+    }
+    for round in 0..5 {
+        for i in 0..n {
+            for k in 0..n {
+                aik = a[i * n + k];
+                for j in 0..n {
+                    c[i * n + j] += aik * b[k * n + j];
+                }
+            }
+        }
+    }
+    mut total = 0.0;
+    for i in 0..n * n {
+        total += c[i];
+    }
+    print(f"{total:.1}");
+}

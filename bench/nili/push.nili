@@ -1,0 +1,11 @@
+func main() {
+    mut total = 0;
+    for round in 0..10 {
+        mut v: Vec[int] = Vec.new();
+        for i in 0..5000000 {
+            v.push(i);
+        }
+        total += len(v) + v[len(v) - 1];
+    }
+    print(total);
+}

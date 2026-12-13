@@ -1,0 +1,12 @@
+func main() {
+    mut total = 0;
+    for round in 0..5 {
+        mut s = String.new();
+        for i in 0..1000000 {
+            s.push(to_string(i));
+            s.push_char(',');
+        }
+        total += len(s);
+    }
+    print(total);
+}

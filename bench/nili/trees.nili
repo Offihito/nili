@@ -1,0 +1,42 @@
+struct Node {
+    left: Option[Box[Node]],
+    right: Option[Box[Node]],
+}
+
+func make(depth: int) -> Node {
+    if depth == 0 {
+        return Node { left: None, right: None };
+    }
+    return Node { left: Some(box(make(depth - 1))), right: Some(box(make(depth - 1))) };
+}
+
+func check(n: &Node) -> int {
+    match &n.left {
+        Some(l) => {
+            match &n.right {
+                Some(r) => {
+                    return 1 + check(l) + check(r);
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    return 1;
+}
+
+func main() {
+    max_depth = 18;
+    long_lived = make(max_depth);
+    mut total = 0;
+    mut d = 4;
+    while d <= max_depth {
+        iterations = 1 << (max_depth - d + 4);
+        for i in 0..iterations {
+            t = make(d);
+            total += check(&t);
+        }
+        d += 2;
+    }
+    print(total, check(&long_lived));
+}
