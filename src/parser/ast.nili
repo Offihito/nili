@@ -31,6 +31,8 @@ pub enum Expr {
     SizeOf(int, int),
     // f"...": its parts, string literals and the values between braces, start, count
     Format(int, int),
+    // if c { a } else { b } as a value: condition, a, b
+    Choose(int, int, int),
 }
 
 pub enum Type {
@@ -306,6 +308,12 @@ impl Printer {
                 self.out.push("\n");
                 self.expr(t, left, depth + 1);
                 self.expr(t, right, depth + 1);
+            }
+            Expr.Choose(c, a, b) => {
+                self.out.push("if\n");
+                self.expr(t, c, depth + 1);
+                self.expr(t, a, depth + 1);
+                self.expr(t, b, depth + 1);
             }
             Expr.Format(start, count) => {
                 self.out.push("format\n");

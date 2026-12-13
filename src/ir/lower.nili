@@ -627,6 +627,9 @@ impl Lowerer {
             ast.Expr.Format(start, count) => {
                 fresh = true;
             }
+            ast.Expr.Choose(c, a, b) => {
+                fresh = true;
+            }
             ast.Expr.Unary(op, operand) => {
                 fresh = op == token.Kind.Question;
             }
@@ -1220,6 +1223,9 @@ impl Lowerer {
                 ast.Expr.Format(start, n) => {
                     fresh = true;
                 }
+                ast.Expr.Choose(c, a, b) => {
+                    fresh = true;
+                }
                 ast.Expr.Unary(op, operand) => {
                     fresh = op == token.Kind.Question;
                 }
@@ -1395,6 +1401,25 @@ impl Lowerer {
             }
         }
         return self.load(out, type.STRING);
+    }
+
+    // the side that runs stores into a hidden slot, temps never cross blocks
+    func lower_choose(mut self, e: int, c: int, a: int, b: int) -> ir.Operand {
+        t = self.ty(e);
+        slot = self.hidden_slot(t);
+        test = self.lower_condition(c);
+        yes = self.new_block();
+        no = self.new_block();
+        done = self.new_block();
+        self.br(test, yes, no);
+        self.block = yes;
+        self.store(slot, self.lower_expr(a));
+        self.jmp(done);
+        self.block = no;
+        self.store(slot, self.lower_expr(b));
+        self.jmp(done);
+        self.block = done;
+        return self.load(slot, t);
     }
 
     // f(args) through a function value: a call with no target, the function to call is a
@@ -1698,6 +1723,9 @@ impl Lowerer {
             }
             ast.Expr.Format(start, count) => {
                 return self.lower_format(e, start, count);
+            }
+            ast.Expr.Choose(c, a, b) => {
+                return self.lower_choose(e, c, a, b);
             }
             ast.Expr.SizeOf(name, ty) => {
                 mut i = ir.instr(ir.Op.AlignOf);

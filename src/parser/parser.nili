@@ -434,6 +434,10 @@ impl Parser {
         if kind == token.Kind.KwFunc && self.next_kind() == token.Kind.LeftParen {
             return self.anonymous_func();
         }
+        if kind == token.Kind.KwIf {
+            self.advance();
+            return self.choose(at);
+        }
         if kind == token.Kind.Integer || kind == token.Kind.Float || kind == token.Kind.String ||
            kind == token.Kind.Char || kind == token.Kind.KwTrue || kind == token.Kind.KwFalse {
             self.advance();
@@ -831,6 +835,24 @@ impl Parser {
         arm.binding_count = len(names);
         arm.bindings = self.list(names);
         return Ok(arm);
+    }
+
+    // if c { a } else { b } where a value goes, each side one expression. else if goes on as another one
+    func choose(mut self, at: int) -> Result[int, Fail] {
+        cond = self.header()?;
+        self.expect(token.Kind.LeftBrace, "expected '{' after if condition")?;
+        a = self.nested()?;
+        self.expect(token.Kind.RightBrace, "expected '}' after the value, an if value holds one expression")?;
+        self.expect(token.Kind.KwElse, "an if value needs an else, for when the condition is false")?;
+        mut b = -1;
+        if self.eat(token.Kind.KwIf) {
+            b = self.choose(self.pos - 1)?;
+        } else {
+            self.expect(token.Kind.LeftBrace, "expected '{' or 'if' after 'else'")?;
+            b = self.nested()?;
+            self.expect(token.Kind.RightBrace, "expected '}' after the value, an if value holds one expression")?;
+        }
+        return Ok(self.add_expr(ast.Expr.Choose(cond, a, b), at));
     }
 
     // a number, char, text or bool written in a pattern, a minus in front for negative numbers

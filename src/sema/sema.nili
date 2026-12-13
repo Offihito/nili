@@ -1633,6 +1633,9 @@ impl Sema {
             ast.Expr.Format(start, count) => {
                 copy = ast.Expr.Format(self.clone_list(start, count, true), count);
             }
+            ast.Expr.Choose(c, a, b) => {
+                copy = ast.Expr.Choose(self.clone_expr(c), self.clone_expr(a), self.clone_expr(b));
+            }
             ast.Expr.Array(start, count) => {
                 copy = ast.Expr.Array(self.clone_list(start, count, true), count);
             }
@@ -1831,6 +1834,9 @@ impl Sema {
                 return true;
             }
             ast.Expr.Format(start, count) => {
+                return true;
+            }
+            ast.Expr.Choose(c, a, b) => {
                 return true;
             }
             _ => {
@@ -2134,6 +2140,26 @@ impl Sema {
             }
         }
         self.notes[e].ty = type.STRING;
+        return true;
+    }
+
+    // both sides go where the if goes, so an owned value moves in from whichever side runs. a variable
+    // moved on one side counts as moved after it, like in an if statement
+    func check_choose(mut self, scope: int, e: int, c: int, a: int, b: int, expected: int) -> bool {
+        if !self.check_value(scope, c, type.BOOL) {
+            return false;
+        }
+        if !self.check_value(scope, a, expected) {
+            return false;
+        }
+        t = self.ty(a);
+        if t == type.VOID {
+            return self.fail_expr(a, String.from("an if value needs a value on each side"));
+        }
+        if !self.not_kept_ref(a) || !self.check_value(scope, b, t) || !self.not_kept_ref(b) {
+            return false;
+        }
+        self.notes[e].ty = t;
         return true;
     }
 
@@ -3969,6 +3995,9 @@ impl Sema {
             ast.Expr.Format(start, count) => {
                 return self.check_format(scope, e, start, count);
             }
+            ast.Expr.Choose(c, a, b) => {
+                return self.check_choose(scope, e, c, a, b, expected);
+            }
             ast.Expr.SizeOf(name, ty) => {
                 measured = self.resolve_type(scope, ty);
                 if measured == FAIL {
@@ -4071,6 +4100,9 @@ impl Sema {
                 return true;
             }
             ast.Expr.Format(start, count) => {
+                return true;
+            }
+            ast.Expr.Choose(c, a, b) => {
                 return true;
             }
             // a field of a variable takes the whole variable, the other fields are dropped right there

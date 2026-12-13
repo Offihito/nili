@@ -1,0 +1,26 @@
+// nili only: if c { a } else { b } where a value goes
+func sign(x: int) -> int {
+    return if x > 0 { 1 } else if x < 0 { -1 } else { 0 };
+}
+func show(s: str) {
+    print(s);
+}
+func main() {
+    print(sign(5), sign(-3), sign(0));
+    n = 3;
+    word = if n == 1 { String.from("one") } else { f"{n} items" };
+    print(word);
+    show(if n > 2 { "big" } else { "small" });
+    show(&if n > 2 { String.from("owned big") } else { String.from("owned small") });
+    mut total = 0;
+    for i in 0..10 {
+        total += if i % 2 == 0 { i } else { 0 };
+    }
+    print(total, if total > 10 { 'y' } else { 'n' });
+    a = String.from("a");
+    b = String.from("b");
+    pick = if n > 0 { a } else { b };
+    print(pick);
+    x: u8 = if n > 1 { 200 } else { 7 };
+    print(x);
+}

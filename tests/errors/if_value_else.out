@@ -1,0 +1,4 @@
+tests/errors/if_value_else.nili:3:22: error: an if value needs an else, for when the condition is false
+ 3 |     x = if true { 1 };
+   |                      ^
+exit 1

@@ -1,0 +1,4 @@
+tests/errors/if_value_type.nili:3:30: error: expected int, found str
+ 3 |     x = if true { 1 } else { "one" };
+   |                              ^
+exit 1

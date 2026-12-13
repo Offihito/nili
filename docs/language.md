@@ -226,6 +226,13 @@ while let Some(top) = stack.pop() { ... }           // until the value stops mat
 defer cleanup();                // runs when the block ends, however it ends
 ```
 
+`if c { a } else { b }` where a value goes is a value too, like C's `c ? a : b`. Each side holds one
+expression, `else` can't be left out, and `else if` goes on the same way:
+
+```
+sign = if x > 0 { 1 } else if x < 0 { -1 } else { 0 };
+```
+
 `if let` and `while let` are a `match` with one pattern and `_`, so they take, lend and drop the value the
 same way.
 
