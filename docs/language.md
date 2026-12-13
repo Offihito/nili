@@ -37,7 +37,11 @@ variables and imports, but no other statements.
 - **Strings.** `"text"`, with the same escapes.
 - **Format strings.** `f"{name} is {age} years old"` is a new `String`. Between braces goes any expression
   that is text, a number, a `bool` or a `char`, which goes in like `to_string` makes it. `{{` and `}}` are the
-  braces themselves.
+  braces themselves. After a `:` comes how the value looks, `[<>^][0][width][.precision][x X b o]`:
+  `{x:.2}` has two digits after the point, `{n:5}` takes at least 5 chars, `{n:05}` pads with zeros,
+  `{s:<8}`, `{s:>8}` and `{s:^8}` put text on the left, right or middle, and `{n:x}`, `{n:X}`, `{n:b}` and
+  `{n:o}` write integers in base 16, 2 or 8. Numbers go on the right and text on the left unless the spec
+  says otherwise.
 
 ## Types
 

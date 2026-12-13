@@ -507,6 +507,65 @@ void nili_to_string_float(const char *file, uint32_t line, uint32_t column, Nili
     nili_string_from(file, line, column, out, buffer, length);
 }
 
+// f"{n:x}": digits in base 2, 8 or 16, a minus in front of a negative value
+static void format_radix(const char *file, uint32_t line, uint32_t column, NiliString *out, uint64_t magnitude,
+                         bool negative, int64_t radix, int64_t upper) {
+    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    char buffer[72];
+    int at = (int)sizeof(buffer);
+    do {
+        buffer[--at] = digits[magnitude % (uint64_t)radix];
+        magnitude /= (uint64_t)radix;
+    } while (magnitude > 0);
+    if (negative)
+        buffer[--at] = '-';
+    nili_string_from(file, line, column, out, buffer + at, (int64_t)sizeof(buffer) - at);
+}
+
+void nili_format_radix_int(const char *file, uint32_t line, uint32_t column, NiliString *out, int64_t value,
+                           int64_t radix, int64_t upper) {
+    uint64_t magnitude = value < 0 ? (uint64_t)0 - (uint64_t)value : (uint64_t)value;
+    format_radix(file, line, column, out, magnitude, value < 0, radix, upper);
+}
+
+void nili_format_radix_uint(const char *file, uint32_t line, uint32_t column, NiliString *out, uint64_t value,
+                            int64_t radix, int64_t upper) {
+    format_radix(file, line, column, out, value, false, radix, upper);
+}
+
+// f"{x:.2}": a fixed number of digits after the point
+void nili_format_fixed(const char *file, uint32_t line, uint32_t column, NiliString *out, double value,
+                       int64_t precision) {
+    char buffer[400];
+    int length = snprintf(buffer, sizeof(buffer), "%.*f", (int)precision, value);
+    if (length < 0 || length >= (int)sizeof(buffer))
+        length = snprintf(buffer, sizeof(buffer), "%.*e", (int)precision, value);
+    nili_string_from(file, line, column, out, buffer, length);
+}
+
+// pushes text padded to width chars. align is 1 left, 2 right, 3 center. zero pads with 0 after the sign
+void nili_string_push_padded(const char *file, uint32_t line, uint32_t column, NiliString *s, const char *ptr,
+                             int64_t len, int64_t width, int64_t align, int64_t zero) {
+    int64_t chars = 0;
+    for (int64_t i = 0; i < len; i++)
+        chars += ((unsigned char)ptr[i] & 0xC0) != 0x80;
+    int64_t pad = width > chars ? width - chars : 0;
+    if (zero) {
+        int64_t sign = len > 0 && (ptr[0] == '-' || ptr[0] == '+') ? 1 : 0;
+        nili_string_push(file, line, column, s, ptr, sign);
+        for (int64_t i = 0; i < pad; i++)
+            nili_string_push(file, line, column, s, "0", 1);
+        nili_string_push(file, line, column, s, ptr + sign, len - sign);
+        return;
+    }
+    int64_t before = align == 2 ? pad : align == 3 ? pad / 2 : 0;
+    for (int64_t i = 0; i < before; i++)
+        nili_string_push(file, line, column, s, " ", 1);
+    nili_string_push(file, line, column, s, ptr, len);
+    for (int64_t i = before; i < pad; i++)
+        nili_string_push(file, line, column, s, " ", 1);
+}
+
 void nili_to_string_bool(const char *file, uint32_t line, uint32_t column, NiliString *out, int64_t value) {
     nili_string_from(file, line, column, out, value ? "true" : "false", value ? 4 : 5);
 }

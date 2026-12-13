@@ -388,7 +388,7 @@ func is_bit_op(op: token.Kind) -> bool {
            op == token.Kind.CaretEqual || op == token.Kind.LessLessEqual || op == token.Kind.GreaterGreaterEqual;
 }
 
-func is_numeric(t: int) -> bool {
+pub func is_numeric(t: int) -> bool {
     return type.is_integer(t) || type.is_float(t);
 }
 
@@ -1636,6 +1636,9 @@ impl Sema {
             ast.Expr.Choose(c, a, b) => {
                 copy = ast.Expr.Choose(self.clone_expr(c), self.clone_expr(a), self.clone_expr(b));
             }
+            ast.Expr.Spec(value, spec) => {
+                copy = ast.Expr.Spec(self.clone_expr(value), spec);
+            }
             ast.Expr.Array(start, count) => {
                 copy = ast.Expr.Array(self.clone_list(start, count, true), count);
             }
@@ -2129,7 +2132,15 @@ impl Sema {
     // f"...": every part is text, or a value to_string turns into text. nothing is moved, the parts are only read
     func check_format(mut self, scope: int, e: int, start: int, count: int) -> bool {
         for i in 0..count {
-            part = self.list(start + i);
+            mut part = self.list(start + i);
+            mut spec_tok = -1;
+            match self.tree.exprs[part] {
+                ast.Expr.Spec(value, spec) => {
+                    spec_tok = spec;
+                    part = value;
+                }
+                _ => {}
+            }
             if !self.check_expr(scope, part, type.UNKNOWN) || !self.deref_ref(part) {
                 return false;
             }
@@ -2137,6 +2148,19 @@ impl Sema {
             if t != type.STR && t != type.STRING && !is_numeric(t) && t != type.BOOL && t != type.CHAR {
                 self.fail_expr(part, f1("an f string takes numbers, bool, char and text, not ", self.tname(t), ""));
                 return self.help(String.from("turn it into text first, or put the parts of it you need between braces"));
+            }
+            if spec_tok >= 0 {
+                spec = ast.parse_spec(&self.tree.toks[spec_tok].text);
+                if spec.precision >= 0 && t != type.FLOAT && t != type.F32 {
+                    return self.fail_tok(spec_tok, f1(".precision is for float, not ", self.tname(t), ""));
+                }
+                if spec.radix != 10 && !type.is_integer(t) {
+                    return self.fail_tok(spec_tok, f1("x, X, b and o are for integers, not ", self.tname(t), ""));
+                }
+                if spec.zero && !is_numeric(t) {
+                    return self.fail_tok(spec_tok, f1("0 padding is for numbers, not ", self.tname(t), ""));
+                }
+                self.notes[self.list(start + i)].ty = t;
             }
         }
         self.notes[e].ty = type.STRING;
@@ -3997,6 +4021,10 @@ impl Sema {
             }
             ast.Expr.Choose(c, a, b) => {
                 return self.check_choose(scope, e, c, a, b, expected);
+            }
+            // only check_format meets one
+            ast.Expr.Spec(value, spec) => {
+                return self.fail_expr(e, String.from("a format spec only goes between the braces of an f string"));
             }
             ast.Expr.SizeOf(name, ty) => {
                 measured = self.resolve_type(scope, ty);

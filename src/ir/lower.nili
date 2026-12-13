@@ -1371,11 +1371,46 @@ impl Lowerer {
         made = self.runtime(e, "nili_string_new", &none, type.STRING);
         self.store(out, made);
         for i in 0..count {
-            part = self.s.tree.lists[start + i];
+            mut part = self.s.tree.lists[start + i];
+            mut has_spec = false;
+            nothing = String.new();
+            mut spec = ast.parse_spec(&nothing);
+            match self.s.tree.exprs[part] {
+                ast.Expr.Spec(inner, spec_tok) => {
+                    part = inner;
+                    has_spec = true;
+                    spec = ast.parse_spec(&self.s.tree.toks[spec_tok].text);
+                }
+                _ => {}
+            }
             t = self.ty(part);
             value = self.lower_expr(part);
             mut text = value;
-            if t != type.STR && t != type.STRING {
+            if has_spec && (spec.radix != 10 || spec.precision >= 0) {
+                wt = wide_type(t);
+                mut wide = value;
+                if wt != t {
+                    mut widen = ir.instr(ir.Op.Convert);
+                    widen.a = value;
+                    widen.dst = self.temp(wt);
+                    self.emit(widen);
+                    wide = widen.dst;
+                }
+                mut args: Vec[ir.Operand] = Vec.new();
+                args.push(wide);
+                mut name = "nili_format_fixed";
+                if spec.radix != 10 {
+                    name = "nili_format_radix_int";
+                    if wt == type.UINT {
+                        name = "nili_format_radix_uint";
+                    }
+                    args.push(ir.int_operand(type.INT, uint(spec.radix)));
+                    args.push(ir.int_operand(type.INT, uint(int(spec.upper))));
+                } else {
+                    args.push(ir.int_operand(type.INT, uint(spec.precision)));
+                }
+                text = self.runtime(e, name, &args, type.STRING);
+            } else if t != type.STR && t != type.STRING {
                 mut wide = value;
                 if wide_type(t) != t {
                     mut widen = ir.instr(ir.Op.Convert);
@@ -1391,8 +1426,24 @@ impl Lowerer {
             mut args: Vec[ir.Operand] = Vec.new();
             args.push(self.emit_addr(out, type.STRING));
             args.push(text);
-            self.runtime(e, "nili_string_push", &args, type.VOID);
-            if t != type.STR && t != type.STRING {
+            if has_spec && spec.width > 0 {
+                // numbers line up on the right unless the spec says otherwise, text on the left
+                mut align = spec.align;
+                if align == 0 && sema.is_numeric(t) {
+                    align = 2;
+                }
+                args.push(ir.int_operand(type.INT, uint(spec.width)));
+                args.push(ir.int_operand(type.INT, uint(align)));
+                args.push(ir.int_operand(type.INT, uint(int(spec.zero))));
+                self.runtime(e, "nili_string_push_padded", &args, type.VOID);
+            } else {
+                self.runtime(e, "nili_string_push", &args, type.VOID);
+            }
+            if has_spec && (spec.radix != 10 || spec.precision >= 0) {
+                slot = self.hidden_slot(type.STRING);
+                self.store(slot, text);
+                self.drop_at(self.emit_addr(slot, type.STRING));
+            } else if t != type.STR && t != type.STRING {
                 slot = self.hidden_slot(type.STRING);
                 self.store(slot, text);
                 self.drop_at(self.emit_addr(slot, type.STRING));
@@ -1726,6 +1777,10 @@ impl Lowerer {
             }
             ast.Expr.Choose(c, a, b) => {
                 return self.lower_choose(e, c, a, b);
+            }
+            // lower_format takes these apart, sema lets none through anywhere else
+            ast.Expr.Spec(value, spec) => {
+                return self.lower_expr(value);
             }
             ast.Expr.SizeOf(name, ty) => {
                 mut i = ir.instr(ir.Op.AlignOf);

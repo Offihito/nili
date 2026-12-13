@@ -33,6 +33,86 @@ pub enum Expr {
     Format(int, int),
     // if c { a } else { b } as a value: condition, a, b
     Choose(int, int, int),
+    // {value:spec} in an f string: the value, the token holding the spec
+    Spec(int, int),
+}
+
+// what comes after : between the braces of an f string, [<>^][0][width][.precision][x X b o]
+pub struct FormatSpec {
+    ok: bool,
+    // 0 when not written, 1 left, 2 right, 3 center
+    align: int,
+    zero: bool,
+    width: int,
+    precision: int,
+    radix: int,
+    upper: bool,
+}
+
+func digits_at(cs: &Vec[char], at: int) -> int {
+    mut i = at;
+    while i < len(cs) && cs[i] >= '0' && cs[i] <= '9' {
+        i += 1;
+    }
+    return i;
+}
+
+func number_in(cs: &Vec[char], from: int, to: int) -> int {
+    mut n = 0;
+    for i in from..to {
+        n = n * 10 + (int(cs[i]) - int('0'));
+        if n > 1000 {
+            return 1000;
+        }
+    }
+    return n;
+}
+
+pub func parse_spec(text: &String) -> FormatSpec {
+    cs = text.chars();
+    mut spec = FormatSpec { ok: false, align: 0, zero: false, width: 0, precision: -1, radix: 10, upper: false };
+    mut i = 0;
+    if i < len(cs) && (cs[i] == '<' || cs[i] == '>' || cs[i] == '^') {
+        if cs[i] == '<' {
+            spec.align = 1;
+        } else if cs[i] == '>' {
+            spec.align = 2;
+        } else {
+            spec.align = 3;
+        }
+        i += 1;
+    }
+    if i < len(cs) && cs[i] == '0' {
+        spec.zero = true;
+        i += 1;
+    }
+    end = digits_at(&cs, i);
+    spec.width = number_in(&cs, i, end);
+    i = end;
+    if i < len(cs) && cs[i] == '.' {
+        after = digits_at(&cs, i + 1);
+        if after == i + 1 {
+            return spec;
+        }
+        spec.precision = number_in(&cs, i + 1, after);
+        i = after;
+    }
+    if i < len(cs) {
+        c = cs[i];
+        if c == 'x' || c == 'X' {
+            spec.radix = 16;
+            spec.upper = c == 'X';
+        } else if c == 'b' {
+            spec.radix = 2;
+        } else if c == 'o' {
+            spec.radix = 8;
+        } else {
+            return spec;
+        }
+        i += 1;
+    }
+    spec.ok = i == len(cs) && len(cs) > 0;
+    return spec;
 }
 
 pub enum Type {
@@ -308,6 +388,12 @@ impl Printer {
                 self.out.push("\n");
                 self.expr(t, left, depth + 1);
                 self.expr(t, right, depth + 1);
+            }
+            Expr.Spec(value, spec) => {
+                self.out.push("spec ");
+                self.out.push(t.toks[spec].text.clone());
+                self.out.push("\n");
+                self.expr(t, value, depth + 1);
             }
             Expr.Choose(c, a, b) => {
                 self.out.push("if\n");

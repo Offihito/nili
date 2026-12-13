@@ -1,0 +1,16 @@
+// nili only: {value:spec} in f strings, width, alignment, zero padding, precision and bases
+func main() {
+    pi = 3.14159265;
+    print(f"[{pi:.2}] [{pi:8.3}] [{pi:<8.1}|] [{-2.5:07.2}]");
+    n = 42;
+    print(f"[{n:5}] [{n:<5}] [{n:^6}] [{n:05}] [{-n:05}]");
+    print(f"[{255:x}] [{255:X}] [{5:b}] [{8:o}] [{-255:x}] [{n:08b}]");
+    x: u8 = 200;
+    big: u64 = 18446744073709551615;
+    print(f"[{x:x}] [{big:X}] [{x:>6}]");
+    name = "nili";
+    print(f"[{name:8}] [{name:>8}] [{name:^8}] [{"ç":3}]");
+    print(f"[{true:6}] [{'z':>3}] [{name}] [{n}] [{f32(1.5):.3}]");
+    m = "a:b";
+    print(f"{m} {if n > 1 { "x:y" } else { "z" }} {"q:r":>5}");
+}

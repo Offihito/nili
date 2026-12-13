@@ -376,11 +376,51 @@ impl Parser {
                     }
                     j += 1;
                 }
+                // a : outside any brackets and quotes starts the spec, like {x:.2}
+                mut colon = -1;
+                mut nest = 0;
+                mut inside = '\0';
+                mut k = i + 1;
+                while k < j {
+                    d = cs[k];
+                    k += 1;
+                    if inside != '\0' {
+                        if d == '\\' {
+                            k += 1;
+                        } else if d == inside {
+                            inside = '\0';
+                        }
+                    } else if d == '"' || d == '\'' {
+                        inside = d;
+                    } else if d == '(' || d == '[' || d == '{' {
+                        nest += 1;
+                    } else if d == ')' || d == ']' || d == '}' {
+                        nest -= 1;
+                    } else if d == ':' && nest == 0 {
+                        colon = k - 1;
+                    }
+                }
+                mut code_end = j;
+                if colon >= 0 {
+                    code_end = colon;
+                }
                 mut code = String.new();
-                for k in i + 1..j {
+                for k in i + 1..code_end {
                     code.push_char(cs[k]);
                 }
-                parts.push(self.format_value(&code, at, line, column + i + 1)?);
+                mut value = self.format_value(&code, at, line, column + i + 1)?;
+                if colon >= 0 {
+                    mut spec_text = String.new();
+                    for k in colon + 1..j {
+                        spec_text.push_char(cs[k]);
+                    }
+                    if !ast.parse_spec(&spec_text).ok {
+                        return Err(Fail { at: at, message: "a format after : is [<>^][0][width][.precision][x X b o], like {x:.2} or {n:>5}" });
+                    }
+                    spec = self.extra_token(token.Kind.String, spec_text, line, column + colon + 1);
+                    value = self.add_expr(ast.Expr.Spec(value, spec), spec);
+                }
+                parts.push(value);
                 i = j + 1;
                 piece_at = i;
             } else {

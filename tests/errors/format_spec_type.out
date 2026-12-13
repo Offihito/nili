@@ -1,0 +1,4 @@
+tests/errors/format_spec_type.nili:4:14: error: .precision is for float, not int
+ 4 |     s = f"{n:.2}";
+   |              ^
+exit 1
