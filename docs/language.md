@@ -107,6 +107,15 @@ func add(a: int, b: int) -> int {
 A function that returns a value must end every path in a `return` or a `panic`. A loop never counts as one.
 Parameters can't be assigned to. Functions can be called before the place where they are written.
 
+The last parameter can be `...T`. It takes the rest of the arguments, zero or more, as a `[]T`:
+
+```
+func sum(xs: ...int) -> int { ... }
+sum(1, 2, 3);
+```
+
+An array also goes where a `[]T` is wanted, as a view of all of it, like `sum_all([1, 2, 3])`.
+
 Generic functions take type parameters in brackets. The types come from the arguments, or from where the
 result goes:
 

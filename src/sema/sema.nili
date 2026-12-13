@@ -37,6 +37,8 @@ pub struct Symbol {
     name: int,
     is_mutable: bool,
     is_variadic: bool,
+    // a nili function whose last parameter is ...T
+    takes_rest: bool,
     // len, box, abs, min and max take any type, so their arguments are checked by hand
     is_len: bool,
     is_box: bool,
@@ -80,6 +82,7 @@ func symbol(name: int, ty: int) -> Symbol {
         name: name,
         is_mutable: false,
         is_variadic: false,
+        takes_rest: false,
         is_len: false,
         is_box: false,
         is_math: false,
@@ -163,6 +166,10 @@ pub struct Note {
     // for lowering: which builtin helper a call is, and the variant a variant or is_some and friends mean
     helper: Helper,
     variant: int,
+    // an array given for a []T parameter, lowering passes a slice of it
+    to_slice: bool,
+    // a call whose rest arguments were already put in one array
+    packed: bool,
 }
 
 pub enum Helper {
@@ -184,7 +191,8 @@ func is_anonymous(name: &String) -> bool {
 
 func note() -> Note {
     return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
-                  lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0 };
+                  lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0, to_slice: false,
+                  packed: false };
 }
 
 // the moved flags of every visible variable, so branches can be checked from the same start
@@ -1048,6 +1056,13 @@ impl Sema {
                 }
                 return self.types.slice(e);
             }
+            ast.Type.Rest(inner) => {
+                e = self.resolve_type(scope, inner);
+                if e == FAIL {
+                    return FAIL;
+                }
+                return self.types.slice(e);
+            }
             ast.Type.Generic(module, name, args, count) => {
                 return self.resolve_generic(scope, module, name, args, count);
             }
@@ -1420,7 +1435,13 @@ impl Sema {
                 return self.unify(inner, self.elem(actual), params, count, args, at);
             }
             ast.Type.Slice(inner) => {
-                if !compound || self.kind(actual) != type.Kind.Slice {
+                if !compound || (self.kind(actual) != type.Kind.Slice && self.kind(actual) != type.Kind.Array) {
+                    return true;
+                }
+                return self.unify(inner, self.elem(actual), params, count, args, at);
+            }
+            ast.Type.Rest(inner) => {
+                if !compound || (self.kind(actual) != type.Kind.Slice && self.kind(actual) != type.Kind.Array) {
                     return true;
                 }
                 return self.unify(inner, self.elem(actual), params, count, args, at);
@@ -1493,6 +1514,9 @@ impl Sema {
                 return self.mentions_unbound(inner, params, count, args);
             }
             ast.Type.Slice(inner) => {
+                return self.mentions_unbound(inner, params, count, args);
+            }
+            ast.Type.Rest(inner) => {
                 return self.mentions_unbound(inner, params, count, args);
             }
             ast.Type.Ref(is_mut, inner) => {
@@ -3146,6 +3170,17 @@ impl Sema {
         f = self.func_of(origin);
         count = self.tree.funcs[f].type_param_count;
         params = self.tree.funcs[f].type_params;
+        n = self.tree.funcs[f].param_count;
+        if n > 0 {
+            match self.tree.types[self.list(self.tree.funcs[f].params + 2 * n - 1)] {
+                ast.Type.Rest(inner) => {
+                    if !self.pack_rest(e, n - 1) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
         args = self.call_args(e);
         if len(args) != self.tree.funcs[f].param_count {
             return self.fail_expr(e, f2("expected ", to_string(self.tree.funcs[f].param_count), " arguments, got ",
@@ -3194,7 +3229,16 @@ impl Sema {
         }
         sym = self.instances[instance].sym;
         for i in 0..len(args) {
-            if !self.expect_checked(scope, args[i], self.pool[self.symbols[sym].params + i]) {
+            want = self.pool[self.symbols[sym].params + i];
+            got = self.ty(args[i]);
+            if self.kind(want) == type.Kind.Slice && self.kind(got) == type.Kind.Array && self.elem(got) == self.elem(want) {
+                if !self.take(scope, args[i]) {
+                    return false;
+                }
+                self.notes[args[i]].to_slice = true;
+                continue;
+            }
+            if !self.expect_checked(scope, args[i], want) {
                 return false;
             }
         }
@@ -3204,6 +3248,31 @@ impl Sema {
         self.notes[self.call_callee(e)].ty = type.FUNC;
         self.notes[e].ty = self.symbols[sym].return_type;
         self.notes[e].target = self.symbols[sym].decl;
+        return true;
+    }
+
+    // f(a, b, c) for f(x: int, rest: ...int) becomes f(a, [b, c]) once, the array goes in as a slice
+    func pack_rest(mut self, e: int, fixed: int) -> bool {
+        if self.notes[e].packed {
+            return true;
+        }
+        args = self.call_args(e);
+        if len(args) < fixed {
+            return self.fail_expr(e, f2("expected at least ", to_string(fixed), " arguments, got ", to_string(len(args)), ""));
+        }
+        mut rest: Vec[int] = Vec.new();
+        for i in fixed..len(args) {
+            rest.push(args[i]);
+        }
+        rest_count = len(rest);
+        array = self.add_expr(ast.Expr.Array(self.add_list(&rest), rest_count), self.tree.expr_at[e]);
+        mut all: Vec[int] = Vec.new();
+        for i in 0..fixed {
+            all.push(args[i]);
+        }
+        all.push(array);
+        self.tree.exprs[e] = ast.Expr.Call(self.call_callee(e), self.add_list(&all), fixed + 1);
+        self.notes[e].packed = true;
         return true;
     }
 
@@ -3259,7 +3328,7 @@ impl Sema {
 impl Sema {
     func check_call(mut self, scope: int, e: int, expected: int) -> bool {
         callee = self.call_callee(e);
-        args = self.call_args(e);
+        mut args = self.call_args(e);
 
         // i32(x) and the other sized names convert like int(x), they are only names so the parser sees a call
         callee_name = self.ident_tok(callee);
@@ -3515,6 +3584,10 @@ impl Sema {
             return true;
         }
 
+        if s.takes_rest && !self.pack_rest(e, s.param_count - 1) {
+            return false;
+        }
+        args = self.call_args(e);
         if !s.is_variadic && len(args) != s.param_count {
             return self.fail_expr(e, f2("expected ", to_string(s.param_count), " arguments, got ", to_string(len(args)), ""));
         }
@@ -3527,6 +3600,34 @@ impl Sema {
             }
             // builtins never keep what they read, so a String given for text is lent, not moved
             reads_text = s.is_variadic || expected_arg == type.STR;
+            // an array goes where a slice is wanted as a view of it, kept until the statement ends
+            if self.kind(expected_arg) == type.Kind.Slice {
+                mut hint = type.UNKNOWN;
+                match self.tree.exprs[arg] {
+                    ast.Expr.Array(start, n) => {
+                        hint = self.types.array(self.elem(expected_arg), n);
+                    }
+                    _ => {}
+                }
+                if !self.check_expr(scope, arg, hint) {
+                    return false;
+                }
+                at = self.ty(arg);
+                if self.kind(at) == type.Kind.Array && self.elem(at) == self.elem(expected_arg) {
+                    if !self.take(scope, arg) {
+                        return false;
+                    }
+                    self.notes[arg].to_slice = true;
+                    continue;
+                }
+                if at != expected_arg {
+                    return self.fail_expr(arg, f2("expected ", self.tname(expected_arg), ", found ", self.tname(at), ""));
+                }
+                if !self.take(scope, arg) {
+                    return false;
+                }
+                continue;
+            }
             if reads_text {
                 if !self.check_text(scope, arg, expected_arg) {
                     return false;
@@ -5613,6 +5714,18 @@ impl Sema {
             return false;
         }
         self.symbols[sym].is_pub = self.tree.funcs[f].is_pub;
+        count = self.tree.funcs[f].param_count;
+        if count > 0 {
+            match self.tree.types[self.list(self.tree.funcs[f].params + 2 * count - 1)] {
+                ast.Type.Rest(inner) => {
+                    if self.tree.funcs[f].is_extern {
+                        return self.fail_tok(name, String.from("an extern function cannot take ...T, c passes the rest its own way"));
+                    }
+                    self.symbols[sym].takes_rest = true;
+                }
+                _ => {}
+            }
+        }
         if self.tree.funcs[f].is_extern && !self.c_signature(f, sym) {
             return false;
         }

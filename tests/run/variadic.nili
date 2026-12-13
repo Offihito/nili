@@ -1,0 +1,47 @@
+// nili only: ...T takes the rest of the arguments, and an array goes where a slice is wanted
+func sum(xs: ...int) -> int {
+    mut s = 0;
+    for x in xs {
+        s += x;
+    }
+    return s;
+}
+func join(sep: str, parts: ...str) -> String {
+    mut out = String.new();
+    for i in 0..len(parts) {
+        if i > 0 {
+            out.push(sep);
+        }
+        out.push(parts[i]);
+    }
+    return out;
+}
+func longest(words: []String) -> int {
+    mut best = 0;
+    for w in words {
+        best = max(best, len(w));
+    }
+    return best;
+}
+func total(xs: []int) -> int {
+    return sum(xs[0], xs[1]);
+}
+func main() {
+    print(sum(), sum(5), sum(1, 2, 3, 4));
+    print(join(", ", "a", "b", "c"), join("-"));
+    print(longest([String.from("hi"), String.from("hello")]));
+    print(total([10, 20, 30]));
+    a = [7, 8];
+    print(sum(a[0], a[1]), total(a[..]));
+    generic_main();
+}
+
+func count[T](xs: ...T) -> int {
+    return len(xs);
+}
+func first[T](xs: []T) -> T {
+    return xs[0];
+}
+func generic_main() {
+    print(count(1, 2, 3), count("a"), first([4, 5]));
+}

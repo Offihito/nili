@@ -1674,8 +1674,26 @@ impl Lowerer {
         return read.dst;
     }
 
+    // an array given for a []T: kept in a hidden slot until the statement ends, and a slice of all of it
+    func lower_as_slice(mut self, e: int, slice_type: int) -> ir.Operand {
+        t = self.ty(e);
+        self.s.notes[e].to_slice = false;
+        addr = self.keep_fresh(e);
+        self.s.notes[e].to_slice = true;
+        mut i = self.at_expr(ir.Op.Slice, e);
+        i.a = addr;
+        i.b = ir.int_operand(type.INT, 0);
+        i.c = ir.int_operand(type.INT, uint(self.s.types.infos[self.at(t)].length));
+        i.dst = self.temp(slice_type);
+        self.emit(i);
+        return i.dst;
+    }
+
     func lower_expr(mut self, e: int) -> ir.Operand {
         t = self.ty(e);
+        if self.s.notes[e].to_slice {
+            return self.lower_as_slice(e, self.s.types.slice(self.s.types.elem(t)));
+        }
         match self.s.tree.exprs[e] {
             ast.Expr.Literal(tok) => {
                 k = self.s.tree.toks[tok].kind;

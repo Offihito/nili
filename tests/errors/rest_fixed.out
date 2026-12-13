@@ -1,0 +1,4 @@
+tests/errors/rest_fixed.nili:6:6: error: expected at least 2 arguments, got 1
+ 6 |     f(1);
+   |      ^
+exit 1

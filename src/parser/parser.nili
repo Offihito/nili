@@ -696,6 +696,16 @@ impl Parser {
 
     // references only appear here, so they can never outlive the call that made them
     func param_type(mut self) -> Result[int, Fail] {
+        // ...T: the rest of the arguments, only as the last parameter
+        if self.check(token.Kind.DotDot) && self.next_kind() == token.Kind.Dot {
+            self.advance();
+            self.advance();
+            elem = self.parse_type()?;
+            if !self.check(token.Kind.RightParen) {
+                return Err(self.fail("only the last parameter can take the rest of the arguments"));
+            }
+            return Ok(self.add_type(ast.Type.Rest(elem)));
+        }
         if !self.eat(token.Kind.Amp) {
             return self.parse_type();
         }

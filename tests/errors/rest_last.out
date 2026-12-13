@@ -1,0 +1,4 @@
+tests/errors/rest_last.nili:2:18: error: only the last parameter can take the rest of the arguments
+ 2 | func f(xs: ...int, y: int) {
+   |                  ^
+exit 1

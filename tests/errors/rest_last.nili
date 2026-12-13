@@ -1,0 +1,6 @@
+// nili only: only the last parameter takes the rest
+func f(xs: ...int, y: int) {
+}
+
+func main() {
+}
