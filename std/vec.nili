@@ -115,8 +115,32 @@ func merge_pass[T](from: &Vec[T], to: &mut Vec[T], width: int, less: &func(&T, &
             mut a = lo;
             mut b = mid;
             mut k = lo;
+            mut a_back = mid - 1;
+            mut b_back = hi - 1;
+            mut k_back = hi - 1;
+            // the front takes the smallest and the back the largest, two chains the cpu runs side by side.
+            // both runs keep two items, so the ends never take the same one even if less is inconsistent
+            while a < a_back && b < b_back {
+                x = from[a];
+                y = from[b];
+                takes_b = less(&y, &x);
+                to[k] = if takes_b { y } else { x };
+                b += int(takes_b);
+                a += 1 - int(takes_b);
+                k += 1;
+                xl = from[a_back];
+                yl = from[b_back];
+                takes_a = less(&yl, &xl);
+                to[k_back] = if takes_a { xl } else { yl };
+                a_back -= int(takes_a);
+                b_back -= 1 - int(takes_a);
+                k_back -= 1;
+            }
+            // what is left of both runs fills to[k..k_back], front to back
+            a_end = a_back + 1;
+            b_end = b_back + 1;
             // without a branch on which side wins, random data costs no mispredictions
-            while a < mid && b < hi {
+            while a < a_end && b < b_end {
                 x = from[a];
                 y = from[b];
                 takes_b = less(&y, &x);
@@ -125,12 +149,12 @@ func merge_pass[T](from: &Vec[T], to: &mut Vec[T], width: int, less: &func(&T, &
                 a += 1 - int(takes_b);
                 k += 1;
             }
-            while a < mid {
+            while a < a_end {
                 to[k] = from[a];
                 a += 1;
                 k += 1;
             }
-            while b < hi {
+            while b < b_end {
                 to[k] = from[b];
                 b += 1;
                 k += 1;

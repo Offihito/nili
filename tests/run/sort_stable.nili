@@ -1,0 +1,31 @@
+// nili only: sort_by keeps equal keys in order and every item once, for sizes around the run and merge edges
+import std.vec;
+
+struct P { key: int, at: int }
+
+func by_key(a: &P, b: &P) -> bool { return a.key < b.key; }
+
+func main() {
+    mut x = 7;
+    mut bad = 0;
+    for size in [0, 1, 2, 3, 5, 24, 25, 47, 48, 49, 100, 1000, 4097, 100000] {
+        for keys in [2, 10, 1000000] {
+            mut v: Vec[P] = Vec.new();
+            for i in 0..size {
+                x = (x * 1103515245 + 12345) % 2147483648;
+                v.push(P { key: x % keys, at: i });
+            }
+            vec.sort_by(&mut v, &by_key);
+            for i in 1..len(v) {
+                if v[i].key < v[i - 1].key || (v[i].key == v[i - 1].key && v[i].at < v[i - 1].at) {
+                    bad += 1;
+                }
+            }
+            mut seen: Vec[bool] = Vec.new();
+            for i in 0..size { seen.push(false); }
+            for i in 0..len(v) { seen[v[i].at] = true; }
+            for i in 0..size { if !seen[i] { bad += 1; } }
+        }
+    }
+    print(bad);
+}
