@@ -609,6 +609,7 @@ nili build k.nili -o k.o --freestanding [--target cpu]
 nili run app.nili [args...]                build it, run it with the args and give back its exit code
 nili -c app.nili                           only check it
 nili -t | -p | -i | -l app.nili            show the tokens, the tree, the ir or the llvm ir
+nili fmt [--check] files...                lay the files out, or only say which ones are not
 nili --version
 ```
 
@@ -619,3 +620,7 @@ compiles it every time for now.
 
 Errors show the line with a caret under the problem. Most of them also have a `help:` line that says how to fix
 it.
+
+`nili fmt` puts each line inside braces at four spaces a brace and one space between tokens where it reads
+well, like `x = a + -b;` and `f(a, b)`. It keeps the line breaks, comments, one blank line of a run, and how
+continuation lines line up. If the result would read as different tokens, it leaves the file alone and says so.

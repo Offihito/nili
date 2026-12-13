@@ -1,0 +1,13 @@
+func  main( ){
+// top
+  x=1+ -2 ;   // tail
+
+
+
+  if x>0&&!false {print( x ) ;}
+    y = [1,2 ,3][0..2];
+  p = Point { x: 1,
+              y: 2 };
+}
+struct Point { x: int, y: int
+}

@@ -73,5 +73,11 @@ exit 7" ] || [ "$cached" != 1 ]; then
     fi
 done
 
+# nili fmt lays a messy file out the same way every time, and --check says when one is not laid out
+cp tests/fmt/messy.nili "$tmp/messy.nili"
+"$nili" fmt --check "$tmp/messy.nili" 2>/dev/null && { echo "FAIL fmt --check passed a messy file"; failed=1; }
+"$nili" fmt "$tmp/messy.nili" && cmp -s "$tmp/messy.nili" tests/fmt/messy.want || { echo "FAIL fmt output"; diff tests/fmt/messy.want "$tmp/messy.nili"; failed=1; }
+"$nili" fmt --check "$tmp/messy.nili" tests/fmt/messy.want || { echo "FAIL fmt is not stable"; failed=1; }
+
 [ "$failed" -eq 0 ] && echo "run tests passed"
 exit "$failed"

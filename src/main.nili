@@ -7,6 +7,7 @@ import sema.sema;
 import ir.lower;
 import codegen.codegen;
 import codegen.runtime_text;
+import fmt.fmt;
 import platform;
 
 extern func write(fd: i32, data: *u8, size: u64) -> i64;
@@ -23,6 +24,7 @@ mut freestanding = false;
 mut target_arch = String.new();
 // -O0 to -O3 for build, 2 when not given
 mut opt_level = 2;
+
 
 // text as it is, print would add a newline. the bytes live until write is done, so this is safe to call
 ikwid func put(fd: int, text: str) {
@@ -551,6 +553,57 @@ func is_link_input(arg: &String) -> bool {
     return named || linker || file || shared || arg == "-static";
 }
 
+// nili fmt [--check] files: rewrites each file formatted, or with --check only says which ones are not
+func format_files(count: int) -> int {
+    mut check = false;
+    mut first = 2;
+    if arg(2) == "--check" {
+        check = true;
+        first = 3;
+    }
+    mut status = 0;
+    for i in first..count {
+        path = arg(i);
+        match read_file(path) {
+            Ok(source) => {
+                match fmt.format(source) {
+                    Ok(text) => {
+                        if text != source {
+                            if check {
+                                put(2, path);
+                                put(2, " is not formatted\n");
+                                status = 1;
+                            } else {
+                                match write_file(path, text) {
+                                    Ok(n) => {}
+                                    Err(e) => {
+                                        put(2, e);
+                                        put(2, "\n");
+                                        status = 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        put(2, path);
+                        put(2, ": ");
+                        put(2, e);
+                        put(2, "\n");
+                        status = 1;
+                    }
+                }
+            }
+            Err(e) => {
+                put(2, e);
+                put(2, "\n");
+                status = 1;
+            }
+        }
+    }
+    return status;
+}
+
 // the release names this, ci checks it against the tag
 VERSION = "0.2.0";
 
@@ -612,11 +665,15 @@ func main() -> int {
     if count >= 3 && mode == "run" {
         return run(count);
     }
+    if count >= 3 && mode == "fmt" {
+        return format_files(count);
+    }
 
     put(2, "usage: nili -t|-p|-c|-i|-l <file>\n");
     put(2, "       nili build <file> -o <out> [-O0..-O3] [-Ldir -lname -Wl,opt -static lib.a...]\n");
     put(2, "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n");
     put(2, "       nili run <file> [args...]\n");
+    put(2, "       nili fmt [--check] <file>...\n");
     put(2, "       nili --version\n");
     return 1;
 }
