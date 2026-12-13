@@ -296,6 +296,8 @@ ikwid func unfolded_globals(ctors: *u8) -> String {
 
 // past this many items a constant [v; n] is filled by a loop, so huge tables do not blow up the module
 FILL_LIMIT = 65536;
+// inbounds and nuw of a getelementptr, for addresses already checked against a length
+INBOUNDS_NUW: u32 = 5;
 
 func name_of(prefix: str, name: &String) -> String {
     mut out = String.from(prefix);
@@ -962,9 +964,10 @@ impl Codegen {
             args.push(s.length);
             self.call_panic(self.panic_index_type, self.panic_index_func, &args);
 
+            // checked against the length above, so the address stays inside and the index is not negative
             llvm.LLVMPositionBuilderAtEnd(bu, ok_block);
             indices = one(index);
-            return llvm.LLVMBuildGEP2(bu, self.llvm_type(s.elem), s.ptr, indices.as_ptr(), 1, "");
+            return llvm.LLVMBuildGEPWithNoWrapFlags(bu, self.llvm_type(s.elem), s.ptr, indices.as_ptr(), 1, "", INBOUNDS_NUW);
         }
     }
 
@@ -991,7 +994,7 @@ impl Codegen {
             mut slice = llvm.LLVMGetPoison(self.slice_type);
             indices = one(first);
             slice = llvm.LLVMBuildInsertValue(bu, slice,
-                llvm.LLVMBuildGEP2(bu, self.llvm_type(s.elem), s.ptr, indices.as_ptr(), 1, ""), 0, "");
+                llvm.LLVMBuildGEPWithNoWrapFlags(bu, self.llvm_type(s.elem), s.ptr, indices.as_ptr(), 1, "", INBOUNDS_NUW), 0, "");
             return llvm.LLVMBuildInsertValue(bu, slice, llvm.LLVMBuildSub(bu, last, first, ""), 1, "");
         }
     }
@@ -2714,11 +2717,22 @@ impl Codegen {
             nounwind = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("nounwind", 8), 0);
             captures = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("captures", 8), 0);
             cold = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("cold", 4), 0);
+            // nili never reads errno, so the c math functions touch no memory and can become vector instructions
+            pure_math = ["sqrt", "cbrt", "pow", "exp", "log", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "floor", "ceil", "round", "trunc", "fmod", "hypot"];
+            pure = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("memory", 6), 0);
+            returns = llvm.LLVMCreateEnumAttribute(self.context, llvm.LLVMGetEnumAttributeKindForName("willreturn", 10), 0);
             mut f = llvm.LLVMGetFirstFunction(self.module);
             while !is_null(f) {
                 mut length: Vec[u64] = Vec.new();
                 length.push(0);
                 name = from_c(llvm.LLVMGetValueName2(f, length.as_ptr()));
+                for m in 0..len(pure_math) {
+                    if llvm.LLVMIsDeclaration(f) != 0 && name == pure_math[m] {
+                        llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, nounwind);
+                        llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, pure);
+                        llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, returns);
+                    }
+                }
                 if llvm.LLVMIsDeclaration(f) != 0 && len(name) >= 5 && name.slice(0, 5) == "nili_" &&
                    name != "nili_set_args" {
                     llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, nounwind);

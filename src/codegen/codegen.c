@@ -574,8 +574,9 @@ static LLVMValueRef emit_index(Codegen *gen, const IrInstr *instr, LLVMValueRef 
                            i32_const(gen, instr->b.type == TYPE_INT), length};
     call_panic(gen, gen->panic_index_type, gen->panic_index_func, args, 6);
 
+    // checked against the length above, so the address stays inside and the index is not negative
     LLVMPositionBuilderAtEnd(builder, ok_block);
-    return LLVMBuildGEP2(builder, llvm_type(gen, elem), ptr, &index, 1, "");
+    return LLVMBuildGEPWithNoWrapFlags(builder, llvm_type(gen, elem), ptr, &index, 1, "", LLVMGEPFlagInBounds | LLVMGEPFlagNUW);
 }
 
 // start <= end <= length, compared unsigned for the same reason as emit_index
@@ -598,7 +599,7 @@ static LLVMValueRef emit_slice(Codegen *gen, const IrInstr *instr, LLVMValueRef 
 
     LLVMPositionBuilderAtEnd(builder, ok_block);
     LLVMValueRef slice = LLVMGetPoison(gen->slice_type);
-    slice = LLVMBuildInsertValue(builder, slice, LLVMBuildGEP2(builder, llvm_type(gen, elem), ptr, &start, 1, ""), 0, "");
+    slice = LLVMBuildInsertValue(builder, slice, LLVMBuildGEPWithNoWrapFlags(builder, llvm_type(gen, elem), ptr, &start, 1, "", LLVMGEPFlagInBounds | LLVMGEPFlagNUW), 0, "");
     return LLVMBuildInsertValue(builder, slice, LLVMBuildSub(builder, end, start, ""), 1, "");
 }
 
@@ -1581,9 +1582,20 @@ static void runtime_attributes(Codegen *gen) {
     LLVMAttributeRef nounwind = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("nounwind", 8), 0);
     LLVMAttributeRef captures = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("captures", 8), 0);
     LLVMAttributeRef cold = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("cold", 4), 0);
+    // nili never reads errno, so the c math functions touch no memory and can become vector instructions
+    static const char *const pure_math[] = {"sqrt", "cbrt", "pow", "exp", "log", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "floor", "ceil", "round", "trunc", "fmod", "hypot"};
+    LLVMAttributeRef pure = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("memory", 6), 0);
+    LLVMAttributeRef returns = LLVMCreateEnumAttribute(gen->context, LLVMGetEnumAttributeKindForName("willreturn", 10), 0);
     for (LLVMValueRef f = LLVMGetFirstFunction(gen->module); f; f = LLVMGetNextFunction(f)) {
         size_t length;
         const char *name = LLVMGetValueName2(f, &length);
+        for (size_t m = 0; m < sizeof pure_math / sizeof *pure_math; m++) {
+            if (LLVMIsDeclaration(f) && strcmp(name, pure_math[m]) == 0) {
+                LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, nounwind);
+                LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, pure);
+                LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, returns);
+            }
+        }
         if (!LLVMIsDeclaration(f) || length < 5 || strncmp(name, "nili_", 5) != 0 || strcmp(name, "nili_set_args") == 0)
             continue;
         LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, nounwind);

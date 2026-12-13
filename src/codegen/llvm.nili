@@ -136,6 +136,7 @@ pub extern func LLVMBuildAlloca(builder: *u8, ty: *u8, name: str) -> *u8;
 pub extern func LLVMBuildLoad2(builder: *u8, ty: *u8, ptr: *u8, name: str) -> *u8;
 pub extern func LLVMBuildStore(builder: *u8, value: *u8, ptr: *u8) -> *u8;
 pub extern func LLVMBuildGEP2(builder: *u8, ty: *u8, ptr: *u8, indices: **u8, count: u32, name: str) -> *u8;
+pub extern func LLVMBuildGEPWithNoWrapFlags(builder: *u8, ty: *u8, ptr: *u8, indices: **u8, count: u32, name: str, flags: u32) -> *u8;
 pub extern func LLVMBuildStructGEP2(builder: *u8, ty: *u8, ptr: *u8, index: u32, name: str) -> *u8;
 pub extern func LLVMBuildExtractValue(builder: *u8, aggregate: *u8, index: u32, name: str) -> *u8;
 pub extern func LLVMBuildInsertValue(builder: *u8, aggregate: *u8, value: *u8, index: u32, name: str) -> *u8;
