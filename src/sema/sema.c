@@ -3047,6 +3047,10 @@ static bool check_var_decl(Sema *sema, Scope *scope, AstStmt *stmt) {
         if (existing && existing->type == TYPE_FUNC && !existing->decl)
             existing = NULL;
 
+        // names the compiler makes for a loop are new in every loop, an inner one never assigns the outer one
+        if (name.length > 4 && strncmp(name.start, "for.", 4) == 0)
+            existing = NULL;
+
         if (existing && existing->type == TYPE_FUNC) {
             set_error(sema, name.line, name.column, "cannot assign to function '%.*s'", (int)name.length, name.start);
             return false;

@@ -1,0 +1,11 @@
+func main() {
+    v = [1, 2];
+    w = [10, 20, 30];
+    mut t = 0;
+    for a in v { for b in w { t += a * b; } }
+    print(t);
+    for a in [1, 2] { for b in [10, 20, 30] { t += a * b; } }
+    print(t);
+    for c in "ab" { for d in "xyz" { t += 1; } }
+    print(t);
+}

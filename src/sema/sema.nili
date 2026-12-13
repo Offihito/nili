@@ -4878,6 +4878,10 @@ impl Sema {
             if existing >= 0 && self.symbols[existing].ty == type.FUNC {
                 existing = -1;
             }
+            // names the compiler makes for a loop are new in every loop, an inner one never assigns the outer one
+            if len(self.text(name)) > 4 && self.text(name).slice(0, 4) == "for." {
+                existing = -1;
+            }
             if existing >= 0 && self.symbols[existing].is_type {
                 return self.fail_tok(name, f1("cannot assign to type '", self.text(name), "'"));
             }
