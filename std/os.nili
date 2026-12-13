@@ -1,0 +1,31 @@
+// the program's surroundings: stderr, exit, the environment, the clock
+import std.c;
+
+// text and a newline on stderr, what has gone to stdout is written out first
+pub ikwid func eprint(text: str) {
+    c.nili_eprint(text);
+}
+
+// ends the program right away with code. buffered output is written, nothing is dropped
+pub ikwid func exit(code: int) {
+    c.exit(i32(code));
+}
+
+// the variable from the environment, None when it is not set
+pub ikwid func env(name: str) -> Option[String] {
+    value = c.getenv(name);
+    if is_null(value) {
+        return None;
+    }
+    return Some(from_c(value));
+}
+
+// runs a command through the shell, its exit status
+pub ikwid func shell(command: str) -> int {
+    return int(c.system(command));
+}
+
+// milliseconds since 1970-01-01 utc
+pub ikwid func now_ms() -> int {
+    return int(c.nili_now_ms());
+}

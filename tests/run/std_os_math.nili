@@ -1,0 +1,19 @@
+// nili only: std.math, std.os and std.random
+import std.math;
+import std.os;
+import std.random;
+
+func main() {
+    print(math.sqrt(2.0), math.pow(2.0, 10.0), math.floor(-2.5), math.round(2.5));
+    print(math.sin(math.PI / 2.0), math.gcd(12, -18), math.ipow(3, 4), math.is_nan(math.sqrt(-1.0)));
+    mut r = random.new(42);
+    a = r.below(100);
+    mut r2 = random.new(42);
+    print(a == r2.below(100), r.between(5, 5), r.fraction() < 1.0);
+    t = os.now_ms();
+    print(t > 1700000000000);
+    print(os.env("NILI_SURELY_NOT_SET").is_none());
+    os.eprint("to stderr");
+    os.exit(3);
+    print("not reached");
+}

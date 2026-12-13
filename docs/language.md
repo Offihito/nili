@@ -343,6 +343,25 @@ own imports can use.
 
   Each one takes a function that gets `&T`.
 - `std.text`: `join(&parts, sep)`, `repeat(text, n)`, `pad_left(text, width)` and `pad_right(text, width)`.
+- `std.math`, on `float`:
+  - `PI`, `TAU`, `E`
+  - `sqrt`, `cbrt`, `pow`, `exp`, `ln`, `log2`, `log10`
+  - `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`
+  - `floor`, `ceil`, `round`, `trunc`, `fmod`, `hypot`
+  - `is_nan`, `radians`, `degrees`
+  - on `int`: `gcd(a, b)` and `ipow(base, exp)`
+- `std.os`:
+  - `eprint(text)`, a line on stderr
+  - `exit(code)`, which ends the program at once and drops nothing
+  - `env(name) -> Option[String]`
+  - `shell(command) -> int`
+  - `now_ms() -> int`, milliseconds since 1970
+- `std.random`, a seeded generator that is not for secrets:
+  - `random.new(seed)` or `random.from_time()`, then `r.next() -> u64`
+  - `r.below(n)`, from 0 up to `n`; `r.between(low, high)`, `high` included
+  - `r.fraction()`, from 0.0 up to 1.0
+  - `r.coin()`
+- `std.c` holds the C functions these call. Like any `extern`, they need `ikwid`.
 
 ```
 import std.vec;

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 // windows hands programs text in its own code page, nili wants utf-8 everywhere
 #ifdef _WIN32
@@ -275,6 +276,22 @@ static int32_t arg_count;
 static char **arg_values;
 
 // the c main hands these over before anything else runs
+// for std.os: stderr is a macro on some systems, so nili reaches it through here
+void nili_eprint(const char *text) {
+    fflush(stdout);
+    fputs(text, stderr);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+// milliseconds since 1970, timespec_get is c11 and windows has it too
+int64_t nili_now_ms(void) {
+    struct timespec now;
+    if (timespec_get(&now, TIME_UTC) != TIME_UTC)
+        return 0;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
 void nili_set_args(int32_t count, char **values) {
     arg_values = platform_args(&count, values);
     arg_count = count;

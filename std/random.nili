@@ -1,0 +1,54 @@
+// pseudo random numbers, xorshift64*. fast and fine for games and tests, not for secrets
+import std.os;
+
+pub struct Random {
+    state: u64,
+}
+
+// the same seed gives the same numbers every time
+pub func new(seed: int) -> Random {
+    mut state = u64(seed) ^ 0x9e3779b97f4a7c15;
+    if state == 0 {
+        state = 1;
+    }
+    return Random { state: state };
+}
+
+// seeded from the clock, different on each run
+pub func from_time() -> Random {
+    return new(os.now_ms());
+}
+
+impl Random {
+    // any u64
+    func next(mut self) -> u64 {
+        mut x = self.state;
+        x = x ^ (x >> 12);
+        x = x ^ (x << 25);
+        x = x ^ (x >> 27);
+        self.state = x;
+        return wrapping_mul(x, 0x2545f4914f6cdd1d);
+    }
+
+    // 0 up to but not including n, n has to be above 0
+    func below(mut self, n: int) -> int {
+        if n <= 0 {
+            panic("below needs a number above 0");
+        }
+        return int(self.next() % u64(n));
+    }
+
+    // low up to and including high
+    func between(mut self, low: int, high: int) -> int {
+        return low + self.below(high - low + 1);
+    }
+
+    // 0.0 up to but not including 1.0
+    func fraction(mut self) -> float {
+        return float(self.next() >> 11) / 9007199254740992.0;
+    }
+
+    func coin(mut self) -> bool {
+        return self.next() >> 63 == 1;
+    }
+}

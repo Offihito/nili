@@ -1,0 +1,66 @@
+// numbers beyond + - * /, on float. the c library does the work
+import std.c;
+
+pub PI = 3.141592653589793;
+pub TAU = 6.283185307179586;
+pub E = 2.718281828459045;
+
+pub ikwid func sqrt(x: float) -> float { return c.sqrt(x); }
+pub ikwid func cbrt(x: float) -> float { return c.cbrt(x); }
+pub ikwid func pow(x: float, y: float) -> float { return c.pow(x, y); }
+pub ikwid func exp(x: float) -> float { return c.exp(x); }
+// the natural log, e based
+pub ikwid func ln(x: float) -> float { return c.log(x); }
+pub ikwid func log2(x: float) -> float { return c.log2(x); }
+pub ikwid func log10(x: float) -> float { return c.log10(x); }
+pub ikwid func sin(x: float) -> float { return c.sin(x); }
+pub ikwid func cos(x: float) -> float { return c.cos(x); }
+pub ikwid func tan(x: float) -> float { return c.tan(x); }
+pub ikwid func asin(x: float) -> float { return c.asin(x); }
+pub ikwid func acos(x: float) -> float { return c.acos(x); }
+pub ikwid func atan(x: float) -> float { return c.atan(x); }
+pub ikwid func atan2(y: float, x: float) -> float { return c.atan2(y, x); }
+pub ikwid func sinh(x: float) -> float { return c.sinh(x); }
+pub ikwid func cosh(x: float) -> float { return c.cosh(x); }
+pub ikwid func tanh(x: float) -> float { return c.tanh(x); }
+pub ikwid func floor(x: float) -> float { return c.floor(x); }
+pub ikwid func ceil(x: float) -> float { return c.ceil(x); }
+// halfway goes away from zero
+pub ikwid func round(x: float) -> float { return c.round(x); }
+pub ikwid func trunc(x: float) -> float { return c.trunc(x); }
+// the remainder of x / y with the sign of x
+pub ikwid func fmod(x: float, y: float) -> float { return c.fmod(x, y); }
+pub ikwid func hypot(x: float, y: float) -> float { return c.hypot(x, y); }
+
+pub func is_nan(x: float) -> bool {
+    return x != x;
+}
+
+pub func radians(degrees: float) -> float {
+    return degrees * PI / 180.0;
+}
+
+pub func degrees(radians: float) -> float {
+    return radians * 180.0 / PI;
+}
+
+// greatest common divisor, always 0 or more
+pub func gcd(a: int, b: int) -> int {
+    mut x = abs(a);
+    mut y = abs(b);
+    while y != 0 {
+        t = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
+}
+
+// base to the power exp for integers, panics on overflow like * does
+pub func ipow(base: int, exp: int) -> int {
+    mut result = 1;
+    for i in 0..exp {
+        result *= base;
+    }
+    return result;
+}

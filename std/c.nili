@@ -1,0 +1,31 @@
+// the c functions the other std modules wrap, called the way c has them. each call needs ikwid
+
+pub extern func sqrt(x: float) -> float;
+pub extern func cbrt(x: float) -> float;
+pub extern func pow(x: float, y: float) -> float;
+pub extern func exp(x: float) -> float;
+pub extern func log(x: float) -> float;
+pub extern func log2(x: float) -> float;
+pub extern func log10(x: float) -> float;
+pub extern func sin(x: float) -> float;
+pub extern func cos(x: float) -> float;
+pub extern func tan(x: float) -> float;
+pub extern func asin(x: float) -> float;
+pub extern func acos(x: float) -> float;
+pub extern func atan(x: float) -> float;
+pub extern func atan2(y: float, x: float) -> float;
+pub extern func sinh(x: float) -> float;
+pub extern func cosh(x: float) -> float;
+pub extern func tanh(x: float) -> float;
+pub extern func floor(x: float) -> float;
+pub extern func ceil(x: float) -> float;
+pub extern func round(x: float) -> float;
+pub extern func trunc(x: float) -> float;
+pub extern func fmod(x: float, y: float) -> float;
+pub extern func hypot(x: float, y: float) -> float;
+
+pub extern func exit(code: i32);
+pub extern func getenv(name: str) -> *u8;
+pub extern func system(command: str) -> i32;
+pub extern func nili_eprint(text: str);
+pub extern func nili_now_ms() -> i64;

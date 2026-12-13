@@ -1,0 +1,8 @@
+1.4142135623730951 1024.0 -3.0 3.0
+1.0 6 81 true
+true 5 true
+true
+true
+exit 3
+stderr:
+to stderr
