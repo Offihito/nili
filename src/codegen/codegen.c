@@ -55,6 +55,8 @@ typedef struct {
     LLVMValueRef *temps;
     // addresses inside a packed struct, what goes through them may sit on any byte
     bool *unaligned;
+    // temps that are the tag of an enum kept as one pointer, see niche
+    bool *niche_tags;
     LLVMBasicBlockRef *blocks;
 
     CodegenError *error;
@@ -109,6 +111,13 @@ static LLVMTypeRef struct_type(Codegen *gen, const TypeInfo *info) {
     return type;
 }
 
+// an enum whose first variant holds nothing and second one box is that box alone, null when it is the first
+static bool niche(Type type) {
+    const TypeInfo *info = type_info(type);
+    return info && info->kind == TYPE_KIND_ENUM && info->variant_count == 2 && info->variant_sizes[0] == 0 &&
+           info->variant_sizes[1] == 1 && !info->is_packed && type_kind(info->field_types[0]) == TYPE_KIND_BOX;
+}
+
 static LLVMTypeRef llvm_type(Codegen *gen, Type type) {
     switch (type) {
         case TYPE_INT:
@@ -147,11 +156,22 @@ static LLVMTypeRef llvm_type(Codegen *gen, Type type) {
     // a map has the same three fields, entries instead of items
     if (info && (info->kind == TYPE_KIND_VEC || info->kind == TYPE_KIND_MAP))
         return gen->vec_type;
+    if (niche(type))
+        return LLVMPointerTypeInContext(gen->context, 0);
     // shortcut: variants do not share storage, an enum is as big as all its values together.
     // move to a union of bytes once enum sizes matter
     if (info && (info->kind == TYPE_KIND_STRUCT || info->kind == TYPE_KIND_ENUM))
         return struct_type(gen, info);
     return LLVMVoidTypeInContext(gen->context);
+}
+
+// Some(inside) of option type
+static LLVMValueRef some_of(Codegen *gen, Type option, LLVMValueRef inside) {
+    if (niche(option))
+        return inside;
+    LLVMValueRef made = LLVMBuildInsertValue(gen->builder, LLVMGetPoison(llvm_type(gen, option)),
+                                             LLVMConstInt(LLVMInt64TypeInContext(gen->context), 1, false), 0, "");
+    return LLVMBuildInsertValue(gen->builder, made, inside, 1, "");
 }
 
 // every nili symbol gets a prefix so it never clashes with libc
@@ -758,6 +778,10 @@ static void emit_drop_body(Codegen *gen, Type type, LLVMValueRef ptr) {
 
         // only the fields of the variant the tag names hold anything
         case TYPE_KIND_ENUM: {
+            if (niche(type)) {
+                call_drop(gen, info->field_types[0], ptr);
+                break;
+            }
             LLVMValueRef tag = LLVMBuildLoad2(builder, LLVMInt64TypeInContext(gen->context),
                                               LLVMBuildStructGEP2(builder, llvm, ptr, 0, ""), "");
             for (size_t v = 0; v < info->variant_count; v++) {
@@ -953,8 +977,7 @@ static bool emit_vec(Codegen *gen, const IrInstr *instr, LLVMValueRef a, LLVMVal
             LLVMValueRef got = call_runtime(gen, "nili_vec_pop", i64, args, 3);
 
             LLVMTypeRef option = llvm_type(gen, instr->dst.type);
-            LLVMValueRef some = LLVMBuildInsertValue(builder, LLVMGetPoison(option), LLVMConstInt(i64, 1, false), 0, "");
-            some = LLVMBuildInsertValue(builder, some, LLVMBuildLoad2(builder, item, slot, ""), 1, "");
+            LLVMValueRef some = some_of(gen, instr->dst.type, LLVMBuildLoad2(builder, item, slot, ""));
             LLVMValueRef has = LLVMBuildICmp(builder, LLVMIntNE, got, LLVMConstInt(i64, 0, false), "");
             *out = LLVMBuildSelect(builder, has, some, LLVMConstNull(option), "");
             return true;
@@ -1031,7 +1054,6 @@ static void key_bytes(Codegen *gen, Type key, LLVMValueRef value, LLVMValueRef *
 // Some(value) or None from an entry pointer that may be null, the value is only read when it is there
 static LLVMValueRef entry_option(Codegen *gen, LLVMTypeRef entry, LLVMValueRef found, Type option, Type value) {
     LLVMBuilderRef builder = gen->builder;
-    LLVMTypeRef i64 = LLVMInt64TypeInContext(gen->context);
     LLVMTypeRef type = llvm_type(gen, option);
     LLVMValueRef slot = entry_alloca(gen, type);
     LLVMBuildStore(builder, LLVMConstNull(type), slot);
@@ -1042,8 +1064,7 @@ static LLVMValueRef entry_option(Codegen *gen, LLVMTypeRef entry, LLVMValueRef f
 
     LLVMPositionBuilderAtEnd(builder, some);
     LLVMValueRef inside = LLVMBuildLoad2(builder, llvm_type(gen, value), LLVMBuildStructGEP2(builder, entry, found, 2, ""), "");
-    LLVMValueRef made = LLVMBuildInsertValue(builder, LLVMGetPoison(type), LLVMConstInt(i64, 1, false), 0, "");
-    LLVMBuildStore(builder, LLVMBuildInsertValue(builder, made, inside, 1, ""), slot);
+    LLVMBuildStore(builder, some_of(gen, option, inside), slot);
     LLVMBuildBr(builder, done);
 
     LLVMPositionBuilderAtEnd(builder, done);
@@ -1132,8 +1153,7 @@ static bool emit_map(Codegen *gen, const IrInstr *instr, LLVMValueRef a, LLVMVal
 
             LLVMTypeRef option = llvm_type(gen, instr->dst.type);
             LLVMValueRef inside = LLVMBuildLoad2(builder, llvm_type(gen, info->elem), LLVMBuildStructGEP2(builder, entry, slot, 2, ""), "");
-            LLVMValueRef some = LLVMBuildInsertValue(builder, LLVMGetPoison(option), LLVMConstInt(i64, 1, false), 0, "");
-            some = LLVMBuildInsertValue(builder, some, inside, 1, "");
+            LLVMValueRef some = some_of(gen, instr->dst.type, inside);
             LLVMValueRef has = LLVMBuildICmp(builder, LLVMIntNE, got, LLVMConstInt(i64, 0, false), "");
             *out = LLVMBuildSelect(builder, has, some, LLVMConstNull(option), "");
             return true;
@@ -1159,6 +1179,9 @@ static bool emit_map(Codegen *gen, const IrInstr *instr, LLVMValueRef a, LLVMVal
 
 // arrays and structs, item i goes to position i
 static bool emit_aggregate(Codegen *gen, const IrInstr *instr, LLVMValueRef *out) {
+    // None fills the box with zero, which is the null pointer
+    if (niche(instr->dst.type))
+        return operand(gen, instr->args[1], out);
     LLVMValueRef array = LLVMGetPoison(llvm_type(gen, instr->dst.type));
     for (size_t i = 0; i < instr->arg_count; i++) {
         LLVMValueRef item;
@@ -1733,6 +1756,12 @@ static bool emit_instr(Codegen *gen, const IrFunction *func, const IrInstr *inst
             break;
 
         case IR_READ:
+            // the tag of a niche enum: the pointer is there or it is not
+            if (instr->a.kind == IR_OPERAND_TEMP && gen->niche_tags[instr->a.as.index]) {
+                LLVMValueRef inner = LLVMBuildLoad2(builder, LLVMPointerTypeInContext(gen->context, 0), a, "");
+                result = LLVMBuildZExt(builder, LLVMBuildIsNotNull(builder, inner, ""), LLVMInt64TypeInContext(gen->context), "");
+                break;
+            }
             result = LLVMBuildLoad2(builder, llvm_type(gen, instr->dst.type), a, "");
             if (is_unaligned(gen, instr->a))
                 LLVMSetAlignment(result, 1);
@@ -1778,6 +1807,12 @@ static bool emit_instr(Codegen *gen, const IrFunction *func, const IrInstr *inst
         }
 
         case IR_FIELD:
+            // tag and box share the one pointer
+            if (niche(type_info(instr->a.type)->elem)) {
+                result = a;
+                gen->niche_tags[instr->dst.as.index] = instr->b.as.int_value == 0;
+                break;
+            }
             result = LLVMBuildStructGEP2(builder, llvm_type(gen, type_info(instr->a.type)->elem), a,
                                          (unsigned)instr->b.as.int_value, "");
             gen->unaligned[instr->dst.as.index] = is_unaligned(gen, instr->a) || type_info(type_info(instr->a.type)->elem)->is_packed;
@@ -1878,8 +1913,9 @@ static bool emit_func(Codegen *gen, size_t index) {
     gen->slots = calloc(func->slot_count + 1, sizeof(LLVMValueRef));
     gen->temps = calloc(func->temp_count + 1, sizeof(LLVMValueRef));
     gen->unaligned = calloc(func->temp_count + 1, sizeof(bool));
+    gen->niche_tags = calloc(func->temp_count + 1, sizeof(bool));
     gen->blocks = calloc(func->block_count + 1, sizeof(LLVMBasicBlockRef));
-    bool ok = gen->slots && gen->temps && gen->unaligned && gen->blocks;
+    bool ok = gen->slots && gen->temps && gen->unaligned && gen->niche_tags && gen->blocks;
     if (!ok)
         fail(gen, "out of memory");
 
@@ -1904,6 +1940,7 @@ static bool emit_func(Codegen *gen, size_t index) {
     free(gen->slots);
     free(gen->temps);
     free(gen->unaligned);
+    free(gen->niche_tags);
     free(gen->blocks);
     return ok;
 }

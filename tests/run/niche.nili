@@ -1,0 +1,37 @@
+struct Node {
+    left: Option[Box[Node]],
+    right: Option[Box[Node]],
+    v: int,
+}
+
+enum Tree {
+    Leaf,
+    Branch(Box[Node]),
+}
+
+func sum(n: &Node) -> int {
+    mut t = n.v;
+    match &n.left { Some(l) => { t += sum(l); } None => {} }
+    match &n.right { Some(r) => { t += sum(r); } None => {} }
+    return t;
+}
+
+func main() {
+    print(size_of(Option[Box[int]]), size_of(Node), size_of(Tree), size_of(Option[int]));
+    n = Node { left: Some(box(Node { left: None, right: None, v: 2 })), right: None, v: 1 };
+    print(sum(&n), n.left.is_some(), n.right.is_none());
+    mut v: Vec[Box[int]] = Vec.new();
+    v.push(box(7));
+    match v.pop() { Some(b) => { print(*b); } None => { print("none"); } }
+    match v.pop() { Some(b) => { print(*b); } None => { print("none"); } }
+    mut m: Map[int, Box[int]] = Map.new();
+    m.insert(1, box(5));
+    match m.remove(1) { Some(b) => { print(*b); } None => { print("none"); } }
+    print(m.remove(1).is_none());
+    t = Tree.Branch(box(Node { left: None, right: None, v: 9 }));
+    match t { Tree.Leaf => { print("leaf"); } Tree.Branch(b) => { print(b.v); } }
+    mut o: Option[Box[int]] = None;
+    o = Some(box(3));
+    got = o.unwrap();
+    print(*got);
+}
