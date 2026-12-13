@@ -783,6 +783,31 @@ static bool lower_call(Lowerer *lowerer, const AstExpr *expr, IrOperand *out) {
             ok = by_address ? lower_place(lowerer, receiver, &instr.args[0]) : lower_expr(lowerer, receiver, &instr.args[0]);
     }
 
+    // s.push(to_string(n)) writes the digits onto s, no String in between
+    const AstExpr *pushed = runtime_mut && expr->as.call.arg_count == 1 && is_named(callee->as.field.name, "push")
+                                ? expr->as.call.args[0]
+                                : NULL;
+    if (ok && pushed && pushed->kind == AST_EXPR_CALL && !pushed->as.call.target && pushed->as.call.arg_count == 1 &&
+        pushed->as.call.callee->kind == AST_EXPR_IDENT && is_named(pushed->as.call.callee->as.ident.name, "to_string") &&
+        type_is_integer(pushed->as.call.args[0]->type)) {
+        IrOperand value;
+        ok = lower_expr(lowerer, pushed->as.call.args[0], &value);
+        Type wide = wide_type(value.type);
+        if (ok && wide != value.type) {
+            IrInstr widen = {.op = IR_CONVERT, .a = value, .dst = new_temp(lowerer, wide)};
+            ok = emit(lowerer, widen);
+            value = widen.dst;
+        }
+        instr.args[1] = value;
+        instr.runtime = wide == TYPE_UINT ? "nili_string_push_uint" : "nili_string_push_int";
+        *out = (IrOperand){0};
+        if (!ok || !emit(lowerer, instr)) {
+            free(instr.args);
+            return false;
+        }
+        return true;
+    }
+
     for (size_t i = 0; ok && i < expr->as.call.arg_count; i++)
         ok = lower_expr(lowerer, expr->as.call.args[i], &instr.args[i + has_self]);
 

@@ -1182,6 +1182,14 @@ impl Lowerer {
                 args.push(self.lower_expr(receiver));
             }
         }
+        // s.push(to_string(n)) writes the digits onto s, no String in between
+        if runtime_mut && count == 1 && self.named(self.field_name(callee), "push") {
+            number = self.pushed_number(self.call_arg(e, 0));
+            if number >= 0 {
+                self.push_number(callee, args[0], self.lower_expr(number));
+                return ir.none();
+            }
+        }
         for i in 0..count {
             args.push(self.lower_expr(self.call_arg(e, i)));
         }
@@ -1373,6 +1381,41 @@ impl Lowerer {
         return self.emit_addr(slot, self.ty(e));
     }
 
+    // the integer inside to_string(n), -1 when e is anything else
+    func pushed_number(&self, e: int) -> int {
+        match self.s.tree.exprs[e] {
+            ast.Expr.Call(callee, start, n) => {
+                if n == 1 && self.s.notes[e].target < 0 && self.is_ident(callee) &&
+                   self.named(self.ident_name(callee), "to_string") && type.is_integer(self.ty(self.call_arg(e, 0))) {
+                    return self.call_arg(e, 0);
+                }
+            }
+            _ => {}
+        }
+        return -1;
+    }
+
+    // the number goes onto the String at text as a 64 bit one
+    func push_number(mut self, e: int, text: ir.Operand, amount: ir.Operand) {
+        mut args: Vec[ir.Operand] = Vec.new();
+        args.push(text);
+        t = wide_type(amount.ty);
+        if t != amount.ty {
+            mut widen = ir.instr(ir.Op.Convert);
+            widen.a = amount;
+            widen.dst = self.temp(t);
+            self.emit(widen);
+            args.push(widen.dst);
+        } else {
+            args.push(amount);
+        }
+        mut name = "nili_string_push_int";
+        if t == type.UINT {
+            name = "nili_string_push_uint";
+        }
+        self.runtime(e, name, &args, type.VOID);
+    }
+
 // f"...": a new String with each part pushed on, a value through to_string first
     func lower_format(mut self, e: int, start: int, count: int) -> ir.Operand {
         out = self.hidden_slot(type.STRING);
@@ -1394,6 +1437,11 @@ impl Lowerer {
             }
             t = self.ty(part);
             value = self.lower_expr(part);
+            // a plain integer is written straight onto the String
+            if type.is_integer(t) && (!has_spec || (spec.radix == 10 && spec.precision < 0 && spec.width == 0)) {
+                self.push_number(e, self.emit_addr(out, type.STRING), value);
+                continue;
+            }
             mut text = value;
             if has_spec && (spec.radix != 10 || spec.precision >= 0) {
                 wt = wide_type(t);

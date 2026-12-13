@@ -269,6 +269,24 @@ extern func nili_to_string_int(file: *u8, line: u32, column: u32, out: *Text, va
     }
 }
 
+// a number written straight onto the end of s, for s.push(to_string(n)) and f strings
+extern func nili_string_push_int(file: *u8, line: u32, column: u32, s: *Text, value: int) {
+    ikwid {
+        mut magnitude = u64(value);
+        if value < 0 {
+            push_byte(file, line, column, s, 45);
+            magnitude = wrapping_sub(u64(0), magnitude);
+        }
+        push_unsigned(file, line, column, s, magnitude);
+    }
+}
+
+extern func nili_string_push_uint(file: *u8, line: u32, column: u32, s: *Text, value: u64) {
+    ikwid {
+        push_unsigned(file, line, column, s, value);
+    }
+}
+
 extern func nili_to_string_uint(file: *u8, line: u32, column: u32, out: *Text, value: u64) {
     ikwid {
         empty(out);

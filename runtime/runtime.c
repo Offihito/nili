@@ -489,16 +489,62 @@ int64_t nili_format_float(char *buffer, double value) {
     return length;
 }
 
+// the digits of value written backwards from end, two at a time, and how many there are. snprintf parses its
+// format every time, this is several times faster
+static int digits_of(uint64_t value, char *end) {
+    static const char pairs[] = "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+                                "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+                                "8081828384858687888990919293949596979899";
+    char *at = end;
+    while (value >= 100) {
+        unsigned pair = (unsigned)(value % 100) * 2;
+        value /= 100;
+        *--at = pairs[pair + 1];
+        *--at = pairs[pair];
+    }
+    if (value >= 10) {
+        *--at = pairs[value * 2 + 1];
+        *--at = pairs[value * 2];
+    } else {
+        *--at = (char)('0' + value);
+    }
+    return (int)(end - at);
+}
+
 void nili_to_string_int(const char *file, uint32_t line, uint32_t column, NiliString *out, int64_t value) {
     char buffer[32];
-    int length = snprintf(buffer, sizeof(buffer), "%lld", (long long)value);
-    nili_string_from(file, line, column, out, buffer, length);
+    char *end = buffer + sizeof(buffer);
+    // the size of INT64_MIN has no positive int64_t, so the magnitude is taken as unsigned
+    uint64_t magnitude = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+    int length = digits_of(magnitude, end);
+    if (value < 0)
+        end[-++length] = '-';
+    nili_string_from(file, line, column, out, end - length, length);
+}
+
+// a number written straight onto the end of s, for s.push(to_string(n)) and f strings, no String in between
+void nili_string_push_int(const char *file, uint32_t line, uint32_t column, NiliString *s, int64_t value) {
+    char buffer[32];
+    char *end = buffer + sizeof(buffer);
+    uint64_t magnitude = value < 0 ? 0 - (uint64_t)value : (uint64_t)value;
+    int length = digits_of(magnitude, end);
+    if (value < 0)
+        end[-++length] = '-';
+    nili_string_push(file, line, column, s, end - length, length);
+}
+
+void nili_string_push_uint(const char *file, uint32_t line, uint32_t column, NiliString *s, uint64_t value) {
+    char buffer[32];
+    char *end = buffer + sizeof(buffer);
+    int length = digits_of(value, end);
+    nili_string_push(file, line, column, s, end - length, length);
 }
 
 void nili_to_string_uint(const char *file, uint32_t line, uint32_t column, NiliString *out, uint64_t value) {
     char buffer[32];
-    int length = snprintf(buffer, sizeof(buffer), "%llu", (unsigned long long)value);
-    nili_string_from(file, line, column, out, buffer, length);
+    char *end = buffer + sizeof(buffer);
+    int length = digits_of(value, end);
+    nili_string_from(file, line, column, out, end - length, length);
 }
 
 void nili_to_string_float(const char *file, uint32_t line, uint32_t column, NiliString *out, double value) {
