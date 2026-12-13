@@ -1,0 +1,9 @@
+// nili only: a method's own type parameter has to be known from the call
+struct C { n: int }
+impl C {
+    func none[T](&self) -> Option[T] { return None; }
+}
+func main() {
+    c = C { n: 1 };
+    x = c.none();
+}

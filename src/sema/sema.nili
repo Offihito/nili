@@ -3098,6 +3098,12 @@ impl Sema {
         if i < 0 {
             return -1;
         }
+        decl = self.impl_method(i, name);
+        if self.tree.funcs[self.func_of(decl)].type_param_count > 0 {
+            sym = self.template_method(decl, owner);
+            self.scopes[0].syms.push(sym);
+            return sym;
+        }
         mut args: Vec[int] = Vec.new();
         a = self.at(owner);
         for k in 0..len(self.types.infos[a].args) {
@@ -3115,6 +3121,51 @@ impl Sema {
             return -1;
         }
         return self.instances[instance].sym;
+    }
+
+    // a method with type parameters of its own is copied per call like a generic function, the symbol only
+    // points at it
+    func template_method(mut self, decl: int, owner: int) -> int {
+        f = self.func_of(decl);
+        kind = self.tree.funcs[f].self_kind;
+        mut sym = symbol(self.tree.funcs[f].name, type.FUNC);
+        sym.decl = decl;
+        sym.generic = decl;
+        sym.owner = owner;
+        sym.has_self = kind != ast.SelfKind.NoSelf;
+        sym.self_mutable = kind == ast.SelfKind.Mut;
+        sym.self_ref = kind == ast.SelfKind.Ref;
+        self.symbols.push(sym);
+        return len(self.symbols) - 1;
+    }
+
+    // m.f[U](..) of a type from a generic impl: the impl's names come first and are known from the type
+    func check_generic_method(mut self, scope: int, e: int, expected: int, sym: int) -> bool {
+        origin = self.symbols[sym].generic;
+        owner = self.symbols[sym].owner;
+        f = self.func_of(origin);
+        mut names: Vec[int] = Vec.new();
+        mut found: Vec[int] = Vec.new();
+        for i in 0..len(self.impls) {
+            if self.impl_method(i, self.tree.funcs[f].name) == origin {
+                match self.tree.stmts[self.impls[i].impl_stmt] {
+                    ast.Stmt.Impl(n, tp, tp_count, start, count) => {
+                        for k in 0..tp_count {
+                            names.push(self.list(tp + k));
+                            found.push(self.types.infos[self.at(owner)].args[k]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for k in 0..self.tree.funcs[f].type_param_count {
+            names.push(self.list(self.tree.funcs[f].type_params + k));
+            found.push(type.UNKNOWN);
+        }
+        count = len(names);
+        return self.generic_call(scope, e, expected, origin, self.add_list(&names), count, found, owner,
+                                 self.symbols[sym].self_mutable);
     }
 
     // the method's symbol, DONE when the call was a helper and is checked already
@@ -3376,7 +3427,19 @@ impl Sema {
     func check_generic_call(mut self, scope: int, e: int, expected: int, origin: int) -> bool {
         f = self.func_of(origin);
         count = self.tree.funcs[f].type_param_count;
-        params = self.tree.funcs[f].type_params;
+        mut found: Vec[int] = Vec.new();
+        for i in 0..count {
+            found.push(type.UNKNOWN);
+        }
+        return self.generic_call(scope, e, expected, origin, self.tree.funcs[f].type_params, count, found, type.UNKNOWN,
+                                 false);
+    }
+
+    // params are the names the copy binds, found what is known of them already. owner is the type of a method
+    func generic_call(mut self, scope: int, e: int, expected: int, origin: int, params: int, count: int,
+                      known: Vec[int], owner: int, self_mutable: bool) -> bool {
+        f = self.func_of(origin);
+        mut found = known;
         n = self.tree.funcs[f].param_count;
         if n > 0 {
             match self.tree.types[self.list(self.tree.funcs[f].params + 2 * n - 1)] {
@@ -3394,17 +3457,10 @@ impl Sema {
                                         to_string(len(args)), ""));
         }
 
-        mut found: Vec[int] = Vec.new();
-        for i in 0..count {
-            found.push(type.UNKNOWN);
-        }
         // a clash with the expected type is reported later as a plain mismatch, so this one stays quiet
         ret = self.tree.funcs[f].ret;
         if ret >= 0 && expected != type.UNKNOWN {
-            mut guess: Vec[int] = Vec.new();
-            for i in 0..count {
-                guess.push(type.UNKNOWN);
-            }
+            mut guess = found.clone();
             had = self.had_error;
             errors = len(self.errors);
             module = self.module;
@@ -3430,7 +3486,7 @@ impl Sema {
         if !self.all_inferred(e, params, count, &found) || !self.check_bounds(e, params, count, &found) {
             return false;
         }
-        instance = self.instance_func(origin, &found, type.UNKNOWN, params);
+        instance = self.instance_func(origin, &found, owner, params);
         if instance < 0 {
             return false;
         }
@@ -3449,7 +3505,7 @@ impl Sema {
                 return false;
             }
         }
-        if !self.check_borrows(scope, e, false) {
+        if !self.check_borrows(scope, e, self_mutable) {
             return false;
         }
         self.notes[self.call_callee(e)].ty = type.FUNC;
@@ -3631,6 +3687,9 @@ impl Sema {
             }
             if sym == DONE {
                 return true;
+            }
+            if self.symbols[sym].generic >= 0 {
+                return self.check_generic_method(scope, e, expected, sym);
             }
         } else if sym >= 0 && self.symbols[sym].ty == type.FUNC && self.symbols[sym].generic >= 0 {
             return self.check_generic_call(scope, e, expected, self.symbols[sym].generic);
@@ -5553,6 +5612,9 @@ impl Sema {
                 for i in 0..count {
                     method = self.list(start + i);
                     f = self.func_of(method);
+                    if self.tree.funcs[f].type_param_count > 0 {
+                        continue;
+                    }
                     sym = self.find_method(self.func_owner[f], self.tree.funcs[f].name);
                     if !self.check_func_body(scope, method, sym) {
                         return false;
@@ -6156,12 +6218,6 @@ impl Sema {
         if owner < 0 || !self.symbols[owner].is_type {
             return self.fail_tok(name, f1("unknown type '", self.text(name), "'"));
         }
-        for i in 0..count {
-            f = self.func_of(self.list(start + i));
-            if self.tree.funcs[f].type_param_count > 0 {
-                return self.fail_tok(self.tree.funcs[f].name, String.from("methods cannot have type parameters yet"));
-            }
-        }
         if self.symbols[owner].generic >= 0 {
             return self.declare_generic_impl(s, owner);
         }
@@ -6178,6 +6234,13 @@ impl Sema {
             if self.find_method(owner_type, mname) >= 0 {
                 return self.fail_tok(mname, f2("method '", self.text(mname), "' is already declared for ",
                                                self.tname(owner_type), ""));
+            }
+            if self.tree.funcs[f].type_param_count > 0 {
+                if !self.distinct_type_params(self.tree.funcs[f].type_params, self.tree.funcs[f].type_param_count) {
+                    return false;
+                }
+                self.scopes[0].syms.push(self.template_method(method, owner_type));
+                continue;
             }
             sym = self.declare_signature(globals, method);
             if sym < 0 {
@@ -6529,7 +6592,7 @@ impl Sema {
             mut fits = self.tree.funcs[f].self_kind == ast.SelfKind.Ref ||
                        (iterates && self.tree.funcs[f].self_kind == ast.SelfKind.Mut);
             wanted = int(method != "show" && !iterates);
-            fits = fits && self.tree.funcs[f].param_count == wanted;
+            fits = fits && self.tree.funcs[f].param_count == wanted && self.tree.funcs[f].type_param_count == 0;
             if fits && !generic {
                 sym = self.func_sym[f];
                 fits = self.symbols[sym].return_type == ret ||

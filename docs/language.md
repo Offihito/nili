@@ -192,7 +192,8 @@ enum Color { Red = 1, Green, Blue = 10 }      // int(Color.Green) is 2
 for one that isn't a char.
 
 Structs and enums can be generic (`struct Pair[A, B]`, `enum Tree[T]`), and so can their impls
-(`impl Pair[A, B]`). Methods can't have type parameters of their own yet.
+(`impl Pair[A, B]`). A method can have type parameters of its own too, like
+`func map[U](&self, f: &func(&T) -> U) -> Box[U]`, found from the call like a generic function's.
 
 A field of a box or reference is reached directly. When `b` is a `Box[Point]`, `b.x` means `(*b).x`.
 

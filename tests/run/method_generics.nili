@@ -1,0 +1,40 @@
+// nili only: methods with type parameters of their own
+struct Box[T] { v: T }
+impl Box[T] {
+    func map[U](&self, f: &func(&T) -> U) -> Box[U] {
+        return Box { v: f(&self.v) };
+    }
+    func pair[U](self, other: U) -> Pair[T, U] {
+        return Pair { a: self.v, b: other };
+    }
+}
+struct Pair[A, B] { a: A, b: B }
+struct Counter { n: int }
+impl Counter {
+    func add_all[T](mut self, items: &Vec[T], weight: &func(&T) -> int) {
+        for i in 0..len(items) {
+            self.n += weight(&items[i]);
+        }
+    }
+    func wrap[T](v: T) -> Box[T] {
+        return Box { v: v };
+    }
+}
+func main() {
+    b = Box { v: 3 };
+    c = b.map(func(x: &int) -> String { return to_string(*x * 2); });
+    d = c.map(func(s: &String) -> int { return len(s); });
+    print(c.v, d.v);
+    p = Box { v: String.from("k") }.pair(2.5);
+    print(p.a, p.b);
+    q = Counter.wrap(true);
+    print(q.v);
+    mut k = Counter { n: 0 };
+    mut words: Vec[String] = Vec.new();
+    words.push(String.from("ab"));
+    words.push(String.from("cde"));
+    k.add_all(&words, func(w: &String) -> int { return len(w); });
+    nums = Vec.from([1, 2, 3]);
+    k.add_all(&nums, func(x: &int) -> int { return *x; });
+    print(k.n);
+}

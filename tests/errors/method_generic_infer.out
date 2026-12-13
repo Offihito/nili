@@ -1,0 +1,4 @@
+tests/errors/method_generic_infer.nili:8:15: error: cannot infer type parameter 'T'
+ 8 |     x = c.none();
+   |               ^
+exit 1

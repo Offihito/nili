@@ -2978,7 +2978,9 @@ impl Lowerer {
             }
             start = self.impl_start(s);
             for k in 0..self.impl_count(s) {
-                self.declare_func(self.list(start + k), self.s.prog_module[i]);
+                if !self.is_template(self.list(start + k)) {
+                    self.declare_func(self.list(start + k), self.s.prog_module[i]);
+                }
             }
         }
         for i in 0..len(self.s.instances) {
@@ -3005,7 +3007,9 @@ impl Lowerer {
                 }
             } else if start >= 0 {
                 for k in 0..self.impl_count(s) {
-                    self.lower_func(self.list(start + k));
+                    if !self.is_template(self.list(start + k)) {
+                        self.lower_func(self.list(start + k));
+                    }
                 }
             } else if self.is_outside_var(s) {
                 // only a name for a symbol defined elsewhere, there is nothing to run
