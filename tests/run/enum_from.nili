@@ -1,0 +1,16 @@
+// nili only: Color(n) turns a number into an enum and stops on one it doesn't have
+enum Color { Red, Green, Blue }
+enum Level { Low = 10, Mid = 20, High = 15 }
+func main() {
+    for i in 0..3 {
+        c = Color(i);
+        match c {
+            Red => { print("red"); }
+            Green => { print("green"); }
+            Blue => { print("blue"); }
+        }
+    }
+    print(int(Level(20)), int(Level(15)), int(Level(u8(10))));
+    x = Level(12);
+    print("not here");
+}

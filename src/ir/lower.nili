@@ -1656,6 +1656,99 @@ impl Lowerer {
         return read.dst;
     }
 
+    // items[index] of a table made here. the index is checked like any other
+    func table_read(mut self, e: int, items: &Vec[ir.Operand], index: ir.Operand) -> ir.Operand {
+        table_type = self.s.types.array(type.INT, len(items));
+        mut table = ir.instr(ir.Op.Array);
+        table.dst = self.temp(table_type);
+        self.emit_args(table, items);
+        table_slot = self.hidden_slot(table_type);
+        self.store(table_slot, table.dst);
+        mut at = self.at_expr(ir.Op.Index, e);
+        at.a = self.emit_addr(table_slot, table_type);
+        at.b = index;
+        at.dst = self.temp(self.ptr(type.INT));
+        self.emit(at);
+        mut read = ir.instr(ir.Op.Read);
+        read.a = at.dst;
+        read.dst = self.temp(type.INT);
+        self.emit(read);
+        return read.dst;
+    }
+
+    // Color(n): table[n - lowest] is the variant with that number or -1. an n past the ends or a -1 stops the
+    // program with a message that says so
+    func enum_from_number(mut self, e: int, t: int, number: ir.Operand) -> ir.Operand {
+        mut n = number;
+        if n.ty != type.INT {
+            mut widen = self.at_expr(ir.Op.Convert, e);
+            widen.a = n;
+            widen.dst = self.temp(type.INT);
+            self.emit(widen);
+            n = widen.dst;
+        }
+        count = len(self.s.types.infos[self.at(t)].variant_sizes);
+        mut values = self.s.types.infos[self.at(t)].variant_values.clone();
+        if len(values) == 0 {
+            for v in 0..count {
+                values.push(v);
+            }
+        }
+        mut low = values[0];
+        mut high = values[0];
+        for v in values {
+            low = min(low, v);
+            high = max(high, v);
+        }
+        mut back: Vec[ir.Operand] = Vec.new();
+        for k in low..high + 1 {
+            mut tag = -1;
+            for v in 0..len(values) {
+                if values[v] == k {
+                    tag = v;
+                }
+            }
+            back.push(ir.int_operand(type.INT, uint(tag)));
+        }
+        offset = self.temp(type.INT);
+        self.op2(ir.Op.WrapSub, offset, n, ir.int_operand(type.INT, uint(low)));
+        mut as_uint = ir.instr(ir.Op.Convert);
+        as_uint.a = offset;
+        as_uint.dst = self.temp(type.UINT);
+        self.emit(as_uint);
+        inside = self.temp(type.BOOL);
+        self.op2(ir.Op.Lt, inside, as_uint.dst, ir.int_operand(type.UINT, uint(len(back))));
+        look = self.new_block();
+        good = self.new_block();
+        bad = self.new_block();
+        self.br(inside, look, bad);
+
+        self.block = bad;
+        mut fail = self.at_expr(ir.Op.Call, e);
+        fail.is_builtin = true;
+        fail.builtin = ir.Builtin.Panic;
+        mut args: Vec[ir.Operand] = Vec.new();
+        args.push(self.message("the number is not one of the enum's"));
+        self.emit_args(fail, &args);
+        self.emit(ir.instr(ir.Op.Unreachable));
+
+        self.block = look;
+        found = self.table_read(e, &back, offset);
+        kept = self.hidden_slot(type.INT);
+        self.store(kept, found);
+        known = self.temp(type.BOOL);
+        self.op2(ir.Op.Ge, known, found, ir.int_operand(type.INT, 0));
+        self.br(known, good, bad);
+
+        self.block = good;
+        mut fields: Vec[ir.Operand] = Vec.new();
+        fields.push(self.load(kept, type.INT));
+        mut i = ir.instr(ir.Op.Struct);
+        i.dst = self.temp(t);
+        self.emit_args(i, &fields);
+        return i.dst;
+    }
+
     // the side that runs stores into a hidden slot, temps never cross blocks
     func lower_choose(mut self, e: int, c: int, a: int, b: int) -> ir.Operand {
         t = self.ty(e);
@@ -2045,6 +2138,9 @@ impl Lowerer {
                 i.a = self.lower_expr(value);
                 if self.kind(i.a.ty) == type.Kind.Enum {
                     i.a = self.enum_number(e, i.a);
+                }
+                if self.kind(t) == type.Kind.Enum && i.a.ty != t {
+                    return self.enum_from_number(e, t, i.a);
                 }
                 // a conversion to the same type is a no-op
                 if i.a.ty == t {

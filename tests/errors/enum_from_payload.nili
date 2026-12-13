@@ -1,0 +1,5 @@
+// nili only: an enum whose variants hold values is not a number
+enum Shape { Dot, Circle(int) }
+func main() {
+    s = Shape(1);
+}

@@ -3549,7 +3549,7 @@ impl Sema {
             named = self.lookup(scope, callee_name);
             if named >= 0 && self.symbols[named].is_type && self.symbols[named].generic < 0 &&
                (is_numeric(self.symbols[named].ty) || self.symbols[named].ty == type.BOOL ||
-                self.symbols[named].ty == type.CHAR) {
+                self.symbols[named].ty == type.CHAR || self.plain_enum(self.symbols[named].ty)) {
                 self.tree.exprs[e] = ast.Expr.Cast(callee_name, args[0]);
                 return self.check_cast(scope, e, callee_name, args[0]);
             }
@@ -3887,9 +3887,26 @@ impl Sema {
         return true;
     }
 
+    // an enum whose variants hold nothing, so it is only its number
+    func plain_enum(&self, t: int) -> bool {
+        if self.kind(t) != type.Kind.Enum || self.generic_of(t) != type.Generic.NoGeneric {
+            return false;
+        }
+        for size in self.types.infos[self.at(t)].variant_sizes {
+            if size > 0 {
+                return false;
+            }
+        }
+        return true;
+    }
+
     func convertible(&self, from: int, to: int) -> bool {
         if from == to {
             return true;
+        }
+        // Color(n) is checked when the program runs, like char(n)
+        if self.plain_enum(to) {
+            return type.is_integer(from);
         }
         // an int to char conversion is checked when the program runs
         if to == type.CHAR {
@@ -3900,12 +3917,7 @@ impl Sema {
             return to == type.UINT;
         }
         // int(e) of an enum whose variants hold nothing is its number
-        if self.kind(from) == type.Kind.Enum && self.generic_of(from) == type.Generic.NoGeneric {
-            for size in self.types.infos[self.at(from)].variant_sizes {
-                if size > 0 {
-                    return false;
-                }
-            }
+        if self.plain_enum(from) {
             return type.is_integer(to);
         }
         from_ok = is_numeric(from) || from == type.BOOL || from == type.CHAR;
@@ -3939,6 +3951,22 @@ impl Sema {
         }
         if !self.convertible(self.ty(value), target) {
             return self.fail_expr(e, f2("cannot convert ", self.tname(self.ty(value)), " to ", self.tname(target), ""));
+        }
+        // the number goes through a table from the lowest value to the highest
+        if self.plain_enum(target) && self.ty(value) != target {
+            values = self.types.infos[self.at(target)].variant_values.clone();
+            if len(values) > 0 {
+                mut low = values[0];
+                mut high = values[0];
+                for v in values {
+                    low = min(low, v);
+                    high = max(high, v);
+                }
+                if high - low > 65536 {
+                    return self.fail_expr(e, f1("the numbers of ", self.tname(target),
+                                                " are too far apart to turn a number into one"));
+                }
+            }
         }
         self.notes[e].ty = target;
         return true;

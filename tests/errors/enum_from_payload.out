@@ -1,0 +1,4 @@
+tests/errors/enum_from_payload.nili:4:9: error: 'Shape' is a type, not a value
+ 4 |     s = Shape(1);
+   |         ^
+exit 1

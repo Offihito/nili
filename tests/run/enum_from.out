@@ -1,0 +1,7 @@
+red
+green
+blue
+20 15 10
+exit 101
+stderr:
+panic at tests/run/enum_from.nili:14:14: the number is not one of the enum's

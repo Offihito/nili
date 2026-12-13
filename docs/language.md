@@ -188,6 +188,9 @@ A variant without a number is one more than the one before it, and the first one
 enum Color { Red = 1, Green, Blue = 10 }      // int(Color.Green) is 2
 ```
 
+`Color(n)` goes the other way. A number that isn't one of the enum's stops the program, like `char(n)` does
+for one that isn't a char.
+
 Structs and enums can be generic (`struct Pair[A, B]`, `enum Tree[T]`), and so can their impls
 (`impl Pair[A, B]`). Methods can't have type parameters of their own yet.
 
