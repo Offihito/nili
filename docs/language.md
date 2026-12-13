@@ -221,14 +221,16 @@ func total[T: Shape](xs: []T) -> float { ... }     // T: A + B asks for both
 ```
 
 A generic function only takes a type that implements its bounds, and says which one is missing where it is
-called. Three traits come with the language:
+called. Four traits come with the language:
 
 - `Show`, with `func show(&self) -> String`. `print`, f strings and `to_string` show such a value through it.
 - `Eq`, with `func eq(&self, other: &T) -> bool`. `==` and `!=` call it. Without it, `==` compares every field.
 - `Ord`, with `func cmp(&self, other: &T) -> int`, below zero when `self` comes first. `<`, `<=`, `>` and `>=`
   call it.
+- `Iter`, with `func next(mut self) -> Option[T]`. `for x in it` takes `it` and calls `next` until it gives
+  `None`. A struct literal there goes in parentheses: `for i in (Count { at: 0, end: 3 }) { }`.
 
-Numbers, `bool`, `char` and text have all three already. Traits are only bounds for now: a value of "some
+Numbers, `bool`, `char` and text have `Show`, `Eq` and `Ord` already. Traits are only bounds for now: a value of "some
 type with Shape" can't be kept in a variable or a `Vec` without knowing the type.
 
 ## Expressions

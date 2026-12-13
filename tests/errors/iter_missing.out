@@ -1,0 +1,4 @@
+tests/errors/iter_missing.nili:5:14: error: cannot loop over C, only over arrays, slices, Vec, strings and types with impl Iter
+ 5 |     for x in c {
+   |              ^
+exit 1

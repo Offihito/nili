@@ -1,1 +1,2 @@
+// nili only: the message names impl Iter
 func f() { for x in 5 { } }

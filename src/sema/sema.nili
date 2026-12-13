@@ -5177,6 +5177,12 @@ impl Sema {
         if self.kind(t) == type.Kind.Ref {
             t = self.elem(t);
         }
+        k = self.kind(t);
+        if ok && (k == type.Kind.Struct || k == type.Kind.Enum) && self.has_impl(t, "Iter") {
+            ok = self.loop_iter(block, s, var, items, body, &mut parts, current);
+            self.tree.stmts[s] = ast.Stmt.Block(self.add_list(&parts), len(parts));
+            return ok;
+        }
         if ok && (t == type.STR || t == type.STRING) {
             chars = self.add_tok(token.Kind.Identifier, "chars", line, column);
             method = self.add_expr(ast.Expr.Field(items, chars), chars);
@@ -5187,7 +5193,7 @@ impl Sema {
             t = self.types.vec_of(type.CHAR);
         } else if ok && !self.is_sequence(t) && self.kind(t) != type.Kind.Vec {
             self.fail_at(line, column, f1("cannot loop over ", self.tname(t),
-                                          ", only over arrays, slices, Vec and strings"));
+                                          ", only over arrays, slices, Vec, strings and types with impl Iter"));
             ok = false;
         }
 
@@ -5240,6 +5246,45 @@ impl Sema {
         // either way the for is a block of the parts now
         self.tree.stmts[s] = ast.Stmt.Block(self.add_list(&parts), len(parts));
         return ok;
+    }
+
+    // for x in it, where it has impl Iter, becomes
+    //     { mut for.iter = it; while true { match for.iter.next() { Some(x) => { body } _ => { break; } } } }
+    func loop_iter(mut self, block: int, s: int, var: int, items: int, body: int, parts: &mut Vec[int], current: int) -> bool {
+        at = self.tree.expr_at[items];
+        line = self.tok_line(at);
+        column = self.tok_column(at);
+        here = self.tree.stmt_at[s];
+        module = self.stmt_module[s];
+        name = self.add_tok(token.Kind.Identifier, "for.iter", line, column);
+        decl = self.add_stmt(ast.Stmt.Var(false, true, name, -1, self.clone_expr(items), -1), here, module);
+        parts.push(decl);
+        if !self.check_stmt(block, decl, current) {
+            return false;
+        }
+        next = self.add_tok(token.Kind.Identifier, "next", line, column);
+        callee = self.add_expr(ast.Expr.Field(self.made_ident("for.iter", line, column), next), next);
+        none: Vec[int] = Vec.new();
+        call = self.add_expr(ast.Expr.Call(callee, self.add_list(&none), 0), next);
+        mut binds: Vec[int] = Vec.new();
+        binds.push(var);
+        first = len(self.tree.arms);
+        self.tree.arms.push(ast.Arm { is_wildcard: false, module: -1, enum_name: -1,
+                                      variant: self.add_tok(token.Kind.Identifier, "Some", line, column),
+                                      bindings: self.add_list(&binds), binding_count: 1, body: body });
+        mut stop: Vec[int] = Vec.new();
+        stop.push(self.add_stmt(ast.Stmt.Break, here, module));
+        self.tree.arms.push(ast.Arm { is_wildcard: true, module: -1, enum_name: -1,
+                                      variant: self.add_tok(token.Kind.Identifier, "_", line, column), bindings: 0,
+                                      binding_count: 0, body: self.add_stmt(ast.Stmt.Block(self.add_list(&stop), 1), here, module) });
+        matched = self.add_stmt(ast.Stmt.Match(call, first, 2), here, module);
+        yes = self.add_tok(token.Kind.KwTrue, "true", line, column);
+        mut inner: Vec[int] = Vec.new();
+        inner.push(matched);
+        loop = self.add_stmt(ast.Stmt.While(self.add_expr(ast.Expr.Literal(yes), yes),
+                                            self.add_stmt(ast.Stmt.Block(self.add_list(&inner), 1), here, module)), here, module);
+        parts.push(loop);
+        return self.check_stmt(block, loop, current);
     }
 
     func check_for(mut self, scope: int, s: int, var: int, start: int, end: int, body: int, current: int) -> bool {
@@ -6254,7 +6299,7 @@ impl Sema {
 
     // Show, Eq and Ord come with the language, numbers and text have them already
     func builtin_trait(&self, name: int) -> bool {
-        return self.is_word(name, "Show") || self.is_word(name, "Eq") || self.is_word(name, "Ord");
+        return self.is_word(name, "Show") || self.is_word(name, "Eq") || self.is_word(name, "Ord") || self.is_word(name, "Iter");
     }
 
     // shortcut: a trait is found by its name in any file, mod.Trait is not read, upgrade when two files clash
@@ -6441,6 +6486,9 @@ impl Sema {
                 method = "cmp";
                 sig = "func cmp(&self, other: &T) -> int, below zero when self comes first";
                 ret = type.INT;
+            } else if self.is_word(trait_name, "Iter") {
+                method = "next";
+                sig = "func next(mut self) -> Option[T], None once there are no more";
             }
             m = self.impl_method_named(start, count, method);
             if m < 0 {
@@ -6448,12 +6496,15 @@ impl Sema {
                 return false;
             }
             f = self.func_of(m);
-            mut fits = self.tree.funcs[f].self_kind == ast.SelfKind.Ref;
-            wanted = int(method != "show");
+            iterates = method == "next";
+            mut fits = self.tree.funcs[f].self_kind == ast.SelfKind.Ref ||
+                       (iterates && self.tree.funcs[f].self_kind == ast.SelfKind.Mut);
+            wanted = int(method != "show" && !iterates);
             fits = fits && self.tree.funcs[f].param_count == wanted;
             if fits && !generic {
                 sym = self.func_sym[f];
-                fits = self.symbols[sym].return_type == ret;
+                fits = self.symbols[sym].return_type == ret ||
+                       (iterates && self.is_generic(self.symbols[sym].return_type, type.Generic.Option));
                 if wanted == 1 {
                     fits = fits && self.pool[self.symbols[sym].params] == self.types.ref(owner_type, false);
                 }

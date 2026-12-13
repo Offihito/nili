@@ -1,0 +1,58 @@
+// nili only: a for over a type goes through its Iter impl
+struct Count {
+    at: int,
+    end: int,
+}
+
+impl Iter for Count {
+    func next(mut self) -> Option[int] {
+        if self.at >= self.end {
+            return None;
+        }
+        self.at += 1;
+        return Some(self.at - 1);
+    }
+}
+
+struct Words {
+    parts: Vec[String],
+    at: int,
+}
+
+impl Iter for Words {
+    func next(mut self) -> Option[String] {
+        if self.at >= len(self.parts) {
+            return None;
+        }
+        self.at += 1;
+        return Some(self.parts[self.at - 1].clone());
+    }
+}
+
+func total[T: Iter](it: T) -> int {
+    mut n = 0;
+    for x in it {
+        n += x;
+    }
+    return n;
+}
+
+func main() {
+    for i in (Count { at: 2, end: 5 }) {
+        print(i);
+    }
+    c = Count { at: 0, end: 3 };
+    for i in c {
+        if i == 1 {
+            continue;
+        }
+        print("c", i);
+    }
+    mut v: Vec[String] = Vec.new();
+    v.push(String.from("a"));
+    v.push(String.from("bb"));
+    for w in (Words { parts: v, at: 0 }) {
+        print(w, len(w));
+    }
+    print(total(Count { at: 0, end: 5 }));
+}
