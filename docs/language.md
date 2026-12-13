@@ -325,8 +325,8 @@ These are the rules from [why.md](why.md) in short:
 - Values can't be moved out of an index, a box or a global. Use `remove` or `pop` instead.
 - `&x` and `&mut x` are only allowed as call arguments. A reference can't be kept in a variable, a struct, a
   `Vec` or an `Option`.
-- `&` also lends a value made right there, like `total(&Vec.from([1, 2]))`. It lives until the statement ends.
-  `&mut` only lends a variable or a part of one.
+- `&` and `&mut` also lend a value made right there, like `total(&Vec.from([1, 2]))`. It lives until the
+  statement ends, so what `&mut` changes in it is gone after that.
 - In one call, a variable can be lent as `&mut` once, or as `&` any number of times, but not both.
 - A `String` given to a `str` parameter is lent, unless the function keeps the `str`, for example by storing it
   or returning it. The compiler works that out for every function.

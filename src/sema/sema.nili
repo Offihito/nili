@@ -4429,7 +4429,7 @@ impl Sema {
                 return self.check_deref(scope, e, operand, false);
             }
             ast.Expr.Ref(is_mut, operand) => {
-                return self.check_ref(scope, e, is_mut, operand);
+                return self.check_ref(scope, e, is_mut, operand, expected);
             }
         }
     }
@@ -4608,7 +4608,7 @@ impl Sema {
         return true;
     }
 
-    func check_ref(mut self, scope: int, e: int, is_mut: bool, operand: int) -> bool {
+    func check_ref(mut self, scope: int, e: int, is_mut: bool, operand: int, expected: int) -> bool {
         mut placeable = false;
         match self.tree.exprs[operand] {
             ast.Expr.Ident(t) => {
@@ -4625,21 +4625,22 @@ impl Sema {
             }
             _ => {}
         }
-        // &f() lends a value made right there, it lives until the end of the statement. a reference only
-        // goes into a call, so nothing can keep it longer
-        if !placeable && !is_mut {
-            if !self.check_expr(scope, operand, type.UNKNOWN) {
+        // &f() and &mut f() lend a value made right there, it lives until the end of the statement. a
+        // reference only goes into a call, so nothing can keep it longer
+        if !placeable {
+            mut inner = type.UNKNOWN;
+            if self.kind(expected) == type.Kind.Ref {
+                inner = self.elem(expected);
+            }
+            if !self.check_expr(scope, operand, inner) {
                 return false;
             }
             t = self.ty(operand);
             if t == type.VOID || t == type.FUNC || self.kind(t) == type.Kind.Ref {
                 return self.fail_expr(operand, f1("cannot borrow ", self.tname(t), ""));
             }
-            self.notes[e].ty = self.types.ref(t, false);
+            self.notes[e].ty = self.types.ref(t, is_mut);
             return true;
-        }
-        if !placeable {
-            return self.fail_expr(operand, String.from("can only borrow a variable or a part of one"));
         }
         mut ok = false;
         if is_mut {

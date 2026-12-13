@@ -1,0 +1,14 @@
+// nili only: &mut lends a value made right there, like & does
+func grow(v: &mut Vec[int]) -> int {
+    v.push(1);
+    return len(v);
+}
+func make() -> Vec[int] {
+    mut v: Vec[int] = Vec.new();
+    v.push(5);
+    return v;
+}
+func main() {
+    print(grow(&mut make()));
+    print(grow(&mut Vec.new()));
+}
