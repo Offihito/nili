@@ -1,0 +1,9 @@
+// nili only: a match on values
+enum E { A, B, }
+func main() {
+    e = E.A;
+    match e {
+        E.A => {}
+        1 => {}
+    }
+}

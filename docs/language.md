@@ -216,6 +216,11 @@ match shape {
     Shape.Rect(w, _) => { ... }
     _ => { ... }
 }
+match c {
+    'a' | 'e' | 'i' => { ... }       // | puts several patterns in one arm
+    '0'..='9' => { ... }             // a range, .. leaves out its end
+    _ => { ... }
+}
 if let Some(at) = find(x) { ... } else { ... }      // one pattern, its names only in the first block
 while let Some(top) = stack.pop() { ... }           // until the value stops matching
 defer cleanup();                // runs when the block ends, however it ends
@@ -225,7 +230,9 @@ defer cleanup();                // runs when the block ends, however it ends
 same way.
 
 - `break` and `continue` work in `while` and `for`.
-- A `match` has to cover every variant, or end with `_`. Matching through `&` only looks at the value, and
+- A `match` on an enum has to cover every variant, or end with `_`. A `match` on numbers, chars, bools or
+  text is tested from the top, like `if` and `else if`, and runs nothing when no arm fits. The value is read
+  once if it is made right there, like a call. Matching through `&` only looks at the value, and
   owned parts are lent to the arm.
 - A `defer` can't return, break, move a value or use `?`.
 

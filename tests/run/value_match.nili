@@ -1,0 +1,50 @@
+// nili only: match on numbers, chars, text and bool, ranges, and | in one arm
+enum Dir { North, South, East, West, }
+func kind(c: char) -> str {
+    match c {
+        'a' | 'e' | 'i' | 'o' | 'u' => { return "vowel"; }
+        '0'..='9' => { return "digit"; }
+        ' ' => { return "space"; }
+        _ => { return "other"; }
+    }
+}
+func grade(n: int) -> str {
+    match n {
+        90..=100 => { return "A"; }
+        80..90 => { return "B"; }
+        -100..0 => { return "neg"; }
+        _ => { return "C"; }
+    }
+}
+func main() {
+    print(kind('e'), kind('7'), kind(' '), kind('x'));
+    print(grade(95), grade(85), grade(90), grade(-5), grade(10));
+    mut count = 0;
+    for w in "go stop go wait".words() {
+        match w {
+            "go" => { count += 1; }
+            "stop" | "wait" => { count += 10; }
+        }
+    }
+    print(count);
+    match "a,b".split(",")[1].trim() {
+        "b" => { print("b via hidden"); }
+        _ => {}
+    }
+    d = Dir.East;
+    match d {
+        Dir.North | Dir.South => { print("vertical"); }
+        Dir.East | Dir.West => { print("horizontal"); }
+    }
+    b = 3 > 2;
+    match b {
+        true => { print("yes"); }
+        false => { print("no"); }
+    }
+    x: u8 = 200;
+    match x {
+        0 => {}
+        255 => {}
+        _ => { print("u8 other"); }
+    }
+}

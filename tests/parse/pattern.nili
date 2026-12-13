@@ -1,1 +1,2 @@
+// nili only: numbers are patterns now
 func f() { match x { 1 => {} } }
