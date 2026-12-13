@@ -118,6 +118,7 @@ pub extern func LLVMGetEnumAttributeKindForName(name: str, length: u64) -> u32;
 pub extern func LLVMCreateEnumAttribute(context: *u8, kind: u32, value: u64) -> *u8;
 pub extern func LLVMCreateStringAttribute(context: *u8, key: str, key_length: u32, value: str, value_length: u32) -> *u8;
 pub extern func LLVMAddAttributeAtIndex(function: *u8, index: u32, attribute: *u8);
+pub extern func LLVMAddCallSiteAttribute(call: *u8, index: u32, attribute: *u8);
 pub extern func LLVMGetInlineAsm(ty: *u8, code: *u8, code_length: u64, constraints: *u8, constraints_length: u64,
                                  side_effects: i32, align_stack: i32, dialect: i32, can_throw: i32) -> *u8;
 

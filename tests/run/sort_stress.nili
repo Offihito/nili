@@ -1,0 +1,44 @@
+// nili only: sort and sort_by agree with a plain insertion sort for many sizes, and keep equal items in order
+import std.vec;
+
+struct Item { key: int, at: int }
+
+func main() {
+    mut x = 7;
+    mut bad = 0;
+    for n in 0..300 {
+        mut v: Vec[Item] = Vec.new();
+        mut plain: Vec[Item] = Vec.new();
+        for i in 0..n * 7 {
+            x = (x * 1103515245 + 12345) % 2147483648;
+            item = Item { key: x % 50, at: i };
+            v.push(item);
+            plain.push(item);
+        }
+        vec.sort_by(&mut v, func(a: &Item, b: &Item) -> bool { return a.key < b.key; });
+        for i in 1..len(plain) {
+            mut j = i;
+            while j > 0 && plain[j].key < plain[j - 1].key {
+                plain.swap(j, j - 1);
+                j -= 1;
+            }
+        }
+        for i in 0..len(v) {
+            if v[i].key != plain[i].key || v[i].at != plain[i].at {
+                bad += 1;
+            }
+        }
+    }
+    mut words: Vec[String] = Vec.new();
+    for i in 0..100 {
+        words.push(to_string((i * 37) % 100));
+    }
+    vec.sort(&mut words);
+    mut ordered = true;
+    for i in 1..len(words) {
+        if words[i] < words[i - 1] {
+            ordered = false;
+        }
+    }
+    print(bad, ordered, words[0], words[99]);
+}

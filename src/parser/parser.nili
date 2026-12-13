@@ -489,9 +489,10 @@ impl Parser {
             return self.struct_literal(-1, at);
         }
 
-        // size_of(T) and align_of(T) take a type where a call would take values
+        // size_of(T), align_of(T) and owns_memory(T) take a type where a call would take values
         if kind == token.Kind.Identifier && self.next_kind() == token.Kind.LeftParen &&
-           (self.tree.toks[at].text == "size_of" || self.tree.toks[at].text == "align_of") {
+           (self.tree.toks[at].text == "size_of" || self.tree.toks[at].text == "align_of" ||
+            self.tree.toks[at].text == "owns_memory") {
             self.advance();
             self.advance();
             ty = self.parse_type()?;

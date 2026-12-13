@@ -1994,6 +1994,14 @@ impl Codegen {
                 args.push(self.operand(self.l.m.args[at.args + i]));
             }
             result = llvm.LLVMBuildCall2(self.builder, ty, self.operand(at.a), args.as_ptr(), u32(len(args)), "");
+            // the closure is only read, so what it holds, the function too, stays known across the call
+            if at.env_last {
+                env = u32(at.arg_count);
+                readonly = llvm.LLVMGetEnumAttributeKindForName("readonly", 8);
+                captures = llvm.LLVMGetEnumAttributeKindForName("captures", 8);
+                llvm.LLVMAddCallSiteAttribute(result, env, llvm.LLVMCreateEnumAttribute(self.context, readonly, 0));
+                llvm.LLVMAddCallSiteAttribute(result, env, llvm.LLVMCreateEnumAttribute(self.context, captures, 0));
+            }
             if at.dst.kind == ir.OperandKind.Temp {
                 self.temps[at.dst.index] = result;
             }
@@ -2260,6 +2268,15 @@ impl Codegen {
         }
     }
 
+    func takes_func(&self, i: int) -> bool {
+        for t in self.l.m.funcs[i].params {
+            if self.kind(t) == type.Kind.Ref && self.kind(self.elem(t)) == type.Kind.Func {
+                return true;
+            }
+        }
+        return false;
+    }
+
     func declare_funcs(mut self) -> bool {
         ikwid {
             for i in 0..len(self.l.m.funcs) {
@@ -2290,6 +2307,12 @@ impl Codegen {
                 } else {
                     f = llvm.LLVMAddFunction(self.module, name_of("nili.", &name), ty);
                     llvm.LLVMSetLinkage(f, i32(llvm.INTERNAL_LINKAGE));
+                    // one that is handed a func goes into each caller, where the func is known and its calls
+                    // become direct, like a copy per func value
+                    if self.takes_func(i) {
+                        inline = llvm.LLVMGetEnumAttributeKindForName("alwaysinline", 12);
+                        llvm.LLVMAddAttributeAtIndex(f, llvm.FUNCTION_INDEX, llvm.LLVMCreateEnumAttribute(self.context, inline, 0));
+                    }
                     self.funcs.push(f);
                 }
             }

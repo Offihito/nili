@@ -8,6 +8,11 @@ pub func sort_by[T](v: &mut Vec[T], less: &func(&T, &T) -> bool) {
     if n < 2 {
         return;
     }
+    // items that own nothing are copied around directly, the rest only ever swap places
+    if !owns_memory(T) {
+        sort_copies(v, less);
+        return;
+    }
     // sort positions first, the items only move once at the end
     mut order: Vec[int] = Vec.new();
     mut spare: Vec[int] = Vec.new();
@@ -51,6 +56,87 @@ pub func sort_by[T](v: &mut Vec[T], less: &func(&T, &T) -> bool) {
             at = next;
         }
         order[at] = at;
+    }
+}
+
+// runs of 24 by insertion, then merges back and forth between v and a copy of it
+func sort_copies[T](v: &mut Vec[T], less: &func(&T, &T) -> bool) {
+    n = len(v);
+    run = 24;
+    mut lo = 0;
+    while lo < n {
+        hi = min(lo + run, n);
+        for i in lo + 1..hi {
+            x = v[i];
+            mut j = i;
+            while j > lo && less(&x, &v[j - 1]) {
+                v[j] = v[j - 1];
+                j -= 1;
+            }
+            v[j] = x;
+        }
+        lo = hi;
+    }
+    if n <= run {
+        return;
+    }
+    mut spare = v.clone();
+    mut width = run;
+    mut in_v = true;
+    while width < n {
+        if in_v {
+            merge_pass(&*v, &mut spare, width, less);
+        } else {
+            merge_pass(&spare, v, width, less);
+        }
+        in_v = !in_v;
+        width *= 2;
+    }
+    if !in_v {
+        for i in 0..n {
+            v[i] = spare[i];
+        }
+    }
+}
+
+// each pair of sorted runs of width in from becomes one run in to
+func merge_pass[T](from: &Vec[T], to: &mut Vec[T], width: int, less: &func(&T, &T) -> bool) {
+    n = len(from);
+    mut lo = 0;
+    while lo < n {
+        mid = min(lo + width, n);
+        hi = min(mid + width, n);
+        // already in order, the two runs are copied as they are
+        if mid == hi || !less(&from[mid], &from[mid - 1]) {
+            for k in lo..hi {
+                to[k] = from[k];
+            }
+        } else {
+            mut a = lo;
+            mut b = mid;
+            mut k = lo;
+            // without a branch on which side wins, random data costs no mispredictions
+            while a < mid && b < hi {
+                x = from[a];
+                y = from[b];
+                takes_b = less(&y, &x);
+                to[k] = if takes_b { y } else { x };
+                b += int(takes_b);
+                a += 1 - int(takes_b);
+                k += 1;
+            }
+            while a < mid {
+                to[k] = from[a];
+                a += 1;
+                k += 1;
+            }
+            while b < hi {
+                to[k] = from[b];
+                b += 1;
+                k += 1;
+            }
+        }
+        lo = hi;
     }
 }
 

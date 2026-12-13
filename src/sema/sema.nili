@@ -4457,6 +4457,9 @@ impl Sema {
                     return false;
                 }
                 self.notes[e].ty = type.UINT;
+                if self.is_word(name, "owns_memory") {
+                    self.notes[e].ty = type.BOOL;
+                }
                 self.notes[e].resolved = measured;
                 return true;
             }
@@ -5155,6 +5158,35 @@ impl Sema {
         }
     }
 
+    // 1 or 0 for owns_memory(T) and !owns_memory(T), -2 for any other condition
+    func known_owns(mut self, scope: int, cond: int) -> int {
+        mut e = cond;
+        mut flip = false;
+        match self.tree.exprs[e] {
+            ast.Expr.Unary(op, operand) => {
+                if op == token.Kind.Bang {
+                    e = operand;
+                    flip = true;
+                }
+            }
+            _ => {}
+        }
+        match self.tree.exprs[e] {
+            ast.Expr.SizeOf(name, ty) => {
+                if !self.is_word(name, "owns_memory") {
+                    return -2;
+                }
+                t = self.resolve_type(scope, ty);
+                if t == FAIL {
+                    return FAIL;
+                }
+                return int(self.types.owned(t) != flip);
+            }
+            _ => {}
+        }
+        return -2;
+    }
+
     func check_if(mut self, scope: int, cond: int, then: int, other: int, current: int) -> bool {
         if !self.check_value(scope, cond, type.BOOL) {
             return false;
@@ -5633,6 +5665,24 @@ impl Sema {
                 return self.check_match(scope, s, value, start, count, current);
             }
             ast.Stmt.If(cond, then, other) => {
+                // if owns_memory(T) is decided by the type, only the side that is taken is checked
+                known = self.known_owns(scope, cond);
+                if known == FAIL {
+                    return false;
+                }
+                if known >= 0 {
+                    mut taken = then;
+                    if known == 0 {
+                        taken = other;
+                    }
+                    if taken < 0 {
+                        empty: Vec[int] = Vec.new();
+                        self.tree.stmts[s] = ast.Stmt.Block(self.add_list(&empty), 0);
+                        return true;
+                    }
+                    self.tree.stmts[s] = self.tree.stmts[taken];
+                    return self.check_stmt(scope, s, current);
+                }
                 return self.check_if(scope, cond, then, other, current);
             }
             ast.Stmt.While(cond, body) => {

@@ -1572,6 +1572,7 @@ impl Lowerer {
             mut these = args.clone();
             if round == 0 {
                 these.push(words);
+                call.env_last = true;
             }
             self.emit_args(call, &these);
             if returns {
@@ -2117,6 +2118,9 @@ impl Lowerer {
                 return self.closure_object(e, addr.dst, 1, &places);
             }
             ast.Expr.SizeOf(name, ty) => {
+                if self.named(name, "owns_memory") {
+                    return ir.int_operand(type.BOOL, uint(self.s.types.owned(self.s.notes[e].resolved)));
+                }
                 mut i = ir.instr(ir.Op.AlignOf);
                 if self.named(name, "size_of") {
                     i.op = ir.Op.SizeOf;

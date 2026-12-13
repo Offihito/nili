@@ -101,6 +101,8 @@ pub struct Instr {
     line: int,
     column: int,
     file: int,
+    // a closure call, the last argument is the closure itself and the function only reads it
+    env_last: bool,
 }
 
 pub func instr(op: Op) -> Instr {
@@ -122,6 +124,7 @@ pub func instr(op: Op) -> Instr {
         line: 0,
         column: 0,
         file: 0,
+        env_last: false,
     };
 }
 

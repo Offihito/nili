@@ -361,6 +361,7 @@ lent on, but not kept or moved. Until the loop ends, the variable holding the it
 | `from_c(p)` | a nul ended C string as a `String`, needs `ikwid` |
 | `wrapping_add(a, b)`, `wrapping_sub(a, b)`, `wrapping_mul(a, b)` | on integers, going around instead of stopping on overflow |
 | `size_of(T)`, `align_of(T)` | the size and alignment of a type in bytes, as a `uint` |
+| `owns_memory(T)` | whether a `T` owns memory, like `String` or a struct holding a `Vec`. `if owns_memory(T)` in a generic function is decided per type, so only the side that is taken has to make sense for it |
 | `asm("code", "constraints", ...)` | inline assembly, see [Inline assembly](#inline-assembly) |
 
 Methods of the builtin types:
