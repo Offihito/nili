@@ -10,8 +10,11 @@ func main() {
     x = 1;
     for i in 0..n {
         x = (x * 1103515245 + 12345) % 2147483648;
-        if m.contains(x) {
-            found += m[x] & 1;
+        match m.get(x) {
+            Some(v) => {
+                found += v & 1;
+            }
+            None => {}
         }
     }
     print(len(m), found);

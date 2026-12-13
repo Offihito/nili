@@ -844,13 +844,51 @@ typedef struct {
     int64_t cap;
 } NiliMap;
 
+// spreads every bit of x over all of them, the finalizer of murmur3's 64 bit hash
+static inline uint64_t mix(uint64_t x) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdu;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53u;
+    x ^= x >> 33;
+    return x;
+}
+
+// eight bytes at a time, so an int key is one round
 static uint64_t hash_bytes(const char *data, int64_t length) {
-    uint64_t hash = 14695981039346656037u;
-    for (int64_t i = 0; i < length; i++) {
-        hash ^= (unsigned char)data[i];
-        hash *= 1099511628211u;
+    uint64_t hash = 0x9e3779b97f4a7c15u ^ (uint64_t)length;
+    int64_t i = 0;
+    for (; i + 8 <= length; i += 8) {
+        uint64_t word;
+        memcpy(&word, data + i, 8);
+        hash = mix(hash ^ word);
+    }
+    if (i < length) {
+        uint64_t word = 0;
+        memcpy(&word, data + i, (size_t)(length - i));
+        hash = mix(hash ^ word);
     }
     return hash;
+}
+
+// hash_bytes of one 8 byte key, the same number without the loop. ints and floats are keys like this
+static inline uint64_t key_hash(const char *data, int64_t length) {
+    if (length == 8) {
+        uint64_t word;
+        memcpy(&word, data, 8);
+        return mix(0x9e3779b97f4a7c15u ^ 8u ^ word);
+    }
+    return hash_bytes(data, length);
+}
+
+static bool same_key(const char *a, const char *b, int64_t length) {
+    if (length == 8) {
+        uint64_t x, y;
+        memcpy(&x, a, 8);
+        memcpy(&y, b, 8);
+        return x == y;
+    }
+    return memcmp(a, b, (size_t)length) == 0;
 }
 
 static const char *entry_key(const char *entry, int64_t kind, int64_t key_size, int64_t *length) {
@@ -871,9 +909,23 @@ static int64_t entry_used(const char *entry) {
 }
 
 // the entry holding the key, or the empty one where it would go. cap is a power of two and never full
-static char *map_probe(const NiliMap *m, int64_t size, int64_t kind, int64_t key_size, const char *data,
-                       int64_t length, uint64_t hash) {
+static inline char *map_probe(const NiliMap *m, int64_t size, int64_t kind, int64_t key_size, const char *data,
+                              int64_t length, uint64_t hash) {
     uint64_t mask = (uint64_t)m->cap - 1;
+    // a fixed 8 byte key is compared as one word
+    if (kind == 0 && key_size == 8) {
+        uint64_t key;
+        memcpy(&key, data, 8);
+        for (uint64_t i = hash & mask;; i = (i + 1) & mask) {
+            char *entry = m->entries + (int64_t)i * size;
+            if (!entry_used(entry))
+                return entry;
+            uint64_t other;
+            memcpy(&other, entry + 8, 8);
+            if (other == key)
+                return entry;
+        }
+    }
     for (uint64_t i = hash & mask;; i = (i + 1) & mask) {
         char *entry = m->entries + (int64_t)i * size;
         if (!entry_used(entry))
@@ -881,7 +933,7 @@ static char *map_probe(const NiliMap *m, int64_t size, int64_t kind, int64_t key
 
         int64_t other_length;
         const char *other = entry_key(entry, kind, key_size, &other_length);
-        if (other_length == length && memcmp(other, data, (size_t)length) == 0)
+        if (other_length == length && same_key(other, data, length))
             return entry;
     }
 }
@@ -901,7 +953,7 @@ static void map_grow(const char *file, uint32_t line, uint32_t column, NiliMap *
             continue;
         int64_t length;
         const char *key = entry_key(entry, kind, key_size, &length);
-        memcpy(map_probe(&grown, size, kind, key_size, key, length, hash_bytes(key, length)), entry, (size_t)size);
+        memcpy(map_probe(&grown, size, kind, key_size, key, length, key_hash(key, length)), entry, (size_t)size);
     }
 
     free(m->entries);
@@ -914,7 +966,7 @@ char *nili_map_slot(const char *file, uint32_t line, uint32_t column, NiliMap *m
     if ((m->len + 1) * 4 > m->cap * 3)
         map_grow(file, line, column, m, size, kind, key_size);
 
-    char *entry = map_probe(m, size, kind, key_size, data, length, hash_bytes(data, length));
+    char *entry = map_probe(m, size, kind, key_size, data, length, key_hash(data, length));
     *fresh = !entry_used(entry);
     if (*fresh) {
         int64_t used = 1;
@@ -927,7 +979,7 @@ char *nili_map_slot(const char *file, uint32_t line, uint32_t column, NiliMap *m
 char *nili_map_find(NiliMap *m, int64_t size, int64_t kind, int64_t key_size, const char *data, int64_t length) {
     if (m->cap == 0)
         return NULL;
-    char *entry = map_probe(m, size, kind, key_size, data, length, hash_bytes(data, length));
+    char *entry = map_probe(m, size, kind, key_size, data, length, key_hash(data, length));
     return entry_used(entry) ? entry : NULL;
 }
 
@@ -948,7 +1000,7 @@ int64_t nili_map_remove(NiliMap *m, int64_t size, int64_t kind, int64_t key_size
 
         int64_t next_length;
         const char *key = entry_key(next, kind, key_size, &next_length);
-        uint64_t home = hash_bytes(key, next_length) & mask;
+        uint64_t home = key_hash(key, next_length) & mask;
         bool stays = hole <= i ? hole < home && home <= i : hole < home || home <= i;
         if (stays)
             continue;
