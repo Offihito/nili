@@ -115,10 +115,10 @@ pub ikwid func move_file(from: &String, to: &String) -> bool {
 }
 
 // a directory only this user writes to, for things worth keeping between builds. empty when there is none.
-// shortcut: none on windows yet, there every build compiles the runtime again
+// on windows it is %LOCALAPPDATA% itself, which is always there, so nothing has to make a directory with cmd
 pub func cache_dir() -> String {
     if is_windows() {
-        return String.new();
+        return env("LOCALAPPDATA");
     }
     mut dir = env("XDG_CACHE_HOME");
     if dir == "" {

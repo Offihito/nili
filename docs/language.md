@@ -622,8 +622,8 @@ nili --version
 
 A build optimizes like `-O2` unless told otherwise. `-O0` builds about four times faster and keeps every
 check, so it suits trying things out. A kernel object is always built at `-O2`. The runtime is compiled once
-and kept in `$XDG_CACHE_HOME/nili` (or `~/.cache/nili`), so later builds and `nili run` only link it. Windows
-compiles it every time for now.
+and kept in `$XDG_CACHE_HOME/nili` (or `~/.cache/nili`, and `%LOCALAPPDATA%` on Windows), so later builds and
+`nili run` only link it.
 
 Errors show the line with a caret under the problem. Most of them also have a `help:` line that says how to fix
 it.

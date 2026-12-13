@@ -62,9 +62,9 @@ fi
 # the runtime is compiled once into the cache and linked from there, an -O0 build behaves the same
 for round in 1 2; do
     got=$(XDG_CACHE_HOME="$tmp/cache" "$nili" build "$tmp/run.nili" -o "$tmp/fast" -O0 && echo x | "$tmp/fast" y; echo "exit $?")
-    # windows has no cache yet, it compiles the runtime every time
+    # windows keeps it in %LOCALAPPDATA%, which the test leaves alone
     cached=1
-    [ "$OS" = Windows_NT ] || cached=$(ls "$tmp/cache/nili" | grep -c '^runtime-.*\.o$')
+    [ "$OS" = Windows_NT ] || cached=$(ls "$tmp/cache/nili" | grep -c '^nili-runtime-.*\.o$')
     if [ "$got" != "y x
 exit 7" ] || [ "$cached" != 1 ]; then
         echo "FAIL runtime cache, round $round: $got"

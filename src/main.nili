@@ -390,7 +390,7 @@ func cached_runtime() -> String {
     compiler = platform.link_command();
     h = text_hash(compiler[0], text_hash(runtime_text.RUNTIME_C, 14695981039346656037));
     mut path = dir.clone();
-    path.push("/runtime-");
+    path.push("/nili-runtime-");
     path.push(platform.hex8(h >> 32));
     path.push(platform.hex8(h));
     path.push(".o");
@@ -399,7 +399,7 @@ func cached_runtime() -> String {
     }
 
     // made under a new name and moved into place, so a build running at the same time never links half of it
-    if !platform.make_dir(&dir) {
+    if !platform.is_windows() && !platform.make_dir(&dir) {
         return String.new();
     }
     source = temp_file(".c");
