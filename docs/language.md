@@ -610,6 +610,7 @@ nili run app.nili [args...]                build it, run it with the args and gi
 nili -c app.nili                           only check it
 nili -t | -p | -i | -l app.nili            show the tokens, the tree, the ir or the llvm ir
 nili fmt [--check] files...                lay the files out, or only say which ones are not
+nili lsp                                   a language server for editors, on stdin and stdout
 nili --version
 ```
 
@@ -624,3 +625,14 @@ it.
 `nili fmt` puts each line inside braces at four spaces a brace and one space between tokens where it reads
 well, like `x = a + -b;` and `f(a, b)`. It keeps the line breaks, comments, one blank line of a run, and how
 continuation lines line up. If the result would read as different tokens, it leaves the file alone and says so.
+
+`nili lsp` speaks the language server protocol, so an editor shows the errors as you type, the type or signature
+of a name on hover, jumps to where a name is declared, and formats the file. Point the editor's LSP client at
+`nili lsp` for `*.nili` files. In Neovim:
+
+```
+vim.lsp.config('nili', { cmd = { 'nili', 'lsp' }, filetypes = { 'nili' }, root_markers = { '.git' } })
+vim.lsp.enable('nili')
+```
+
+On Windows it doesn't work yet, the output there turns line ends into `\r\n`.

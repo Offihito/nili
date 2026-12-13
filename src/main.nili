@@ -8,6 +8,7 @@ import ir.lower;
 import codegen.codegen;
 import codegen.runtime_text;
 import fmt.fmt;
+import lsp.lsp;
 import platform;
 
 extern func write(fd: i32, data: *u8, size: u64) -> i64;
@@ -25,6 +26,18 @@ mut target_arch = String.new();
 // -O0 to -O3 for build, 2 when not given
 mut opt_level = 2;
 
+// nili lsp: errors are kept here instead of printed, and the file the editor has open is read from its text
+struct Diag {
+    path: String,
+    line: int,
+    column: int,
+    message: String,
+    help: String,
+}
+mut collecting = false;
+mut collected: Vec[Diag] = Vec.new();
+mut overlay_path = String.new();
+mut overlay_text = String.new();
 
 // text as it is, print would add a newline. the bytes live until write is done, so this is safe to call
 ikwid func put(fd: int, text: str) {
@@ -42,6 +55,11 @@ ikwid func use_color() -> bool {
 // path:line:col: error: message, then the line itself with a caret under the column, like src/main.c
 // help is how to fix it, empty when there is nothing to add
 func report(path: str, source: str, line: int, column: int, message: str, help: str) {
+    if collecting {
+        collected.push(Diag { path: String.from(path), line: line, column: column, message: String.from(message),
+                              help: String.from(help) });
+        return;
+    }
     color = use_color();
     mut bold = "";
     mut red = "";
@@ -231,6 +249,8 @@ impl Loader {
                 return -1;
             }
             source = Ok(text);
+        } else if path == overlay_path {
+            source = Ok(overlay_text.clone());
         } else if path != CORE_PATH {
             source = read_file(path);
         }
@@ -607,6 +627,235 @@ func format_files(count: int) -> int {
 // the release names this, ci checks it against the tag
 VERSION = "0.2.0";
 
+// ---- nili lsp
+
+// the front end on a file the editor has open, with the text the editor has. errors go to collected
+func analyze(path: &String, text: &String) -> Result[sema.Sema, int] {
+    overlay_path = path.clone();
+    overlay_text = text.clone();
+    collected = Vec.new();
+    collecting = true;
+    mut out: Result[sema.Sema, int] = Err(1);
+    match load(path, false) {
+        Ok(tree) => {
+            mut s = sema.new(tree);
+            if !s.check() {
+                for i in 0..len(s.errors) {
+                    m = s.errors[i].module;
+                    report(s.tree.files[m].path, s.tree.files[m].source, s.errors[i].line, s.errors[i].column,
+                           s.errors[i].message, s.errors[i].help);
+                }
+            }
+            out = Ok(s);
+        }
+        Err(status) => {
+            if len(collected) == 0 {
+                report(path, text, 1, 1, "cannot load this file or a file it imports", "");
+            }
+        }
+    }
+    collecting = false;
+    return out;
+}
+
+func publish(uri: &String, path: &String, text: &String) {
+    analyze(path, text);
+    mut items = String.from("[");
+    for i in 0..len(collected) {
+        mut message = collected[i].message.clone();
+        mut line = 0;
+        mut column = 0;
+        if collected[i].path == path {
+            line = max(collected[i].line - 1, 0);
+            column = lsp.editor_column(text, collected[i].line, collected[i].column);
+        } else {
+            message = String.from("in ");
+            message.push(collected[i].path.clone());
+            message.push(":");
+            message.push(to_string(collected[i].line));
+            message.push(": ");
+            message.push(collected[i].message.clone());
+        }
+        if len(collected[i].help) > 0 {
+            message.push("\nhelp: ");
+            message.push(collected[i].help.clone());
+        }
+        if i > 0 {
+            items.push(",");
+        }
+        items.push("{\"range\":");
+        items.push(lsp.range(line, column, column + 1));
+        items.push(",\"severity\":1,\"source\":\"nili\",\"message\":");
+        items.push(lsp.quote(&message));
+        items.push("}");
+    }
+    items.push("]");
+    mut params = String.from("{\"uri\":");
+    params.push(lsp.quote(uri));
+    params.push(",\"diagnostics\":");
+    params.push(items);
+    params.push("}");
+    lsp.notify("textDocument/publishDiagnostics", &params);
+}
+
+// the token of the main file at an editor position, -1 when there is none
+func token_at(s: &sema.Sema, text: &String, line: int, units: int) -> int {
+    l = line + 1;
+    c = lsp.byte_column(text, l, units);
+    for t in 0..len(s.tree.toks) {
+        k = s.tree.toks[t].kind;
+        if k == token.Kind.Eof || k == token.Kind.Error {
+            return -1;
+        }
+        if s.tree.toks[t].line == l && s.tree.toks[t].column <= c && c < s.tree.toks[t].column + len(s.tree.toks[t].text) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+// the file a token was read from: each file's tokens end with its own Eof
+func file_of_tok(s: &sema.Sema, t: int) -> int {
+    mut f = 0;
+    for i in 0..t {
+        k = s.tree.toks[i].kind;
+        if k == token.Kind.Eof || k == token.Kind.Error {
+            f += 1;
+        }
+    }
+    return f;
+}
+
+func serve() -> int {
+    mut uris: Vec[String] = Vec.new();
+    mut texts: Vec[String] = Vec.new();
+    while true {
+        body = lsp.read_message();
+        if len(body) == 0 {
+            return 0;
+        }
+        method_raw = lsp.field(&body, "method");
+        method = lsp.as_string(&method_raw);
+        id = lsp.field(&body, "id");
+        params = lsp.field(&body, "params");
+        doc = lsp.field(&params, "textDocument");
+        uri_raw = lsp.field(&doc, "uri");
+        uri = lsp.as_string(&uri_raw);
+        path = lsp.uri_path(&uri);
+        mut at = -1;
+        for i in 0..len(uris) {
+            if uris[i] == uri {
+                at = i;
+            }
+        }
+
+        if method == "initialize" {
+            mut caps = String.from("{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},");
+            caps.push("\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true},");
+            caps.push("\"serverInfo\":{\"name\":\"nili\",\"version\":\"");
+            caps.push(VERSION);
+            caps.push("\"}}");
+            lsp.reply(&id, &caps);
+        } else if method == "shutdown" {
+            null = String.from("null");
+            lsp.reply(&id, &null);
+        } else if method == "exit" {
+            return 0;
+        } else if method == "textDocument/didOpen" || method == "textDocument/didChange" {
+            mut text_raw = lsp.field(&doc, "text");
+            if method == "textDocument/didChange" {
+                changes = lsp.field(&params, "contentChanges");
+                change = lsp.first_item(&changes);
+                text_raw = lsp.field(&change, "text");
+            }
+            text = lsp.as_string(&text_raw);
+            if at < 0 {
+                uris.push(uri.clone());
+                texts.push(text.clone());
+            } else {
+                texts[at] = text.clone();
+            }
+            publish(&uri, &path, &text);
+        } else if method == "textDocument/didSave" && at >= 0 {
+            publish(&uri, &path, &texts[at]);
+        } else if method == "textDocument/didClose" && at >= 0 {
+            uris.remove(at);
+            texts.remove(at);
+            mut params = String.from("{\"uri\":");
+            params.push(lsp.quote(&uri));
+            params.push(",\"diagnostics\":[]}");
+            lsp.notify("textDocument/publishDiagnostics", &params);
+        } else if method == "textDocument/formatting" && at >= 0 {
+            mut edits = String.from("[]");
+            match fmt.format(texts[at]) {
+                Ok(text) => {
+                    if text != texts[at] {
+                        mut lines = 1;
+                        for c in texts[at].chars() {
+                            if c == '\n' {
+                                lines += 1;
+                            }
+                        }
+                        edits = String.from("[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":");
+                        edits.push(to_string(lines));
+                        edits.push(",\"character\":0}},\"newText\":");
+                        edits.push(lsp.quote(&text));
+                        edits.push("}]");
+                    }
+                }
+                Err(e) => {}
+            }
+            lsp.reply(&id, &edits);
+        } else if (method == "textDocument/hover" || method == "textDocument/definition") && at >= 0 {
+            position = lsp.field(&params, "position");
+            line_raw = lsp.field(&position, "line");
+            unit_raw = lsp.field(&position, "character");
+            mut result = String.from("null");
+            match analyze(&path, &texts[at]) {
+                Ok(s) => {
+                    t = token_at(&s, &texts[at], lsp.as_int(&line_raw), lsp.as_int(&unit_raw));
+                    if t >= 0 && method == "textDocument/hover" {
+                        info = s.hover_text(t);
+                        if len(info) > 0 {
+                            mut shown = String.from("```nili\n");
+                            shown.push(info);
+                            shown.push("\n```");
+                            result = String.from("{\"contents\":{\"kind\":\"markdown\",\"value\":");
+                            result.push(lsp.quote(&shown));
+                            result.push("}}");
+                        }
+                    } else if t >= 0 {
+                        d = s.definition_tok(t);
+                        mut f = -1;
+                        if d >= 0 {
+                            f = file_of_tok(&s, d);
+                        }
+                        if f >= 0 && f < len(s.tree.files) && !is_std(s.tree.files[f].path) && s.tree.files[f].path != CORE_PATH {
+                            mut target = uri.clone();
+                            if f > 0 {
+                                target = lsp.path_uri(&s.tree.files[f].path);
+                            }
+                            dl = s.tree.toks[d].line;
+                            dc = lsp.editor_column(&s.tree.files[f].source, dl, s.tree.toks[d].column);
+                            result = String.from("{\"uri\":");
+                            result.push(lsp.quote(&target));
+                            result.push(",\"range\":");
+                            result.push(lsp.range(dl - 1, dc, dc + len(s.tree.toks[d].text)));
+                            result.push("}");
+                        }
+                    }
+                }
+                Err(status) => {}
+            }
+            lsp.reply(&id, &result);
+        } else if len(id) > 0 {
+            lsp.reply_error(&id, -32601, "nili lsp does not do that");
+        }
+    }
+    return 0;
+}
+
+
 func main() -> int {
     count = arg_count();
     mode = arg(1);
@@ -668,12 +917,16 @@ func main() -> int {
     if count >= 3 && mode == "fmt" {
         return format_files(count);
     }
+    if count == 2 && mode == "lsp" {
+        return serve();
+    }
 
     put(2, "usage: nili -t|-p|-c|-i|-l <file>\n");
     put(2, "       nili build <file> -o <out> [-O0..-O3] [-Ldir -lname -Wl,opt -static lib.a...]\n");
     put(2, "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n");
     put(2, "       nili run <file> [args...]\n");
     put(2, "       nili fmt [--check] <file>...\n");
+    put(2, "       nili lsp, a language server on stdin and stdout\n");
     put(2, "       nili --version\n");
     return 1;
 }

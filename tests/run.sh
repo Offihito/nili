@@ -79,5 +79,10 @@ cp tests/fmt/messy.nili "$tmp/messy.nili"
 "$nili" fmt "$tmp/messy.nili" && cmp -s "$tmp/messy.nili" tests/fmt/messy.want || { echo "FAIL fmt output"; diff tests/fmt/messy.want "$tmp/messy.nili"; failed=1; }
 "$nili" fmt --check "$tmp/messy.nili" tests/fmt/messy.want || { echo "FAIL fmt is not stable"; failed=1; }
 
+# nili lsp answers an editor. shortcut: not on windows, where stdout turns \n into \r\n and breaks the header
+if [ "$OS" != Windows_NT ] && command -v python3 > /dev/null; then
+    python3 tests/lsp.py "$nili" || { echo "FAIL lsp"; failed=1; }
+fi
+
 [ "$failed" -eq 0 ] && echo "run tests passed"
 exit "$failed"

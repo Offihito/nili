@@ -1,0 +1,504 @@
+// what nili lsp needs from the language server protocol: messages on stdin and stdout with a Content-Length
+// header, the few json fields it reads, and positions as an editor counts them, lines from 0 and columns in
+// utf-16 units. json is read straight from the text, a field at a time, so there is no tree to build
+
+extern func read(fd: i32, data: *u8, size: u64) -> i64;
+extern func write(fd: i32, data: *u8, size: u64) -> i64;
+
+// shortcut: windows writes \r\n for \n on stdout, which breaks the header, so the server is for linux and
+// macos until stdout is switched to binary there
+ikwid func read_some(buf: &Vec[u8], at: int, want: int) -> int {
+    return int(read(0, buf.as_ptr().offset(at), u64(want)));
+}
+
+// the body of the next message, empty at the end of input
+pub func read_message() -> String {
+    mut header: Vec[u8] = Vec.new();
+    mut one: Vec[u8] = Vec.new();
+    one.push(0);
+    mut length = -1;
+    mut line = String.new();
+    while true {
+        if read_some(&one, 0, 1) <= 0 {
+            return String.new();
+        }
+        c = one[0];
+        if c == u8('\n') {
+            if len(line) == 0 {
+                break;
+            }
+            if len(line) > 15 && line.slice(0, 15) == "Content-Length:" {
+                rest = line.slice(15, len(line));
+                length = int_in(&rest);
+            }
+            line = String.new();
+        } else if c != u8('\r') {
+            header.push(c);
+            line.push_char(char(u32(c)));
+        }
+    }
+    if length < 0 {
+        return String.new();
+    }
+    mut body: Vec[u8] = Vec.new();
+    for i in 0..length + 1 {
+        body.push(0);
+    }
+    mut got = 0;
+    while got < length {
+        n = read_some(&body, got, length - got);
+        if n <= 0 {
+            return String.new();
+        }
+        got += n;
+    }
+    return text_of(&body, length);
+}
+
+// the bytes as text, read as utf-8
+func text_of(bytes: &Vec[u8], n: int) -> String {
+    mut out = String.new();
+    mut i = 0;
+    while i < n {
+        b = u32(bytes[i]);
+        mut code = b;
+        mut more = 0;
+        if b >= 0xf0 {
+            code = b & 0x07;
+            more = 3;
+        } else if b >= 0xe0 {
+            code = b & 0x0f;
+            more = 2;
+        } else if b >= 0xc0 {
+            code = b & 0x1f;
+            more = 1;
+        }
+        i += 1;
+        for k in 0..more {
+            if i < n {
+                code = (code << 6) | (u32(bytes[i]) & 0x3f);
+                i += 1;
+            }
+        }
+        if code > 0x10ffff || (code >= 0xd800 && code < 0xe000) {
+            code = 0xfffd;
+        }
+        out.push_char(char(code));
+    }
+    return out;
+}
+
+ikwid func send_text(text: &String) {
+    bytes = text.bytes();
+    mut done = 0;
+    while done < len(bytes) {
+        n = write(1, bytes.as_ptr().offset(done), u64(len(bytes) - done));
+        if n <= 0 {
+            return;
+        }
+        done += int(n);
+    }
+}
+
+pub func send(body: &String) {
+    mut out = String.from("Content-Length: ");
+    out.push(to_string(len(body)));
+    out.push("\r\n\r\n");
+    out.push(body.clone());
+    send_text(&out);
+}
+
+func int_in(s: &String) -> int {
+    mut n = 0;
+    mut seen = false;
+    mut negative = false;
+    for c in s.chars() {
+        if c >= '0' && c <= '9' {
+            n = n * 10 + int(u32(c) - u32('0'));
+            seen = true;
+        } else if c == '-' && !seen {
+            negative = true;
+        } else if seen {
+            break;
+        }
+    }
+    if negative {
+        return -n;
+    }
+    return n;
+}
+
+func is_space(c: char) -> bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+func skip_space(cs: &Vec[char], at: int) -> int {
+    mut i = at;
+    while i < len(cs) && is_space(cs[i]) {
+        i += 1;
+    }
+    return i;
+}
+
+// where the value starting at at ends: a string, an object or array with all inside it, or a word or number
+func value_end(cs: &Vec[char], at: int) -> int {
+    mut i = skip_space(cs, at);
+    if i >= len(cs) {
+        return i;
+    }
+    if cs[i] == '"' {
+        i += 1;
+        while i < len(cs) && cs[i] != '"' {
+            if cs[i] == '\\' {
+                i += 1;
+            }
+            i += 1;
+        }
+        return i + 1;
+    }
+    if cs[i] == '{' || cs[i] == '[' {
+        mut depth = 0;
+        while i < len(cs) {
+            c = cs[i];
+            if c == '"' {
+                i = value_end(cs, i);
+                continue;
+            }
+            if c == '{' || c == '[' {
+                depth += 1;
+            } else if c == '}' || c == ']' {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            i += 1;
+        }
+        return i;
+    }
+    while i < len(cs) && cs[i] != ',' && cs[i] != '}' && cs[i] != ']' && !is_space(cs[i]) {
+        i += 1;
+    }
+    return i;
+}
+
+func piece(cs: &Vec[char], a: int, b: int) -> String {
+    mut out = String.new();
+    for i in a..min(b, len(cs)) {
+        out.push_char(cs[i]);
+    }
+    return out;
+}
+
+// the raw json of the value under key in the object, empty when there is none
+pub func field(json: &String, key: str) -> String {
+    cs = json.chars();
+    mut i = skip_space(&cs, 0);
+    if i >= len(cs) || cs[i] != '{' {
+        return String.new();
+    }
+    i += 1;
+    while i < len(cs) {
+        i = skip_space(&cs, i);
+        if i >= len(cs) || cs[i] != '"' {
+            return String.new();
+        }
+        key_end = value_end(&cs, i);
+        quoted = piece(&cs, i, key_end);
+        name = as_string(&quoted);
+        i = skip_space(&cs, key_end);
+        if i >= len(cs) || cs[i] != ':' {
+            return String.new();
+        }
+        start = skip_space(&cs, i + 1);
+        end = value_end(&cs, start);
+        if name == key {
+            return piece(&cs, start, end);
+        }
+        i = skip_space(&cs, end);
+        if i < len(cs) && cs[i] == ',' {
+            i += 1;
+        }
+    }
+    return String.new();
+}
+
+// the raw json of the first item of an array
+pub func first_item(json: &String) -> String {
+    cs = json.chars();
+    i = skip_space(&cs, 0);
+    if i >= len(cs) || cs[i] != '[' {
+        return String.new();
+    }
+    start = skip_space(&cs, i + 1);
+    return piece(&cs, start, value_end(&cs, start));
+}
+
+func hex_value(c: char) -> u32 {
+    if c >= '0' && c <= '9' {
+        return u32(c) - u32('0');
+    }
+    if c >= 'a' && c <= 'f' {
+        return u32(c) - u32('a') + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return u32(c) - u32('A') + 10;
+    }
+    return 0;
+}
+
+func hex4(cs: &Vec[char], at: int) -> u32 {
+    mut n: u32 = 0;
+    for k in 0..4 {
+        if at + k < len(cs) {
+            n = n * 16 + hex_value(cs[at + k]);
+        }
+    }
+    return n;
+}
+
+// a json string as text, with its escapes read
+pub func as_string(raw: &String) -> String {
+    cs = raw.chars();
+    mut out = String.new();
+    if len(cs) < 2 || cs[0] != '"' {
+        return out;
+    }
+    mut i = 1;
+    while i < len(cs) - 1 {
+        c = cs[i];
+        if c != '\\' {
+            out.push_char(c);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        e = cs[i];
+        if e == 'n' {
+            out.push_char('\n');
+        } else if e == 't' {
+            out.push_char('\t');
+        } else if e == 'r' {
+            out.push_char('\r');
+        } else if e == 'b' {
+            out.push_char('\u{8}');
+        } else if e == 'f' {
+            out.push_char('\u{c}');
+        } else if e == 'u' {
+            mut code = hex4(&cs, i + 1);
+            i += 4;
+            // a pair of utf-16 halves is one char
+            if code >= 0xd800 && code < 0xdc00 && i + 6 < len(cs) && cs[i + 1] == '\\' && cs[i + 2] == 'u' {
+                low = hex4(&cs, i + 3);
+                if low >= 0xdc00 && low < 0xe000 {
+                    code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    i += 6;
+                }
+            }
+            if code >= 0xd800 && code < 0xe000 {
+                code = 0xfffd;
+            }
+            out.push_char(char(code));
+        } else {
+            out.push_char(e);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+pub func as_int(raw: &String) -> int {
+    return int_in(raw);
+}
+
+// text as a json string
+pub func quote(text: &String) -> String {
+    mut out = String.from("\"");
+    for c in text.chars() {
+        if c == '"' {
+            out.push("\\\"");
+        } else if c == '\\' {
+            out.push("\\\\");
+        } else if c == '\n' {
+            out.push("\\n");
+        } else if c == '\r' {
+            out.push("\\r");
+        } else if c == '\t' {
+            out.push("\\t");
+        } else if u32(c) < 0x20 {
+            out.push("\\u00");
+            out.push_char(hex_digit(u32(c) >> 4));
+            out.push_char(hex_digit(u32(c) & 15));
+        } else {
+            out.push_char(c);
+        }
+    }
+    out.push("\"");
+    return out;
+}
+
+func hex_digit(n: u32) -> char {
+    if n < 10 {
+        return char(u32('0') + n);
+    }
+    return char(u32('A') + n - 10);
+}
+
+// file:///a/b%20c to /a/b c, the bytes after % are utf-8
+pub func uri_path(uri: &String) -> String {
+    cs = uri.chars();
+    mut i = 0;
+    if len(cs) > 7 && uri.slice(0, 7) == "file://" {
+        i = 7;
+    }
+    mut bytes: Vec[u8] = Vec.new();
+    while i < len(cs) {
+        c = cs[i];
+        if c == '%' && i + 2 < len(cs) {
+            bytes.push(u8(hex_value(cs[i + 1]) * 16 + hex_value(cs[i + 2])));
+            i += 3;
+            continue;
+        }
+        mut one = String.new();
+        one.push_char(c);
+        for b in one.bytes() {
+            bytes.push(b);
+        }
+        i += 1;
+    }
+    n = len(bytes);
+    return text_of(&bytes, n);
+}
+
+// the text of a line, counted from 1
+func line_chars(source: &String, line: int) -> Vec[char] {
+    mut out: Vec[char] = Vec.new();
+    mut at = 1;
+    for c in source.chars() {
+        if c == '\n' {
+            at += 1;
+            if at > line {
+                break;
+            }
+            continue;
+        }
+        if at == line {
+            out.push(c);
+        }
+    }
+    return out;
+}
+
+func utf8_width(c: char) -> int {
+    n = u32(c);
+    if n < 0x80 {
+        return 1;
+    }
+    if n < 0x800 {
+        return 2;
+    }
+    if n < 0x10000 {
+        return 3;
+    }
+    return 4;
+}
+
+func utf16_width(c: char) -> int {
+    if u32(c) >= 0x10000 {
+        return 2;
+    }
+    return 1;
+}
+
+// a column of nili's, in bytes from 1, as the editor counts it, in utf-16 units from 0
+pub func editor_column(source: &String, line: int, column: int) -> int {
+    cs = line_chars(source, line);
+    mut bytes = 1;
+    mut units = 0;
+    for c in cs {
+        if bytes >= column {
+            break;
+        }
+        bytes += utf8_width(c);
+        units += utf16_width(c);
+    }
+    return units;
+}
+
+// and back
+pub func byte_column(source: &String, line: int, units: int) -> int {
+    cs = line_chars(source, line);
+    mut bytes = 1;
+    mut seen = 0;
+    for c in cs {
+        if seen >= units {
+            break;
+        }
+        bytes += utf8_width(c);
+        seen += utf16_width(c);
+    }
+    return bytes;
+}
+
+// a range of one line in the editor's counting: line from 0, columns from to
+pub func range(line: int, from: int, to: int) -> String {
+    mut out = String.from("{\"start\":{\"line\":");
+    out.push(to_string(line));
+    out.push(",\"character\":");
+    out.push(to_string(from));
+    out.push("},\"end\":{\"line\":");
+    out.push(to_string(line));
+    out.push(",\"character\":");
+    out.push(to_string(to));
+    out.push("}}");
+    return out;
+}
+
+// the answer to a request
+pub func reply(id: &String, result: &String) {
+    mut body = String.from("{\"jsonrpc\":\"2.0\",\"id\":");
+    body.push(id.clone());
+    body.push(",\"result\":");
+    body.push(result.clone());
+    body.push("}");
+    send(&body);
+}
+
+pub func reply_error(id: &String, code: int, message: str) {
+    mut body = String.from("{\"jsonrpc\":\"2.0\",\"id\":");
+    body.push(id.clone());
+    body.push(",\"error\":{\"code\":");
+    body.push(to_string(code));
+    body.push(",\"message\":");
+    text = String.from(message);
+    body.push(quote(&text));
+    body.push("}}");
+    send(&body);
+}
+
+pub func notify(method: str, params: &String) {
+    mut body = String.from("{\"jsonrpc\":\"2.0\",\"method\":\"");
+    body.push(method);
+    body.push("\",\"params\":");
+    body.push(params.clone());
+    body.push("}");
+    send(&body);
+}
+
+// /a/b c to file:///a/b%20c
+pub func path_uri(path: &String) -> String {
+    mut out = String.from("file://");
+    for b in path.bytes() {
+        c = char(u32(b));
+        keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-' ||
+               c == '.' || c == '_' || c == '~';
+        if keep {
+            out.push_char(c);
+        } else {
+            out.push("%");
+            out.push_char(hex_digit(u32(b) >> 4));
+            out.push_char(hex_digit(u32(b) & 15));
+        }
+    }
+    return out;
+}

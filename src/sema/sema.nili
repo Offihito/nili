@@ -172,6 +172,8 @@ pub struct Note {
     packed: bool,
     // a func value written here, its index in lambdas
     lambda: int,
+    // the variable an ident names, for nili lsp
+    sym: int,
 }
 
 pub enum Helper {
@@ -196,7 +198,7 @@ func is_anonymous(name: &String) -> bool {
 func note() -> Note {
     return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
                   lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0, to_slice: false,
-                  packed: false, lambda: -1 };
+                  packed: false, lambda: -1, sym: -1 };
 }
 
 // the moved flags of every visible variable, so branches can be checked from the same start
@@ -4260,6 +4262,7 @@ impl Sema {
 
     func check_ident(mut self, scope: int, e: int, name: int, expected: int) -> bool {
         sym = self.lookup_ident(scope, e);
+        self.notes[e].sym = sym;
         if sym < 0 && self.notes[e].module_tok >= 0 {
             return false;
         }
@@ -6110,6 +6113,141 @@ impl Sema {
             self.scopes[0].syms.push(sym);
         }
         return true;
+    }
+
+    // ---- what nili lsp asks about a checked program
+
+    // the call whose callee is e, -1 when e is not called
+    func call_of(&self, e: int) -> int {
+        for c in 0..len(self.tree.exprs) {
+            if self.call_callee(c) == e {
+                return c;
+            }
+        }
+        return -1;
+    }
+
+    // the function an ident or field at token t calls or names, -1 when it is something else
+    func named_decl(&self, e: int) -> int {
+        if self.notes[e].target >= 0 && self.kind(self.notes[e].ty) == type.Kind.Func {
+            return self.notes[e].target;
+        }
+        if self.notes[e].ty != type.FUNC {
+            return -1;
+        }
+        if self.notes[e].target >= 0 {
+            return self.notes[e].target;
+        }
+        c = self.call_of(e);
+        if c >= 0 {
+            return self.notes[c].target;
+        }
+        return -1;
+    }
+
+    // the ident or field expression whose name is token t
+    func expr_named(&self, t: int) -> int {
+        for e in 0..len(self.tree.exprs) {
+            match self.tree.exprs[e] {
+                ast.Expr.Ident(n) => {
+                    if n == t {
+                        return e;
+                    }
+                }
+                ast.Expr.Field(base, n) => {
+                    if n == t {
+                        return e;
+                    }
+                }
+                _ => {}
+            }
+        }
+        return -1;
+    }
+
+    func signature(&self, decl: int) -> String {
+        f = self.func_of(decl);
+        sym = self.func_sym[f];
+        mut out = String.from("func ");
+        if self.func_owner[f] != type.UNKNOWN {
+            out.push(self.tname(self.func_owner[f]));
+            out.push(".");
+        }
+        out.push(self.text(self.tree.funcs[f].name));
+        out.push("(");
+        kind = self.tree.funcs[f].self_kind;
+        mut first = true;
+        if kind == ast.SelfKind.Ref {
+            out.push("&self");
+            first = false;
+        } else if kind == ast.SelfKind.Mut {
+            out.push("mut self");
+            first = false;
+        } else if kind == ast.SelfKind.Value {
+            out.push("self");
+            first = false;
+        }
+        for i in 0..self.tree.funcs[f].param_count {
+            if !first {
+                out.push(", ");
+            }
+            first = false;
+            out.push(self.text(self.list(self.tree.funcs[f].params + 2 * i)));
+            if sym >= 0 {
+                out.push(": ");
+                out.push(self.tname(self.pool[self.symbols[sym].params + i]));
+            }
+        }
+        out.push(")");
+        if sym >= 0 && self.symbols[sym].return_type != type.VOID {
+            out.push(" -> ");
+            out.push(self.tname(self.symbols[sym].return_type));
+        }
+        return out;
+    }
+
+    // what the name at token t is: its type, or the function's signature. empty when nothing checked names it
+    func hover_text(&self, t: int) -> String {
+        e = self.expr_named(t);
+        if e < 0 {
+            // where a variable or parameter is declared
+            for sym in 0..len(self.symbols) {
+                if self.symbols[sym].name == t && self.symbols[sym].ty != type.FUNC && !self.symbols[sym].is_type {
+                    mut out = self.text(t);
+                    out.push(": ");
+                    out.push(self.tname(self.symbols[sym].ty));
+                    return out;
+                }
+            }
+            return String.new();
+        }
+        decl = self.named_decl(e);
+        if decl >= 0 {
+            return self.signature(decl);
+        }
+        if self.notes[e].ty == type.UNKNOWN || self.notes[e].ty == type.FUNC {
+            return String.new();
+        }
+        mut out = self.text(t);
+        out.push(": ");
+        out.push(self.tname(self.notes[e].ty));
+        return out;
+    }
+
+    // the token the name at token t was declared at, -1 when it is not known
+    func definition_tok(&self, t: int) -> int {
+        e = self.expr_named(t);
+        if e < 0 {
+            return -1;
+        }
+        decl = self.named_decl(e);
+        if decl >= 0 {
+            return self.tree.funcs[self.func_of(decl)].name;
+        }
+        if self.notes[e].sym >= 0 && self.notes[e].sym < len(self.symbols) {
+            return self.symbols[self.notes[e].sym].name;
+        }
+        return -1;
     }
 
     // ---- traits
