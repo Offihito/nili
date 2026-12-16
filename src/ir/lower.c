@@ -1287,7 +1287,8 @@ static bool lower_var_decl(Lowerer *lowerer, const AstStmt *stmt) {
         IrInstr write = {.op = IR_WRITE, .b = instr.a};
         AstExpr name = {.kind = AST_EXPR_IDENT, .type = stmt->as.var_decl.resolved_type};
         name.as.ident.name = stmt->as.var_decl.name;
-        return lower_place(lowerer, &name, &write.a) && emit(lowerer, write);
+        return lower_place(lowerer, &name, &write.a) && (!type_owned(name.type) || emit_drop_at(lowerer, write.a)) &&
+               emit(lowerer, write);
     }
 
     if (stmt->as.var_decl.is_assignment)

@@ -1,0 +1,17 @@
+// self = ... lets go of what self owned before
+struct Bag {
+    items: Vec[int],
+}
+
+impl Bag {
+    func refill(mut self, n: int) {
+        self = Bag { items: Vec.from([n, len(self.items)]) };
+    }
+}
+
+func main() {
+    mut bag = Bag { items: Vec.from([1, 2, 3]) };
+    bag.refill(7);
+    bag.refill(8);
+    print(bag.items[0], bag.items[1]);
+}

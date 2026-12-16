@@ -2293,6 +2293,9 @@ impl Lowerer {
             mut write = ir.instr(ir.Op.Write);
             write.b = v;
             write.a = self.load(b.slot, self.ptr(t));
+            if self.owned(t) {
+                self.drop_at(write.a);
+            }
             self.emit(write);
             return;
         }
