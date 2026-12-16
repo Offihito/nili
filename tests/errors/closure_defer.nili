@@ -1,0 +1,14 @@
+// nili only
+func go(f: &func()) {
+    f();
+}
+
+func eat(v: Vec[int]) -> int {
+    return len(v);
+}
+
+func main() {
+    x = Vec.from([1]);
+    defer go(func() { print(x[0]); });
+    print(eat(x));
+}

@@ -2379,6 +2379,12 @@ impl Sema {
         if !ok {
             return false;
         }
+        // what a func value in a defer uses has to be there when the defer runs
+        if defers > 0 {
+            for i in 0..len(self.lambdas[index].syms) {
+                self.symbols[self.lambdas[index].syms[i]].deferred = true;
+            }
+        }
         // one that uses what is around it with nothing to say what is wanted, like a generic parameter not
         // inferred yet, is a closure. kept in a variable, the rule for references says why it can't be
         if !closure && expected == type.UNKNOWN && len(self.lambdas[index].syms) > 0 {
@@ -4897,6 +4903,13 @@ impl Sema {
                 return self.help(String.from("nili cannot check this, wrap it in ikwid { } once you know it is safe"));
             }
             if existing >= 0 {
+                // a func value may never run, so it can't be what gives a moved variable its value back
+                inside = len(self.lambda_stack) > 0 && existing < self.lambdas[self.lambda_stack[len(self.lambda_stack) - 1]].mark;
+                if inside && self.symbols[existing].moved {
+                    self.fail_tok(name, f1("use of moved value '", self.text(name), "'"));
+                    return self.help(String.from("give it a new value before the func value that uses it"));
+                }
+                self.capture(existing, value);
                 if !self.check_value(scope, value, self.symbols[existing].ty) {
                     return false;
                 }

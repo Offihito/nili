@@ -50,4 +50,8 @@ func main() {
         each(2, func(j: int) { seen += i * j; });
     });
     print(seen);
+    // a whole new value goes to the variable outside, the old one is let go
+    mut last = String.from("none");
+    each(3, func(i: int) { last = to_string(i); });
+    print(last);
 }

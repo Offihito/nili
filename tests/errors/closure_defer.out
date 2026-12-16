@@ -1,0 +1,4 @@
+tests/errors/closure_defer.nili:13:15: error: cannot move 'x', a defer still uses it
+ 13 |     print(eat(x));
+    |               ^
+exit 1
