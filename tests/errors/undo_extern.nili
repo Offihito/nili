@@ -1,0 +1,12 @@
+// nili only
+extern mut level: int = 1;
+func f() -> Option[int] {
+    ikwid {
+        undo {
+            level = 2;
+            return None;
+        }
+    }
+    return None;
+}
+func main() {}

@@ -75,6 +75,8 @@ pub struct Symbol {
     is_param: bool,
     // a for loop is lending its items, so the variable can't change or move until the loop ends
     looped: int,
+    // a defer so far uses it, so an undo after that has to put it back too
+    in_defer: bool,
 }
 
 func symbol(name: int, ty: int) -> Symbol {
@@ -107,6 +109,7 @@ func symbol(name: int, ty: int) -> Symbol {
         lent: false,
         is_param: false,
         looped: 0,
+        in_defer: false,
     };
 }
 
@@ -227,6 +230,42 @@ pub struct Lambda {
     places: Vec[int],
 }
 
+// something an undo has to put back: a variable or fields inside one, up to the first index or box
+pub struct Change {
+    place: int,
+    sym: int,
+    // all of it is copied up front. otherwise it only grew or had single items changed, then its length is
+    // remembered and each item is copied right before its index in items changes it
+    whole: bool,
+    items: Vec[int],
+}
+
+pub struct Undo {
+    stmt: int,
+    module: int,
+    // symbols from here on are made inside the block
+    mark: int,
+    // symbols before this one are captured by the func value the undo is in
+    outside: int,
+    lambdas: int,
+    repeats: int,
+    reach: int,
+    fails: bool,
+    changes: Vec[Change],
+}
+
+// the globals a function body changes itself, and the functions it may call or hand on
+struct Reach {
+    decl: int,
+    globals: Vec[Change],
+    calls: Vec[int],
+    // it calls a plain func value, which can be any function used as one
+    indirect: bool,
+}
+
+// shortcut: more single items than this in one undo and the whole thing is copied, raise it if that ever costs
+MAX_KEPT_ITEMS = 8;
+
 pub struct Sema {
     tree: ast.Tree,
     types: type.Types,
@@ -279,6 +318,15 @@ pub struct Sema {
     stmt_flag: Vec[bool],
     // the token a file is called by, from the last import that found it
     module_names: Vec[int],
+    // every undo block, stmt_ty of its stmt is the index. the stack has the ones around what is being checked
+    undos: Vec[Undo],
+    undo_stack: Vec[int],
+    reaches: Vec[Reach],
+    reach_stack: Vec[int],
+    // functions used as values
+    func_values: Vec[int],
+    // how many loops run what is being checked again, their conditions count too
+    repeats: int,
 }
 
 pub func new(tree: ast.Tree) -> Sema {
@@ -315,6 +363,12 @@ pub func new(tree: ast.Tree) -> Sema {
         stmt_ty: Vec.new(),
         stmt_flag: Vec.new(),
         module_names: Vec.new(),
+        undos: Vec.new(),
+        undo_stack: Vec.new(),
+        reaches: Vec.new(),
+        reach_stack: Vec.new(),
+        func_values: Vec.new(),
+        repeats: 0,
     };
     s.setup();
     return s;
@@ -881,6 +935,9 @@ impl Sema {
         found = self.lookup(scope, name);
         if found >= 0 {
             self.capture(found, e);
+            if self.defer_depth > 0 {
+                self.symbols[found].in_defer = true;
+            }
         }
         return found;
     }
@@ -1806,6 +1863,9 @@ impl Sema {
             ast.Stmt.Ikwid(body) => {
                 copy = ast.Stmt.Ikwid(self.clone_stmt(body));
             }
+            ast.Stmt.Undo(body) => {
+                copy = ast.Stmt.Undo(self.clone_stmt(body));
+            }
             ast.Stmt.If(cond, then, other) => {
                 c = self.clone_expr(cond);
                 t = self.clone_stmt(then);
@@ -2082,6 +2142,10 @@ impl Sema {
 
     // extern calls and raw memory are only for code that says it knows what it is doing
     func unchecked(mut self, at: int, what: str) -> bool {
+        if len(self.undo_stack) > 0 {
+            self.fail_expr(at, f1("", what, " cannot be undone"));
+            return self.help(String.from("nili cannot see what this changes, do it outside the undo or in a function of its own"));
+        }
         if self.ikwid_depth > 0 {
             return true;
         }
@@ -2114,6 +2178,7 @@ impl Sema {
                                         self.tname(error), ""));
         }
         self.notes[e].ty = self.elem(t);
+        self.leaves_failing();
         return self.take(scope, operand);
     }
 
@@ -2292,6 +2357,8 @@ impl Sema {
         }
         self.notes[e].ty = self.types.func_type(&params, s.return_type);
         self.notes[e].target = s.decl;
+        self.func_values.push(s.decl);
+        self.calls(s.decl);
         return true;
     }
 
@@ -2317,6 +2384,9 @@ impl Sema {
         }
         self.notes[e].ty = self.elem(t);
         self.notes[e].helper = Helper.Indirect;
+        for i in 0..len(self.reach_stack) {
+            self.reaches[self.reach_stack[i]].indirect = true;
+        }
         // through a &func: a closure, or a plain function lent like one
         match self.tree.exprs[callee] {
             ast.Expr.Deref(inner) => {
@@ -2383,6 +2453,7 @@ impl Sema {
         if defers > 0 {
             for i in 0..len(self.lambdas[index].syms) {
                 self.symbols[self.lambdas[index].syms[i]].deferred = true;
+                self.symbols[self.lambdas[index].syms[i]].in_defer = true;
             }
         }
         // one that uses what is around it with nothing to say what is wanted, like a generic parameter not
@@ -2391,6 +2462,7 @@ impl Sema {
             self.lambdas[index].closure = true;
             self.notes[e].ty = self.types.ref(plain, false);
             self.notes[e].target = decl;
+            self.func_values.push(decl);
             return true;
         }
         if closure {
@@ -2407,6 +2479,7 @@ impl Sema {
             self.notes[e].ty = plain;
         }
         self.notes[e].target = decl;
+        self.func_values.push(decl);
         return true;
     }
 
@@ -2535,6 +2608,7 @@ impl Sema {
                     return false;
                 }
                 self.notes[e].target = self.symbols[m].decl;
+                self.calls(self.symbols[m].decl);
                 self.notes[e].ty = type.BOOL;
                 return true;
             }
@@ -2847,9 +2921,10 @@ impl Sema {
                   self.is_word(name, "remove") || self.is_word(name, "clear") || self.is_word(name, "swap");
         // a fresh vec that is only read goes away after the call, so only as_ptr, which points into it, needs a name
         if changes {
-            if !self.check_place(scope, base, PLACE_METHOD) {
+            if !self.place(scope, base, PLACE_METHOD) {
                 return false;
             }
+            self.changed(scope, base, self.is_word(name, "push"));
         } else if self.is_word(name, "as_ptr") && !self.not_owned_temp(base) {
             return false;
         }
@@ -3272,8 +3347,11 @@ impl Sema {
 
         // a mut self method changes the receiver, so it has to be a mutable place. a plain self takes it
         self_mutable = self.symbols[method].self_mutable;
-        if self_mutable && !self.check_place(scope, base, PLACE_METHOD) {
-            return FAIL;
+        if self_mutable {
+            if !self.place(scope, base, PLACE_METHOD) {
+                return FAIL;
+            }
+            self.changed(scope, base, owner == type.STRING && self.symbols[method].decl < 0);
         }
         // runtime methods and &self only read the receiver, a fresh one goes away after the call. as_ptr points into it
         reads = self.symbols[method].decl < 0 || self.symbols[method].self_ref;
@@ -3517,6 +3595,7 @@ impl Sema {
         self.notes[self.call_callee(e)].ty = type.FUNC;
         self.notes[e].ty = self.symbols[sym].return_type;
         self.notes[e].target = self.symbols[sym].decl;
+        self.calls(self.symbols[sym].decl);
         return true;
     }
 
@@ -3949,6 +4028,7 @@ impl Sema {
         }
         self.notes[e].ty = s.return_type;
         self.notes[e].target = s.decl;
+        self.calls(s.decl);
         return true;
     }
 
@@ -4388,6 +4468,12 @@ impl Sema {
             self.symbols[sym].deferred = true;
         }
         self.notes[e].ty = self.symbols[sym].ty;
+        if len(self.undo_stack) > 0 && self.kind(self.symbols[sym].ty) == type.Kind.Ref &&
+           self.kind(self.elem(self.symbols[sym].ty)) == type.Kind.Func &&
+           sym < self.undos[self.undo_stack[len(self.undo_stack) - 1]].mark {
+            self.fail_tok(name, f1("calling '", self.text(name), "' cannot be undone"));
+            return self.help(String.from("it may change variables of whoever passed it, which nothing here can see. call it outside the undo"));
+        }
         return true;
     }
 
@@ -4540,6 +4626,11 @@ impl Sema {
                 self.kept[self.symbols[sym].kept] = true;
             }
         }
+        // handing on a &mut parameter lets the call change what it points to
+        if self.is_ident(value) && self.kind(self.ty(value)) == type.Kind.Ref &&
+           self.types.infos[self.at(self.ty(value))].mutable {
+            self.changed(scope, value, false);
+        }
         if !self.types.owned(self.ty(value)) {
             return true;
         }
@@ -4672,6 +4763,7 @@ impl Sema {
         if !self.not_in_packed(place, "point") {
             return false;
         }
+        self.changed(scope, place, false);
         self.notes[e].ty = self.types.ptr(t);
         return true;
     }
@@ -4833,6 +4925,9 @@ impl Sema {
             ast.Stmt.Ikwid(body) => {
                 return self.stmt_returns(body);
             }
+            ast.Stmt.Undo(body) => {
+                return self.stmt_returns(body);
+            }
             // a panic never comes back, so it ends a path like a return
             ast.Stmt.Expr(e) => {
                 return self.is_builtin_panic(e);
@@ -4898,6 +4993,10 @@ impl Sema {
             if existing >= 0 && !self.not_looped(existing, name) {
                 return false;
             }
+            if existing >= 0 && self.symbols[existing].is_extern && len(self.undo_stack) > 0 {
+                self.fail_tok(name, f1("changing extern variable '", self.text(name), "' cannot be undone"));
+                return self.help(String.from("nili cannot see who else uses it, change it outside the undo"));
+            }
             if existing >= 0 && self.symbols[existing].is_extern && self.ikwid_depth == 0 {
                 self.fail_tok(name, f1("changing extern variable '", self.text(name), "' needs ikwid { } or an ikwid func"));
                 return self.help(String.from("nili cannot check this, wrap it in ikwid { } once you know it is safe"));
@@ -4913,6 +5012,9 @@ impl Sema {
                 if !self.check_value(scope, value, self.symbols[existing].ty) {
                     return false;
                 }
+                place = self.add_expr(ast.Expr.Ident(name), name);
+                self.notes[place].ty = self.symbols[existing].ty;
+                self.changed(scope, place, false);
                 self.symbols[existing].moved = false;
                 self.stmt_ty[s] = self.symbols[existing].ty;
                 self.stmt_flag[s] = true;
@@ -4960,7 +5062,7 @@ impl Sema {
     }
 
     // assigning a whole moved variable gives it a value again, but a part of it needs the rest to be there
-    func check_inner_place(mut self, scope: int, base: int, use: int) -> bool {
+    func inner_place(mut self, scope: int, base: int, use: int) -> bool {
         // a reference is changed through, not reassigned, so it only has to be &mut
         mut ref = -1;
         if self.is_ident(base) {
@@ -4978,7 +5080,7 @@ impl Sema {
             return self.fail_tok(name, f1("cannot change anything through '", self.text(name),
                                           "', it is not a &mut reference"));
         }
-        if !self.check_place(scope, base, use) {
+        if !self.place(scope, base, use) {
             return false;
         }
         mut sym = -1;
@@ -4994,16 +5096,16 @@ impl Sema {
     }
 
     // a place is a mutable variable or an element or field inside one, use only changes the messages
-    func check_place(mut self, scope: int, target: int, use: int) -> bool {
+    func place(mut self, scope: int, target: int, use: int) -> bool {
         match self.tree.exprs[target] {
             ast.Expr.Deref(operand) => {
-                return self.check_inner_place(scope, operand, use) && self.check_deref(scope, target, operand, true);
+                return self.inner_place(scope, operand, use) && self.check_deref(scope, target, operand, true);
             }
             ast.Expr.Field(base, name) => {
-                return self.check_inner_place(scope, base, use) && self.check_field(scope, target, true, type.UNKNOWN);
+                return self.inner_place(scope, base, use) && self.check_field(scope, target, true, type.UNKNOWN);
             }
             ast.Expr.Index(base, index) => {
-                if !self.check_inner_place(scope, base, use) || !self.check_index(scope, target, base, index, true) {
+                if !self.inner_place(scope, base, use) || !self.check_index(scope, target, base, index, true) {
                     return false;
                 }
                 if self.kind(self.ty(base)) == type.Kind.Slice {
@@ -5053,6 +5155,22 @@ impl Sema {
                 return self.fail_expr(target, String.from("invalid assignment target"));
             }
         }
+    }
+
+    func check_inner_place(mut self, scope: int, base: int, use: int) -> bool {
+        if !self.inner_place(scope, base, use) {
+            return false;
+        }
+        self.changed(scope, base, false);
+        return true;
+    }
+
+    func check_place(mut self, scope: int, target: int, use: int) -> bool {
+        if !self.place(scope, target, use) {
+            return false;
+        }
+        self.changed(scope, target, false);
+        return true;
     }
 
     // the value is checked before the target, which is also the order they run in
@@ -5117,7 +5235,10 @@ impl Sema {
         if self.tree.funcs[f].is_ikwid {
             self.ikwid_depth = 1;
         }
+        self.reach_stack.push(len(self.reaches));
+        self.reaches.push(Reach { decl: s, globals: Vec.new(), calls: Vec.new(), indirect: false });
         mut ok = self.check_stmt(params, self.tree.funcs[f].body, return_type);
+        self.reach_stack.pop();
         self.return_type = outer;
         self.ikwid_depth = outer_ikwid;
         self.in_anonymous = outer_anonymous;
@@ -5152,7 +5273,13 @@ impl Sema {
         if value < 0 {
             return self.fail_stmt(s, String.from("expected return value"));
         }
-        return self.check_value(scope, value, current);
+        if !self.check_value(scope, value, current) {
+            return false;
+        }
+        if self.failing(value) != 0 {
+            self.leaves_failing();
+        }
+        return true;
     }
 
     // checks one branch from the saved start, then ors what it moved into moved.
@@ -5234,7 +5361,9 @@ impl Sema {
     func check_loop_body(mut self, scope: int, body: int, current: int) -> bool {
         start = self.save_moves(scope);
         self.loop_depth += 1;
+        self.repeats += 1;
         ok = self.check_stmt(scope, body, current);
+        self.repeats -= 1;
         self.loop_depth -= 1;
         if !ok {
             return false;
@@ -5591,6 +5720,347 @@ impl Sema {
         return ok;
     }
 
+    // undo { }: the block has to have a way to fail, what it changes is noted down on the way
+    func check_undo(mut self, scope: int, s: int, body: int, current: int) -> bool {
+        if current == type.UNKNOWN {
+            return self.fail_stmt(s, String.from("undo outside function"));
+        }
+        mut outside = 0;
+        if len(self.lambda_stack) > 0 {
+            outside = self.lambdas[self.lambda_stack[len(self.lambda_stack) - 1]].mark;
+        }
+        index = len(self.undos);
+        self.stmt_ty[s] = index;
+        self.undo_stack.push(index);
+        self.reach_stack.push(len(self.reaches));
+        self.undos.push(Undo { stmt: s, module: self.module, mark: len(self.symbols), outside: outside,
+                               lambdas: len(self.lambda_stack), repeats: self.repeats, reach: len(self.reaches),
+                               fails: false, changes: Vec.new() });
+        self.reaches.push(Reach { decl: -1, globals: Vec.new(), calls: Vec.new(), indirect: false });
+        ok = self.check_stmt(scope, body, current);
+        self.undo_stack.pop();
+        self.reach_stack.pop();
+        if ok && !self.undos[index].fails {
+            self.fail_stmt(s, String.from("nothing in this undo can fail"));
+            return self.help(String.from("it puts things back when a ? or a returned Err or None leaves the block"));
+        }
+        return ok;
+    }
+
+    func calls(mut self, decl: int) {
+        if decl < 0 {
+            return;
+        }
+        for i in 0..len(self.reach_stack) {
+            self.reaches[self.reach_stack[i]].calls.push(decl);
+        }
+    }
+
+    // a ? or a return leaves every undo of the same function
+    func leaves_failing(mut self) {
+        for i in 0..len(self.undo_stack) {
+            u = self.undo_stack[i];
+            if self.undos[u].lambdas == len(self.lambda_stack) {
+                self.undos[u].fails = true;
+            }
+        }
+    }
+
+    // 1 when a returned value is an Err or a None, 0 when it can't be one, -1 when only running it tells
+    func failing(&self, value: int) -> int {
+        g = self.generic_of(self.ty(value));
+        if g != type.Generic.Option && g != type.Generic.Result {
+            return 0;
+        }
+        if !self.notes[value].is_variant {
+            return -1;
+        }
+        if (g == type.Generic.Option) == (self.notes[value].variant == 0) {
+            return 1;
+        }
+        return 0;
+    }
+
+    // target is about to change, every undo around here that outlives it has to put it back.
+    // grows is for a push, which leaves what was there alone
+    func changed(mut self, scope: int, target: int, grows: bool) {
+        root = self.place_root(target);
+        if root < 0 || (len(self.undo_stack) == 0 && len(self.reach_stack) == 0) {
+            return;
+        }
+        sym = self.lookup_ident(scope, root);
+        if sym < 0 {
+            return;
+        }
+        // an index or a box may lead somewhere else later, so the place ends before the first one
+        mut place = target;
+        mut item = -1;
+        mut at = target;
+        while at != root {
+            match self.tree.exprs[at] {
+                ast.Expr.Field(base, name) => {
+                    if self.types.infos[self.at(self.ty(base))].is_packed {
+                        place = base;
+                        item = -1;
+                    }
+                    at = base;
+                }
+                ast.Expr.Index(base, index) => {
+                    place = base;
+                    item = at;
+                    at = base;
+                }
+                ast.Expr.Deref(operand) => {
+                    if self.kind(self.ty(operand)) == type.Kind.Box {
+                        place = operand;
+                        item = -1;
+                    }
+                    at = operand;
+                }
+                _ => {
+                    at = root;
+                }
+            }
+        }
+        is_ref = self.kind(self.symbols[sym].ty) == type.Kind.Ref;
+        if place == root && is_ref {
+            t = self.elem(self.symbols[sym].ty);
+            place = self.add_expr(ast.Expr.Deref(root), self.tree.expr_at[root]);
+            self.notes[place].ty = t;
+        }
+
+        is_global = self.symbols[sym].is_global;
+        if is_global {
+            // another function may name it for lowering, where a local can have the same name
+            if self.notes[root].module_index < 0 {
+                self.notes[root].module_index = self.module;
+            }
+            for i in 0..len(self.reach_stack) {
+                r = self.reach_stack[i];
+                if self.reaches[r].decl >= 0 {
+                    self.reaches[r].globals.push(Change { place: place, sym: sym, whole: true, items: Vec.new() });
+                }
+            }
+        }
+        for i in 0..len(self.undo_stack) {
+            u = self.undo_stack[i];
+            if !is_global && sym >= self.undos[u].mark {
+                continue;
+            }
+            // a local dies with the failing function, only a defer could still look at it
+            if !is_global && !is_ref && !self.symbols[sym].lent && sym >= self.undos[u].outside &&
+               !self.symbols[sym].in_defer {
+                continue;
+            }
+            // an item can be kept on its own when its index runs at most once in the block
+            once = self.undos[u].lambdas == len(self.lambda_stack) && self.undos[u].repeats == self.repeats &&
+                   self.defer_depth == 0;
+            mut items: Vec[int] = Vec.new();
+            if item >= 0 && once {
+                items.push(item);
+            }
+            whole = len(items) == 0 && (!grows || place != target);
+            self.undos[u].changes.push(Change { place: place, sym: sym, whole: whole, items: items });
+        }
+    }
+
+    // the fields from the variable to the place
+    func path(&self, place: int) -> Vec[int] {
+        mut names: Vec[int] = Vec.new();
+        mut at = place;
+        mut more = true;
+        while more {
+            match self.tree.exprs[at] {
+                ast.Expr.Field(base, name) => {
+                    names.insert(0, name);
+                    at = base;
+                }
+                ast.Expr.Deref(operand) => {
+                    at = operand;
+                }
+                _ => {
+                    more = false;
+                }
+            }
+        }
+        return names;
+    }
+
+    // whether b is a itself or inside it
+    func covers(&self, a: &Change, b: &Change) -> bool {
+        if a.sym != b.sym {
+            return false;
+        }
+        outer = self.path(a.place);
+        inner = self.path(b.place);
+        if len(outer) > len(inner) {
+            return false;
+        }
+        for i in 0..len(outer) {
+            if self.text(outer[i]) != self.text(inner[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // whether a t can hold an inner somewhere in it, UNKNOWN asks for any raw pointer
+    func reaches_type(&self, t: int, inner: int, seen: &mut Vec[int]) -> bool {
+        if t == inner {
+            return true;
+        }
+        if !self.types.is_compound(t) || seen.contains(t) {
+            return false;
+        }
+        seen.push(t);
+        k = self.kind(t);
+        if k == type.Kind.Ptr {
+            return inner == type.UNKNOWN;
+        }
+        if k == type.Kind.Func || k == type.Kind.Ref {
+            return false;
+        }
+        a = self.at(t);
+        for i in 0..len(self.types.infos[a].field_types) {
+            if self.reaches_type(self.types.infos[a].field_types[i], inner, seen) {
+                return true;
+            }
+        }
+        if k == type.Kind.Struct || k == type.Kind.Enum {
+            return false;
+        }
+        if k == type.Kind.Map && self.reaches_type(self.types.infos[a].key, inner, seen) {
+            return true;
+        }
+        return self.reaches_type(self.types.infos[a].elem, inner, seen);
+    }
+
+    func may_hold(&self, t: int, inner: int) -> bool {
+        mut seen: Vec[int] = Vec.new();
+        return self.reaches_type(t, inner, &mut seen);
+    }
+
+    // adds the globals that the functions an undo calls may change, however far down the calls go
+    func add_globals(&self, u: int, by_decl: &Vec[int], all: &mut Vec[Change]) {
+        mut queue: Vec[int] = Vec.new();
+        mut seen: Vec[bool] = Vec.new();
+        for i in 0..len(self.reaches) {
+            seen.push(false);
+        }
+        queue.push(self.undos[u].reach);
+        mut values_done = false;
+        mut next = 0;
+        while next < len(queue) {
+            r = queue[next];
+            next += 1;
+            for i in 0..len(self.reaches[r].globals) {
+                c = self.reaches[r].globals[i].place;
+                all.push(Change { place: c, sym: self.reaches[r].globals[i].sym, whole: true, items: Vec.new() });
+            }
+            mut decls = self.reaches[r].calls.clone();
+            if self.reaches[r].indirect && !values_done {
+                values_done = true;
+                for i in 0..len(self.func_values) {
+                    decls.push(self.func_values[i]);
+                }
+            }
+            for i in 0..len(decls) {
+                found = by_decl[decls[i]];
+                if found >= 0 && !seen[found] {
+                    seen[found] = true;
+                    queue.push(found);
+                }
+            }
+        }
+    }
+
+    // every body is checked now, so what each undo has to put back can be settled
+    func finish_undos(mut self) -> bool {
+        if len(self.undos) == 0 {
+            return true;
+        }
+        mut by_decl: Vec[int] = Vec.new();
+        for i in 0..len(self.tree.stmts) {
+            by_decl.push(-1);
+        }
+        for i in 0..len(self.reaches) {
+            if self.reaches[i].decl >= 0 {
+                by_decl[self.reaches[i].decl] = i;
+            }
+        }
+        for u in 0..len(self.undos) {
+            mut all: Vec[Change] = Vec.new();
+            self.add_globals(u, &by_decl, &mut all);
+            for i in 0..len(self.undos[u].changes) {
+                items = self.undos[u].changes[i].items.clone();
+                all.push(Change { place: self.undos[u].changes[i].place, sym: self.undos[u].changes[i].sym,
+                                  whole: self.undos[u].changes[i].whole, items: items });
+            }
+
+            // one change for every place, and none for a place inside another one
+            mut kept: Vec[Change] = Vec.new();
+            for i in 0..len(all) {
+                mut inside = false;
+                for k in 0..len(all) {
+                    inside = inside || (self.covers(&all[k], &all[i]) && !self.covers(&all[i], &all[k]));
+                }
+                mut same = -1;
+                for k in 0..len(kept) {
+                    if self.covers(&kept[k], &all[i]) && self.covers(&all[i], &kept[k]) {
+                        same = k;
+                    }
+                }
+                if inside {
+                    continue;
+                }
+                if same < 0 {
+                    same = len(kept);
+                    kept.push(Change { place: all[i].place, sym: all[i].sym, whole: false, items: Vec.new() });
+                }
+                kept[same].whole = kept[same].whole || all[i].whole;
+                for k in 0..len(all[i].items) {
+                    kept[same].items.push(all[i].items[k]);
+                }
+            }
+
+            // a reference may point into a global or into what another one points to. then only copies from
+            // the start are sure to be right, a single item could have been changed through the other one before
+            for i in 0..len(kept) {
+                t = self.ty(kept[i].place);
+                for k in 0..len(kept) {
+                    other = self.ty(kept[k].place);
+                    if kept[i].sym != kept[k].sym && (self.may_hold(t, other) || self.may_hold(other, t)) {
+                        kept[i].whole = true;
+                    }
+                }
+                if len(kept[i].items) > MAX_KEPT_ITEMS {
+                    kept[i].whole = true;
+                }
+                if self.may_hold(t, type.UNKNOWN) {
+                    self.module = self.undos[u].module;
+                    self.had_error = false;
+                    name = self.symbols[kept[i].sym].name;
+                    self.fail_stmt(self.undos[u].stmt,
+                                   f1("cannot undo changes to '", self.text(name), "', it holds a raw pointer"));
+                    return self.help(String.from("the memory behind the pointer would stay as it is, change it outside the undo"));
+                }
+            }
+
+            // references are put back first while what they point into is still in place, so they go last here
+            mut sorted: Vec[Change] = Vec.new();
+            for round in 0..2 {
+                for i in 0..len(kept) {
+                    if self.symbols[kept[i].sym].is_global == (round == 0) {
+                        sorted.push(Change { place: kept[i].place, sym: kept[i].sym, whole: kept[i].whole,
+                                             items: kept[i].items.clone() });
+                    }
+                }
+            }
+            self.undos[u].changes = sorted;
+        }
+        return true;
+    }
+
     func check_jump(mut self, s: int, word: str) -> bool {
         if self.loop_depth > 0 {
             return true;
@@ -5703,7 +6173,10 @@ impl Sema {
                 return self.check_if(scope, cond, then, other, current);
             }
             ast.Stmt.While(cond, body) => {
-                return self.check_value(scope, cond, type.BOOL) && self.check_loop_body(scope, body, current);
+                self.repeats += 1;
+                ok = self.check_value(scope, cond, type.BOOL) && self.check_loop_body(scope, body, current);
+                self.repeats -= 1;
+                return ok;
             }
             ast.Stmt.For(var, start, end, inclusive, body) => {
                 return self.check_for(scope, s, var, start, end, body, current);
@@ -5728,6 +6201,9 @@ impl Sema {
                 ok = self.check_stmt(scope, body, current);
                 self.ikwid_depth -= 1;
                 return ok;
+            }
+            ast.Stmt.Undo(body) => {
+                return self.check_undo(scope, s, body, current);
             }
             ast.Stmt.Expr(e) => {
                 return self.check_expr(scope, e, type.UNKNOWN);
@@ -6557,6 +7033,7 @@ impl Sema {
         }
         self.notes[e].ty = type.STRING;
         self.notes[e].target = self.symbols[m].decl;
+        self.calls(self.symbols[m].decl);
         return true;
     }
 
@@ -6833,6 +7310,6 @@ impl Sema {
             }
             i += 1;
         }
-        return ok && self.check_lends();
+        return ok && self.check_lends() && self.finish_undos();
     }
 }

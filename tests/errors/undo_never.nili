@@ -1,0 +1,8 @@
+// nili only
+func main() {
+    mut n = 0;
+    undo {
+        n += 1;
+    }
+    print(n);
+}

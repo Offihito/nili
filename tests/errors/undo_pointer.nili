@@ -1,0 +1,18 @@
+// nili only
+struct Buffer { at: *u8, size: int }
+impl Buffer {
+    func shrink(mut self) -> Option[int] {
+        undo {
+            self.size -= 1;
+            self.clear();
+            if self.size < 0 {
+                return None;
+            }
+        }
+        return Some(self.size);
+    }
+    func clear(mut self) {
+        self.size = 0;
+    }
+}
+func main() {}

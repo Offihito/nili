@@ -1,0 +1,5 @@
+tests/errors/undo_closure.nili:5:9: error: calling 'change' cannot be undone
+ 5 |         change(2)?;
+   |         ^
+   = help: it may change variables of whoever passed it, which nothing here can see. call it outside the undo
+exit 1

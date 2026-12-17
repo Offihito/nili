@@ -1354,6 +1354,12 @@ impl Parser {
         if self.is_word_then("do", token.Kind.LeftBrace) {
             return self.do_while(start);
         }
+        if self.is_word_then("undo", token.Kind.LeftBrace) {
+            self.advance();
+            self.advance();
+            body = self.block()?;
+            return Ok(self.add_stmt(ast.Stmt.Undo(body), start));
+        }
         if self.is_word_then("const", token.Kind.KwMut) {
             return Err(Fail { at: start, message: "a const never changes, so it cannot be mut" });
         }

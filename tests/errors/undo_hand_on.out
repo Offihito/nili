@@ -1,0 +1,5 @@
+tests/errors/undo_hand_on.nili:8:12: error: calling 'change' cannot be undone
+ 8 |         go(change)?;
+   |            ^
+   = help: it may change variables of whoever passed it, which nothing here can see. call it outside the undo
+exit 1

@@ -145,6 +145,7 @@ pub extern func LLVMBuildFCmp(builder: *u8, predicate: i32, a: *u8, b: *u8, name
 pub extern func LLVMBuildSelect(builder: *u8, cond: *u8, a: *u8, b: *u8, name: str) -> *u8;
 pub extern func LLVMBuildCall2(builder: *u8, ty: *u8, function: *u8, args: **u8, count: u32, name: str) -> *u8;
 pub extern func LLVMBuildPhi(builder: *u8, ty: *u8, name: str) -> *u8;
+pub extern func LLVMBuildMemCpy(builder: *u8, to: *u8, to_align: u32, bytes: *u8, align: u32, size: *u8) -> *u8;
 pub extern func LLVMBuildAdd(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
 pub extern func LLVMBuildSub(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;
 pub extern func LLVMBuildMul(builder: *u8, a: *u8, b: *u8, name: str) -> *u8;

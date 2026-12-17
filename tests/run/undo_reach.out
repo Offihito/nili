@@ -1,0 +1,36 @@
+true
+0 0 0
+true
+0 0 0
+true
+101 1 9
+true 1 1
+true 4 31
+true true
+1
+inner 5 3
+outer 1 2
+true
+inner 6 3
+outer 6 3
+true
+true 4
+true 5
+true 0 2
+true 4 3
+true
+36 1 1 named false 1 0 0 0 0
+true
+38 2 2 pair true 8 6 0 0 5
+38 2 2 pair true 8 6 0 0 5
+38 2 2 pair true 8 6 0 0 5
+38 2 2 pair true 8 6 2 3 5
+one 5
+one? 77
+true 5 4
+9 8
+true 0 true
+1
+true a
+true b
+exit 0

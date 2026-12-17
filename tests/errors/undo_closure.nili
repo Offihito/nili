@@ -1,0 +1,9 @@
+// nili only
+func f(v: &mut Vec[int], change: &func(int) -> Option[int]) -> Option[int] {
+    undo {
+        v.push(1);
+        change(2)?;
+    }
+    return Some(1);
+}
+func main() {}

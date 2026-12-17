@@ -1,0 +1,12 @@
+// nili only
+func go(change: &func()) -> Option[int] {
+    change();
+    return None;
+}
+func f(change: &func()) -> Option[int] {
+    undo {
+        go(change)?;
+    }
+    return Some(1);
+}
+func main() {}

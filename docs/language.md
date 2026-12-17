@@ -312,6 +312,28 @@ same way.
   owned parts are lent to the arm.
 - A `defer` can't return, break, move a value or use `?`.
 
+`undo { ... }` takes back what its block changed when the block fails, so nothing is left half done:
+
+```
+func send(mut self, from: int, to: int, amount: int) -> Result[int, String] {
+    undo {
+        self.accounts[to].balance += amount;
+        self.take(from, amount)?;
+    }
+    return Ok(amount);
+}
+```
+
+- The block fails when a `?` or a returned `Err` or `None` leaves it. Reaching the end, `break`, `continue` and any
+  other return keep the changes. A block that can't fail is an error.
+- Everything that outlives the function goes back: `self`, `&mut` parameters, variables a func value uses from
+  around it, and globals, also the ones changed by functions the block calls. The result is worked out first, then
+  the defers of the block run, then things go back, then the defers outside run.
+- What may change is copied first. A push and a single item like `v[i].x = 1` outside a loop only cost that item.
+  Anything else, like a `mut self` method or a map insert, copies the whole value it may change.
+- Printed text, written files and memory changed through raw pointers stay as they are. What needs `ikwid`, calling a
+  `&func` parameter and changing something that holds a raw pointer are errors in the block. A panic ends the program.
+
 ## Ownership
 
 These are the rules from [why.md](why.md) in short:

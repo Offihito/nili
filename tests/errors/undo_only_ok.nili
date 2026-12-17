@@ -1,0 +1,11 @@
+// nili only
+mut N = 0;
+func f() -> Option[int] {
+    undo {
+        N += 1;
+        return Some(N);
+    }
+}
+func main() {
+    f();
+}

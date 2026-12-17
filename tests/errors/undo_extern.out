@@ -1,0 +1,5 @@
+tests/errors/undo_extern.nili:6:13: error: changing extern variable 'level' cannot be undone
+ 6 |             level = 2;
+   |             ^
+   = help: nili cannot see who else uses it, change it outside the undo
+exit 1

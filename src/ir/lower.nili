@@ -19,6 +19,18 @@ struct Binding {
     deferred: int,
     // the file a global is in, the same name may be a global in another file too
     module: int,
+    // not a variable but a change of this undo: slot holds the copy or the old length, flag where the place is
+    undo: int,
+    change: int,
+}
+
+// an item an undo keeps: the index or the address it has, the copy, and whether it was reached
+struct Site {
+    undo: int,
+    change: int,
+    key: ir.SlotRef,
+    saved: ir.SlotRef,
+    flag: ir.SlotRef,
 }
 
 struct Loop {
@@ -30,7 +42,8 @@ struct Loop {
 
 func no_binding() -> Binding {
     nowhere = ir.SlotRef { is_global: false, index: 0 };
-    return Binding { name: -1, slot: nowhere, is_ref: false, owned: false, flag: nowhere, deferred: -1, module: 0 };
+    return Binding { name: -1, slot: nowhere, is_ref: false, owned: false, flag: nowhere, deferred: -1, module: 0,
+                     undo: -1, change: 0 };
 }
 
 pub struct Lowerer {
@@ -49,6 +62,10 @@ pub struct Lowerer {
     init_block: int,
     bindings: Vec[Binding],
     loops: Vec[Loop],
+    // of the whole function, an undo inside another one also keeps items for the outer one
+    sites: Vec[Site],
+    // the code being made leaves the function with an Err or a None, so the undos on the way put things back
+    failing: bool,
     // the ir function of every func stmt, -1 for the other stmts
     ids: Vec[int],
     // a token that says self, the ast keeps no name for it
@@ -69,6 +86,8 @@ pub func new(s: sema.Sema) -> Lowerer {
         init_block: 0,
         bindings: Vec.new(),
         loops: Vec.new(),
+        sites: Vec.new(),
+        failing: false,
         ids: Vec.new(),
         self_tok: 0,
     };
@@ -536,17 +555,23 @@ impl Lowerer {
         }
     }
 
-    func keep_fresh(mut self, e: int) -> ir.Operand {
-        t = self.ty(e);
-        value = self.lower_expr(e);
-        slot = self.hidden_slot(t);
-        self.store(slot, value);
+    // a hidden bool that starts false at the top of the function
+    func clear_flag(mut self) -> ir.SlotRef {
         flag = self.hidden_slot(type.BOOL);
         mut clear = ir.instr(ir.Op.Store);
         clear.slot = flag;
         clear.a = ir.bool_operand(false);
         clear.file = self.file;
         self.m.funcs[self.cur].blocks[0].instrs.insert(0, clear);
+        return flag;
+    }
+
+    func keep_fresh(mut self, e: int) -> ir.Operand {
+        t = self.ty(e);
+        value = self.lower_expr(e);
+        slot = self.hidden_slot(t);
+        self.store(slot, value);
+        flag = self.clear_flag();
         self.store(flag, ir.bool_operand(true));
         mut b = no_binding();
         b.slot = slot;
@@ -711,11 +736,251 @@ impl Lowerer {
             if b.deferred >= 0 {
                 self.run_defer(i - 1);
             }
+            if b.undo >= 0 {
+                self.finish_change(b);
+            }
             if b.owned {
                 self.drop_binding(b, self.slot_type(b.slot));
             }
             i -= 1;
         }
+    }
+
+    // undo
+
+    func two_places(mut self, op: ir.Op, to: ir.Operand, from: ir.Operand, s: int) {
+        mut i = ir.instr(op);
+        tok = self.s.tree.stmt_at[s];
+        i.line = self.s.tree.toks[tok].line;
+        i.column = self.s.tree.toks[tok].column;
+        i.a = to;
+        i.b = from;
+        self.emit(i);
+    }
+
+    // about how many words a value is
+    func words(&self, t: int) -> int {
+        k = self.kind(t);
+        if k == type.Kind.Array {
+            each = self.words(self.s.types.elem(t));
+            length = self.s.types.infos[self.at(t)].length;
+            if length > 1000000000 / each {
+                return 1000000000;
+            }
+            return length * each + 1;
+        }
+        if k != type.Kind.Struct && k != type.Kind.Enum {
+            return 3;
+        }
+        mut sum = 1;
+        for i in 0..self.s.types.field_count(t) {
+            sum = min(sum + self.words(self.s.types.field_type(t, i)), 1000000000);
+        }
+        return sum;
+    }
+
+    // a copy of the t at at. a big one goes in a box, a global can be more than the stack holds
+    func save(mut self, t: int, at: ir.Operand, stmt: int) -> ir.SlotRef {
+        mut kept = t;
+        if self.words(t) > 512 {
+            kept = self.s.types.box_of(t);
+        }
+        slot = self.hidden_slot(kept);
+        self.two_places(ir.Op.Copy, self.emit_addr(slot, kept), at, stmt);
+        return slot;
+    }
+
+    // everything the block may change is copied before it runs, or only its length when single items are kept.
+    // these sit in bindings like owned locals, so every way out of the block passes them after its defers
+    func lower_undo(mut self, s: int, body: int) {
+        u = self.s.stmt_ty[s];
+        mark = len(self.bindings);
+        self.scope_depth += 1;
+        for c in 0..len(self.s.undos[u].changes) {
+            place = self.s.undos[u].changes[c].place;
+            t = self.ty(place);
+            mut b = no_binding();
+            b.undo = u;
+            b.change = c;
+            b.flag = self.hidden_slot(self.ptr(t));
+            at = self.lower_place(place);
+            self.store(b.flag, at);
+            if self.s.undos[u].changes[c].whole {
+                b.slot = self.save(t, at, s);
+            } else if t == type.STRING || self.kind(t) == type.Kind.Vec {
+                b.slot = self.hidden_slot(type.INT);
+                mut read = ir.instr(ir.Op.Read);
+                read.a = at;
+                read.dst = self.temp(t);
+                self.emit(read);
+                mut length = ir.instr(ir.Op.Len);
+                length.a = read.dst;
+                length.dst = self.temp(type.INT);
+                self.emit(length);
+                self.store(b.slot, length.dst);
+            }
+            self.bindings.push(b);
+        }
+        self.lower_stmt(body);
+        if !self.terminated() {
+            self.drop_from(mark);
+        }
+        self.scope_depth -= 1;
+        self.truncate(mark);
+    }
+
+    // the item at address at is about to change, undos that keep single items copy it the first time
+    func keep_item(mut self, e: int, base: int, index: ir.Operand, at: ir.Operand) {
+        t = self.ty(e);
+        in_vec = self.kind(self.ty(base)) == type.Kind.Vec;
+        for i in self.func_mark..len(self.bindings) {
+            b = self.bindings[i];
+            if b.undo < 0 || self.s.undos[b.undo].changes[b.change].whole ||
+               !self.s.undos[b.undo].changes[b.change].items.contains(e) {
+                continue;
+            }
+            stmt = self.s.undos[b.undo].stmt;
+            done = self.new_block();
+            // a vec may move when it grows, so its items go by index. one pushed in the block is cut off anyway
+            mut key = at;
+            if in_vec {
+                key = index;
+                if index.ty != type.INT {
+                    mut convert = ir.instr(ir.Op.Convert);
+                    convert.a = index;
+                    convert.dst = self.temp(type.INT);
+                    self.emit(convert);
+                    key = convert.dst;
+                }
+                old = self.temp(type.BOOL);
+                self.op2(ir.Op.Lt, old, key, self.load(b.slot, type.INT));
+                next = self.new_block();
+                self.br(old, next, done);
+                self.block = next;
+            }
+            for k in 0..len(self.sites) {
+                site = self.sites[k];
+                if site.undo != b.undo || site.change != b.change {
+                    continue;
+                }
+                compare = self.new_block();
+                next = self.new_block();
+                self.br(self.load(site.flag, type.BOOL), compare, next);
+                self.block = compare;
+                same = self.temp(type.BOOL);
+                self.op2(ir.Op.Eq, same, self.load(site.key, key.ty), key);
+                self.br(same, done, next);
+                self.block = next;
+            }
+            made = Site { undo: b.undo, change: b.change, key: self.hidden_slot(key.ty), saved: self.save(t, at, stmt),
+                          flag: self.clear_flag() };
+            self.store(made.key, key);
+            self.store(made.flag, ir.bool_operand(true));
+            self.jmp(done);
+            self.block = done;
+            self.sites.push(made);
+        }
+    }
+
+    // the block is left: failing puts the old value back, any other way only lets go of the copies
+    func finish_change(mut self, b: Binding) {
+        place = self.s.undos[b.undo].changes[b.change].place;
+        stmt = self.s.undos[b.undo].stmt;
+        t = self.ty(place);
+        at = self.load(b.flag, self.ptr(t));
+        if self.s.undos[b.undo].changes[b.change].whole {
+            kept = self.slot_type(b.slot);
+            saved = self.emit_addr(b.slot, kept);
+            if self.failing {
+                self.two_places(ir.Op.PutBack, at, saved, stmt);
+            } else if self.owned(kept) {
+                self.drop_at(saved);
+            }
+            return;
+        }
+        in_vec = self.kind(t) == type.Kind.Vec;
+        for k in 0..len(self.sites) {
+            site = self.sites[k];
+            if site.undo != b.undo || site.change != b.change {
+                continue;
+            }
+            item = self.s.types.elem(t);
+            kept_type = self.slot_type(site.saved);
+            if self.failing || self.owned(kept_type) {
+                kept = self.new_block();
+                next = self.new_block();
+                self.br(self.load(site.flag, type.BOOL), kept, next);
+                self.block = kept;
+                saved = self.emit_addr(site.saved, kept_type);
+                if !self.failing {
+                    self.drop_at(saved);
+                } else {
+                    mut to = self.load(site.key, self.slot_type(site.key));
+                    if in_vec {
+                        mut first = ir.instr(ir.Op.VecPtr);
+                        first.a = at;
+                        first.dst = self.temp(self.ptr(item));
+                        self.emit(first);
+                        mut step = ir.instr(ir.Op.PtrOffset);
+                        step.a = first.dst;
+                        step.b = to;
+                        step.dst = self.temp(self.ptr(item));
+                        self.emit(step);
+                        to = step.dst;
+                    }
+                    self.two_places(ir.Op.PutBack, to, saved, stmt);
+                }
+                self.jmp(next);
+                self.block = next;
+            }
+            self.store(site.flag, ir.bool_operand(false));
+        }
+        if self.failing && (in_vec || t == type.STRING) {
+            self.two_places(ir.Op.Cut, at, self.load(b.slot, type.INT), stmt);
+        }
+    }
+
+    // leaves the function with a worked out, failing says which way the undos around here go
+    func leave(mut self, a: ir.Operand, failing: bool) {
+        self.failing = failing;
+        self.drop_from(self.func_mark);
+        self.failing = false;
+        self.op1(ir.Op.Ret, a);
+    }
+
+    func lower_return(mut self, value: int) {
+        if value < 0 {
+            self.leave(ir.none(), false);
+            return;
+        }
+        a = self.lower_expr(value);
+        mut undoes = false;
+        for i in self.func_mark..len(self.bindings) {
+            undoes = undoes || self.bindings[i].undo >= 0;
+        }
+        fails = self.s.failing(value);
+        if !undoes || fails >= 0 {
+            self.leave(a, fails == 1);
+            return;
+        }
+        // only the tag tells whether this is a failure
+        t = self.ty(value);
+        slot = self.hidden_slot(t);
+        self.store(slot, a);
+        tag = self.read_field(slot, t, 0, type.INT);
+        mut bad = 1;
+        if self.s.types.generic(t) == type.Generic.Option {
+            bad = 0;
+        }
+        test = self.temp(type.BOOL);
+        self.op2(ir.Op.Eq, test, tag, ir.int_operand(type.INT, uint(bad)));
+        fail_block = self.new_block();
+        ok_block = self.new_block();
+        self.br(test, fail_block, ok_block);
+        self.block = fail_block;
+        self.leave(self.load(slot, t), true);
+        self.block = ok_block;
+        self.leave(self.load(slot, t), false);
     }
 
     // sema already resolved every name, so this always finds one. a global counts only in its own file,
@@ -1339,6 +1604,7 @@ impl Lowerer {
                     at.dst = self.temp(p);
                     self.emit(at);
                     self.drop_fresh(index, at.b);
+                    self.keep_item(e, base, at.b, at.dst);
                     return at.dst;
                 }
                 mut i = self.at_expr(ir.Op.Index, e);
@@ -1346,6 +1612,7 @@ impl Lowerer {
                 i.b = self.lower_expr(index);
                 i.dst = self.temp(p);
                 self.emit(i);
+                self.keep_item(e, base, i.b, i.dst);
                 return i.dst;
             }
             _ => {
@@ -2634,8 +2901,7 @@ impl Lowerer {
         mut back = ir.instr(ir.Op.Struct);
         back.dst = self.temp(ret_type);
         self.emit_args(back, &args);
-        self.drop_from(self.func_mark);
-        self.op1(ir.Op.Ret, back.dst);
+        self.leave(back.dst, true);
 
         self.block = ok_block;
         return self.read_field(slot, t, 1 + self.s.types.infos[a].variant_starts[good], self.s.types.infos[a].elem);
@@ -2780,6 +3046,9 @@ impl Lowerer {
             ast.Stmt.Ikwid(body) => {
                 self.lower_stmt(body);
             }
+            ast.Stmt.Undo(body) => {
+                self.lower_undo(s, body);
+            }
             ast.Stmt.Break => {
                 self.lower_jump(true);
             }
@@ -2791,12 +3060,7 @@ impl Lowerer {
             }
             // the value is worked out first, it may move a local that would be dropped otherwise
             ast.Stmt.Return(value) => {
-                mut a = ir.none();
-                if value >= 0 {
-                    a = self.lower_expr(value);
-                }
-                self.drop_from(self.func_mark);
-                self.op1(ir.Op.Ret, a);
+                self.lower_return(value);
             }
             // an owned result nobody keeps is dropped right away
             ast.Stmt.Expr(e) => {
@@ -2838,6 +3102,7 @@ impl Lowerer {
         mark = len(self.bindings);
         self.scope_depth = 1;
         self.func_mark = mark;
+        self.sites.clear();
 
         kind = self.s.tree.funcs[f].self_kind;
         mut has_self = 0;

@@ -1,0 +1,77 @@
+// nili only: undo { } puts back what its block changed when a ? or a returned Err leaves it
+struct Account {
+    name: String,
+    balance: int,
+}
+
+struct Bank {
+    accounts: Vec[Account],
+    log: Vec[String],
+    fees: int,
+}
+
+impl Bank {
+    func take(mut self, i: int, amount: int) -> Result[int, String] {
+        if self.accounts[i].balance < amount {
+            return Err(f"{self.accounts[i].name} has only {self.accounts[i].balance}");
+        }
+        self.accounts[i].balance -= amount;
+        return Ok(self.accounts[i].balance);
+    }
+
+    // single items and pushes
+    func send(mut self, from: int, to: int, amount: int) -> Result[int, String] {
+        undo {
+            self.accounts[to].balance += amount;
+            self.accounts[to].name.push("!");
+            self.log.push(f"sent {amount}");
+            self.fees += 1;
+            if self.accounts[from].balance < amount {
+                return Err(String.from("too much"));
+            }
+            self.accounts[from].balance -= amount;
+        }
+        return Ok(self.accounts[from].balance);
+    }
+
+    // all of self, a method may change anything in it
+    func split(mut self, from: int, amount: int) -> Result[int, String] {
+        undo {
+            for i in 0..len(self.accounts) {
+                if i != from {
+                    self.take(from, amount)?;
+                    self.accounts[i].balance += amount;
+                }
+            }
+        }
+        return Ok(self.accounts[from].balance);
+    }
+
+    func show(&self) {
+        for a in self.accounts {
+            print(a.name, a.balance);
+        }
+        print("log", len(self.log), "fees", self.fees);
+    }
+}
+
+func tell(r: Result[int, String]) {
+    match r {
+        Ok(n) => { print("ok", n); }
+        Err(e) => { print("err", e); }
+    }
+}
+
+func main() {
+    mut bank = Bank { accounts: Vec.new(), log: Vec.new(), fees: 0 };
+    bank.accounts.push(Account { name: String.from("ada"), balance: 100 });
+    bank.accounts.push(Account { name: String.from("bob"), balance: 20 });
+    bank.accounts.push(Account { name: String.from("cem"), balance: 5 });
+    tell(bank.send(0, 1, 30));
+    tell(bank.send(2, 0, 50));
+    bank.show();
+    tell(bank.split(0, 40));
+    bank.show();
+    tell(bank.split(0, 30));
+    bank.show();
+}

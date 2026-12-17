@@ -1,0 +1,5 @@
+tests/errors/undo_only_ok.nili:4:5: error: nothing in this undo can fail
+ 4 |     undo {
+   |     ^
+   = help: it puts things back when a ? or a returned Err or None leaves the block
+exit 1

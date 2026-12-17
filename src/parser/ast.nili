@@ -199,6 +199,8 @@ pub enum Stmt {
     Defer(int),
     // ikwid { ... }, the unchecked things are allowed inside
     Ikwid(int),
+    // undo { }, what its block changed goes back when the block fails
+    Undo(int),
     // path tokens start, count
     Import(int, int),
     // type Name = T; is pub, name token, type
@@ -756,6 +758,10 @@ impl Printer {
             }
             Stmt.Ikwid(body) => {
                 self.out.push("ikwid\n");
+                self.stmt(t, body, depth + 1);
+            }
+            Stmt.Undo(body) => {
+                self.out.push("undo\n");
                 self.stmt(t, body, depth + 1);
             }
             Stmt.Alias(is_pub, name, type_at) => {

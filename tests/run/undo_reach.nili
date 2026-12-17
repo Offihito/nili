@@ -1,0 +1,287 @@
+// nili only: what an undo has to find on its own: globals far down the calls, closures, defers, references that
+// point into each other, boxes, maps, enums and undos in undos
+mut COUNT = 0;
+mut NAMES: Vec[String] = Vec.new();
+mut GRID: [[int; 3]; 2] = [[0; 3]; 2];
+mut HOOK: func() = quiet;
+
+enum Shape {
+    Empty,
+    Named(String),
+    Pair(int, Box[Shape]),
+}
+
+struct Node {
+    value: int,
+    next: Option[Box[Node]],
+}
+
+struct World {
+    ages: Map[String, int],
+    words: Map[int, Vec[String]],
+    shape: Shape,
+    list: Node,
+    cells: [int; 4],
+}
+
+func quiet() {}
+
+func loud() {
+    COUNT += 100;
+}
+
+func deep(n: int) {
+    if n == 0 {
+        COUNT += 1;
+        NAMES.push(String.from("deep"));
+        GRID[1][2] = 9;
+        return;
+    }
+    deep(n - 1);
+}
+
+func fail(yes: bool) -> Result[int, str] {
+    if yes {
+        return Err("no");
+    }
+    return Ok(1);
+}
+
+func maybe(yes: bool) -> Option[int] {
+    if yes {
+        return Some(1);
+    }
+    return None;
+}
+
+func globals(yes: bool) -> Result[int, str] {
+    undo {
+        deep(3);
+        HOOK();
+        fail(yes)?;
+    }
+    return Ok(0);
+}
+
+func state() {
+    print(COUNT, len(NAMES), GRID[1][2]);
+}
+
+func each(n: int, f: &func(int)) {
+    for i in 0..n {
+        f(i);
+    }
+}
+
+// a closure in the block changes what it captured, an undo in a closure puts back what is around it
+func closures(p: &mut Vec[int], yes: bool) -> Result[int, str] {
+    undo {
+        each(3, func(i: int) { p.push(i); p[0] += 10; });
+        fail(yes)?;
+    }
+    return Ok(len(p));
+}
+
+func run(f: &func(bool) -> Result[int, str]) {
+    print(f(true).is_err(), f(false).is_ok());
+}
+
+// the defer outside sees a put back, the one inside runs before that
+func defers(yes: bool) -> Result[int, str] {
+    mut a = 1;
+    mut b = Vec.from([1, 2]);
+    defer print("outer", a, len(b));
+    undo {
+        defer print("inner", a, len(b));
+        a = 5;
+        b.push(3);
+        fail(yes)?;
+        a = 6;
+    }
+    return Ok(a);
+}
+
+func grow(p: &mut Vec[int]) {
+    p.push(7);
+}
+
+func handed(p: &mut Vec[int], yes: bool) -> Option[int] {
+    undo {
+        grow(p);
+        maybe(!yes)?;
+    }
+    return Some(len(p));
+}
+
+// q may point into p, or both into a global
+func both(p: &mut Vec[int], q: &mut Vec[int], yes: bool) -> Result[int, str] {
+    undo {
+        p[0] = 1;
+        q[0] = 2;
+        q.push(3);
+        p[0] = 4;
+        fail(yes)?;
+    }
+    return Ok(p[0]);
+}
+
+mut SHARED = Vec.from([0, 5]);
+
+func lend_shared(p: &mut Vec[int], yes: bool) -> Result[int, str] {
+    return both(p, &mut SHARED, yes);
+}
+
+impl World {
+    func change(mut self, yes: bool) -> Result[int, str] {
+        undo {
+            self.ages["ada"] += 1;
+            self.ages["ada"] += 1;
+            self.words[1].push(String.from("new"));
+            self.words.insert(2, Vec.from([String.from("two")]));
+            self.shape = Shape.Pair(1, box(Shape.Named(String.from("x"))));
+            self.list.next = Some(box(Node { value: 2, next: None }));
+            self.list.value = 8;
+            i: uint = 3;
+            self.cells[i] = 4;
+            self.cells[i] = 5;
+            self.cells[0] = 6;
+            fail(yes)?;
+        }
+        return Ok(0);
+    }
+
+    // the inner one fails and leaves both
+    func nested(mut self, inner: bool, outer: bool) -> Result[int, str] {
+        undo {
+            self.cells[1] = 1;
+            undo {
+                self.cells[1] = 2;
+                self.cells[2] = 2;
+                fail(inner)?;
+            }
+            self.cells[2] = 3;
+            fail(outer)?;
+        }
+        return Ok(0);
+    }
+
+    // the inner one is done, what it changed still belongs to the outer one
+    func inner_done(mut self, yes: bool) -> Result[int, str] {
+        undo {
+            undo {
+                self.words[1][0].push("?");
+                self.cells[3] = 77;
+                fail(false)?;
+            }
+            fail(yes)?;
+        }
+        return Ok(0);
+    }
+
+    func show(&self) {
+        mut shape = "empty";
+        match &self.shape {
+            Shape.Empty => {}
+            Shape.Named(s) => { shape = "named"; }
+            Shape.Pair(n, s) => { shape = "pair"; }
+        }
+        print(self.ages["ada"], len(self.words), len(self.words[1]), shape, self.list.next.is_some(),
+              self.list.value, self.cells[0], self.cells[1], self.cells[2], self.cells[3]);
+    }
+}
+
+// leaving a round keeps what it did, only the failing one is taken back
+func rounds(log: &mut Vec[int], stop: int) -> Option[int] {
+    for i in 0..6 {
+        undo {
+            log.push(i);
+            log[0] += 1;
+            if i == 1 {
+                continue;
+            }
+            if i == stop {
+                break;
+            }
+            maybe(i < 4)?;
+        }
+    }
+    return Some(len(log));
+}
+
+// returning what another function gave is only a failure when that is an Err
+func pass_on(n: &mut int, yes: bool) -> Result[int, str] {
+    undo {
+        *n += 1;
+        return fail(yes);
+    }
+}
+
+func generic[T](v: &mut Vec[T], item: T, yes: bool) -> Result[int, str] {
+    undo {
+        v.insert(0, item);
+        fail(yes)?;
+    }
+    return Ok(len(v));
+}
+
+func main() {
+    print(globals(true).is_err());
+    state();
+    HOOK = loud;
+    print(globals(true).is_err());
+    state();
+    print(globals(false).is_ok());
+    state();
+
+    mut v = Vec.from([1]);
+    print(closures(&mut v, true).is_err(), len(v), v[0]);
+    print(closures(&mut v, false).is_ok(), len(v), v[0]);
+    mut seen = 0;
+    run(func(yes: bool) -> Result[int, str] {
+        undo {
+            seen += 1;
+            fail(yes)?;
+        }
+        return Ok(seen);
+    });
+    print(seen);
+
+    print(defers(true).is_err());
+    print(defers(false).is_ok());
+    print(handed(&mut v, true).is_none(), len(v));
+    print(handed(&mut v, false).is_some(), len(v));
+
+    print(lend_shared(&mut SHARED, true).is_err(), SHARED[0], len(SHARED));
+    print(lend_shared(&mut SHARED, false).is_ok(), SHARED[0], len(SHARED));
+
+    mut w = World { ages: Map.new(), words: Map.new(), shape: Shape.Named(String.from("n")),
+                    list: Node { value: 1, next: None }, cells: [0; 4] };
+    w.ages.insert(String.from("ada"), 36);
+    w.words.insert(1, Vec.from([String.from("one")]));
+    print(w.change(true).is_err());
+    w.show();
+    print(w.change(false).is_ok());
+    w.show();
+    w.nested(true, false);
+    w.show();
+    w.nested(false, true);
+    w.show();
+    w.nested(false, false);
+    w.show();
+    w.inner_done(true);
+    print(w.words[1][0], w.cells[3]);
+    w.inner_done(false);
+    print(w.words[1][0], w.cells[3]);
+
+    mut log = Vec.from([0]);
+    print(rounds(&mut log, 9).is_none(), len(log), log[0]);
+    print(rounds(&mut log, 3).unwrap_or(-1), log[0]);
+
+    mut n = 0;
+    print(pass_on(&mut n, true).is_err(), n, pass_on(&mut n, false).is_ok());
+    print(n);
+
+    mut names = Vec.from([String.from("a")]);
+    print(generic(&mut names, String.from("b"), true).is_err(), names[0]);
+    print(generic(&mut names, String.from("b"), false).is_ok(), names[0]);
+}

@@ -1,0 +1,9 @@
+// nili only
+mut N = 0;
+func f() -> Option[int] {
+    defer undo {
+        N += 1;
+    }
+    return None;
+}
+func main() {}

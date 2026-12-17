@@ -67,6 +67,8 @@ pub enum Op {
     MapInsert, MapGet, MapContains, MapRemove, MapKeys, MapClear, MapAt,
     Call, Ret, Jmp, Br, Unreachable,
     VecSwap,
+    // for undo: *a = a copy of *b that shares nothing with it, *a = *b taking b's value, only the first b items of *a stay
+    Copy, PutBack, Cut,
 }
 
 pub struct SlotRef {
@@ -241,6 +243,9 @@ func op_name(op: Op) -> str {
         Op.Br => { return "br"; }
         Op.Unreachable => { return "unreachable"; }
         Op.VecSwap => { return "vec.swap"; }
+        Op.Copy => { return "copy"; }
+        Op.PutBack => { return "put_back"; }
+        Op.Cut => { return "cut"; }
     }
 }
 

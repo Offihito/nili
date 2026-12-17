@@ -95,6 +95,11 @@ struct Counting {
     done: *u8,
 }
 
+// the functions made per type, drop_types numbers them type by type
+GLUE_DROP = 0;
+GLUE_COPY = 1;
+GLUE_PUT = 2;
+
 pub struct Codegen {
     l: lower.Lowerer,
     // the main file, panics name it
@@ -1237,18 +1242,424 @@ impl Codegen {
         }
     }
 
-    // the function goes into the cache before its body is made, so a type that drops itself through a box calls it
+    // copying and putting back, for undo. each has a function per type that owns memory, made like the drop ones
+
+    func copy_bytes(mut self, to: *u8, from: *u8, size: *u8) {
+        ikwid {
+            llvm.LLVMBuildMemCpy(self.builder, to, 1, from, 1, size);
+        }
+    }
+
+    func copy_value(mut self, t: int, to: *u8, from: *u8) {
+        ikwid {
+            self.copy_bytes(to, from, llvm.LLVMSizeOf(self.llvm_type(t)));
+        }
+    }
+
+    func part(mut self, ty: *u8, at: *u8, i: int) -> *u8 {
+        ikwid {
+            return llvm.LLVMBuildStructGEP2(self.builder, ty, at, u32(i), "");
+        }
+    }
+
+    func item_at(mut self, ty: *u8, items: *u8, index: *u8) -> *u8 {
+        ikwid {
+            indices = one(index);
+            return llvm.LLVMBuildGEP2(self.builder, ty, items, indices.as_ptr(), 1, "");
+        }
+    }
+
+    func new_block(mut self, name: str) -> *u8 {
+        ikwid {
+            return llvm.LLVMAppendBasicBlockInContext(self.context, self.cur, name);
+        }
+    }
+
+    // a branch that goes on in yes
+    func branch(mut self, test: *u8, yes: *u8, no: *u8) {
+        ikwid {
+            llvm.LLVMBuildCondBr(self.builder, test, yes, no);
+            llvm.LLVMPositionBuilderAtEnd(self.builder, yes);
+        }
+    }
+
+    // ends the block with a jump to next and goes on in other
+    func jump(mut self, next: *u8, other: *u8) {
+        ikwid {
+            llvm.LLVMBuildBr(self.builder, next);
+            llvm.LLVMPositionBuilderAtEnd(self.builder, other);
+        }
+    }
+
+    // for each index in 0..count, which may be 0 and is only known when the program runs
+    func items_start(mut self, count: *u8) -> Counting {
+        ikwid {
+            zero = self.i64_const(0);
+            before = llvm.LLVMGetInsertBlock(self.builder);
+            body = self.new_block("each");
+            done = self.new_block("each.done");
+            self.branch(llvm.LLVMBuildICmp(self.builder, i32(llvm.INT_NE), count, zero, ""), body, done);
+            index = llvm.LLVMBuildPhi(self.builder, self.i64_type(), "");
+            values = one(zero);
+            froms = one(before);
+            llvm.LLVMAddIncoming(index, values.as_ptr(), froms.as_ptr(), 1);
+            return Counting { index: index, body: body, done: done };
+        }
+    }
+
+    func items_end(mut self, c: Counting, count: *u8) {
+        ikwid {
+            next = llvm.LLVMBuildAdd(self.builder, c.index, self.i64_const(1), "");
+            values = one(next);
+            froms = one(llvm.LLVMGetInsertBlock(self.builder));
+            llvm.LLVMAddIncoming(c.index, values.as_ptr(), froms.as_ptr(), 1);
+            llvm.LLVMBuildCondBr(self.builder, llvm.LLVMBuildICmp(self.builder, i32(llvm.INT_EQ), next, count, ""),
+                                 c.done, c.body);
+            llvm.LLVMPositionBuilderAtEnd(self.builder, c.done);
+        }
+    }
+
+    // the value at at is a plain copy of another one, gives it its own copy of everything it owns
+    func call_copy(mut self, t: int, at: *u8, line: *u8, column: *u8) {
+        ikwid {
+            if self.owned(t) {
+                args = three(at, line, column);
+                f = self.glue(t, GLUE_COPY);
+                llvm.LLVMBuildCall2(self.builder, self.glue_type(GLUE_COPY), f, args.as_ptr(), 3, "");
+            }
+        }
+    }
+
+    // count items of size bytes in memory of their own
+    func copy_memory(mut self, from: *u8, count: *u8, size: *u8, line: *u8, column: *u8) -> *u8 {
+        ikwid {
+            mut args = three(self.source_name, line, column);
+            args.push(llvm.LLVMConstNull(self.ptr_type()));
+            args.push(count);
+            args.push(size);
+            made = self.call_runtime("nili_vec_grow", self.ptr_type(), &args);
+            self.copy_bytes(made, from, llvm.LLVMBuildMul(self.builder, count, size, ""));
+            return made;
+        }
+    }
+
+    func emit_copy_body(mut self, t: int, at: *u8, line: *u8, column: *u8) {
+        ikwid {
+            bu = self.builder;
+            ty = self.llvm_type(t);
+            k = self.kind(t);
+            zero = self.i64_const(0);
+            if t == type.STRING || k == type.Kind.Vec {
+                mut item = self.i64_const(1);
+                if k == type.Kind.Vec {
+                    item = llvm.LLVMSizeOf(self.llvm_type(self.elem(t)));
+                }
+                parts = self.vec_parts(at);
+                some = self.new_block("copy.some");
+                empty = self.new_block("copy.empty");
+                done = self.new_block("copy.done");
+                self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), parts.length, zero, ""), some, empty);
+                made = self.copy_memory(parts.ptr, parts.length, item, line, column);
+                llvm.LLVMBuildStore(bu, made, self.part(self.vec_type, at, 0));
+                llvm.LLVMBuildStore(bu, parts.length, self.part(self.vec_type, at, 2));
+                if k == type.Kind.Vec && self.owned(self.elem(t)) {
+                    c = self.items_start(parts.length);
+                    self.call_copy(self.elem(t), self.item_at(self.llvm_type(self.elem(t)), made, c.index), line, column);
+                    self.items_end(c, parts.length);
+                }
+                self.jump(done, empty);
+                // no items can still be room the other one holds
+                llvm.LLVMBuildStore(bu, llvm.LLVMConstNull(self.vec_type), at);
+                self.jump(done, done);
+                return;
+            }
+
+            a = self.at(t);
+            if k == type.Kind.Box {
+                inner = llvm.LLVMBuildLoad2(bu, self.ptr_type(), at, "");
+                some = self.new_block("copy.box");
+                done = self.new_block("copy.done");
+                self.branch(llvm.LLVMBuildIsNotNull(bu, inner, ""), some, done);
+                made = self.copy_memory(inner, self.i64_const(1), llvm.LLVMSizeOf(self.llvm_type(self.elem(t))), line, column);
+                llvm.LLVMBuildStore(bu, made, at);
+                self.call_copy(self.elem(t), made, line, column);
+                self.jump(done, done);
+            } else if k == type.Kind.Array {
+                count = self.i64_const(self.l.s.types.infos[a].length);
+                c = self.items_start(count);
+                self.call_copy(self.elem(t), self.item_at(self.llvm_type(self.elem(t)), at, c.index), line, column);
+                self.items_end(c, count);
+            } else if k == type.Kind.Map {
+                entry = self.entry_type(t);
+                parts = self.vec_parts(at);
+                cap = llvm.LLVMBuildLoad2(bu, self.i64_type(), self.part(self.vec_type, at, 2), "");
+                some = self.new_block("copy.map");
+                done = self.new_block("copy.done");
+                self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_NE), cap, zero, ""), some, done);
+                made = self.copy_memory(parts.ptr, cap, llvm.LLVMSizeOf(entry), line, column);
+                llvm.LLVMBuildStore(bu, made, self.part(self.vec_type, at, 0));
+                key = self.l.s.types.infos[a].key;
+                if self.owned(key) || self.owned(self.elem(t)) {
+                    c = self.items_start(cap);
+                    here = self.item_at(entry, made, c.index);
+                    used = self.new_block("copy.used");
+                    step = self.new_block("copy.step");
+                    self.branch(self.is_used(entry, here), used, step);
+                    self.call_copy(key, self.part(entry, here, 1), line, column);
+                    self.call_copy(self.elem(t), self.part(entry, here, 2), line, column);
+                    self.jump(step, step);
+                    self.items_end(c, cap);
+                }
+                self.jump(done, done);
+            } else if k == type.Kind.Struct {
+                for i in 0..self.l.s.types.field_count(t) {
+                    self.call_copy(self.l.s.types.field_type(t, i), self.part(ty, at, i), line, column);
+                }
+            } else if self.niche(t) {
+                self.call_copy(self.l.s.types.infos[a].field_types[0], at, line, column);
+            } else if k == type.Kind.Enum {
+                tag = llvm.LLVMBuildLoad2(bu, self.i64_type(), self.part(ty, at, 0), "");
+                done = self.new_block("copy.done");
+                for v in 0..len(self.l.s.types.infos[a].variant_sizes) {
+                    if !self.variant_owns(t, v) {
+                        continue;
+                    }
+                    here = self.new_block("copy.variant");
+                    next = self.new_block("copy.next");
+                    self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), tag, self.i64_const(v), ""), here, next);
+                    start = self.l.s.types.infos[a].variant_starts[v];
+                    for f in start..start + self.l.s.types.infos[a].variant_sizes[v] {
+                        self.call_copy(self.l.s.types.field_type(t, f), self.part(ty, at, f + 1), line, column);
+                    }
+                    self.jump(done, next);
+                }
+                self.jump(done, done);
+            }
+        }
+    }
+
+    func variant_owns(&self, t: int, v: int) -> bool {
+        a = self.at(t);
+        start = self.l.s.types.infos[a].variant_starts[v];
+        for f in start..start + self.l.s.types.infos[a].variant_sizes[v] {
+            if self.owned(self.l.s.types.infos[a].field_types[f]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    func is_used(mut self, entry: *u8, at: *u8) -> *u8 {
+        ikwid {
+            flag = llvm.LLVMBuildLoad2(self.builder, self.i64_type(), self.part(entry, at, 0), "");
+            return llvm.LLVMBuildICmp(self.builder, i32(llvm.INT_NE), flag, self.i64_const(0), "");
+        }
+    }
+
+    // the value at at becomes the one at saved, which is used up. memory at still has is written in place
+    // where it has room, so whoever holds the address of something inside finds the old value there
+    func call_put(mut self, t: int, at: *u8, saved: *u8) {
+        ikwid {
+            if !self.owned(t) {
+                self.copy_value(t, at, saved);
+                return;
+            }
+            args = two(at, saved);
+            f = self.glue(t, GLUE_PUT);
+            llvm.LLVMBuildCall2(self.builder, self.glue_type(GLUE_PUT), f, args.as_ptr(), 2, "");
+        }
+    }
+
+    func replace(mut self, t: int, at: *u8, saved: *u8) {
+        self.call_drop(t, at);
+        self.copy_value(t, at, saved);
+    }
+
+    func emit_put_body(mut self, t: int, at: *u8, saved: *u8) {
+        ikwid {
+            bu = self.builder;
+            ty = self.llvm_type(t);
+            k = self.kind(t);
+            a = self.at(t);
+            if k == type.Kind.Struct {
+                for i in 0..self.l.s.types.field_count(t) {
+                    self.call_put(self.l.s.types.field_type(t, i), self.part(ty, at, i), self.part(ty, saved, i));
+                }
+                return;
+            }
+            if k == type.Kind.Array {
+                count = self.i64_const(self.l.s.types.infos[a].length);
+                item = self.llvm_type(self.elem(t));
+                c = self.items_start(count);
+                self.call_put(self.elem(t), self.item_at(item, at, c.index), self.item_at(item, saved, c.index));
+                self.items_end(c, count);
+                return;
+            }
+            if self.niche(t) {
+                self.call_put(self.l.s.types.infos[a].field_types[0], at, saved);
+                return;
+            }
+
+            // everything else is either put back in place or dropped and replaced
+            same = self.new_block("put.same");
+            other = self.new_block("put.other");
+            done = self.new_block("put.done");
+            if k == type.Kind.Box {
+                now = llvm.LLVMBuildLoad2(bu, self.ptr_type(), at, "");
+                old = llvm.LLVMBuildLoad2(bu, self.ptr_type(), saved, "");
+                both = llvm.LLVMBuildSelect(bu, llvm.LLVMBuildIsNull(bu, now, ""), now, old, "");
+                self.branch(llvm.LLVMBuildIsNotNull(bu, both, ""), same, other);
+                self.call_put(self.elem(t), now, old);
+                self.free(old);
+            } else if k == type.Kind.Enum {
+                tag = llvm.LLVMBuildLoad2(bu, self.i64_type(), self.part(ty, at, 0), "");
+                old = llvm.LLVMBuildLoad2(bu, self.i64_type(), self.part(ty, saved, 0), "");
+                self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), tag, old, ""), same, other);
+                for v in 0..len(self.l.s.types.infos[a].variant_sizes) {
+                    if !self.variant_owns(t, v) {
+                        continue;
+                    }
+                    here = self.new_block("put.variant");
+                    next = self.new_block("put.next");
+                    self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), tag, self.i64_const(v), ""), here, next);
+                    start = self.l.s.types.infos[a].variant_starts[v];
+                    for f in start..start + self.l.s.types.infos[a].variant_sizes[v] {
+                        self.call_put(self.l.s.types.field_type(t, f), self.part(ty, at, f + 1), self.part(ty, saved, f + 1));
+                    }
+                    self.jump(done, next);
+                }
+                self.copy_value(t, at, saved);
+            } else {
+                now = self.vec_parts(at);
+                old = self.vec_parts(saved);
+                cap = llvm.LLVMBuildLoad2(bu, self.i64_type(), self.part(self.vec_type, at, 2), "");
+                if k == type.Kind.Map {
+                    old_cap = llvm.LLVMBuildLoad2(bu, self.i64_type(), self.part(self.vec_type, saved, 2), "");
+                    self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_EQ), cap, old_cap, ""), same, other);
+                    self.put_entries(t, now.ptr, old.ptr, cap);
+                } else {
+                    self.branch(llvm.LLVMBuildICmp(bu, i32(llvm.INT_SGE), cap, old.length, ""), same, other);
+                    self.put_items(t, now, old);
+                }
+                llvm.LLVMBuildStore(bu, old.length, self.part(self.vec_type, at, 1));
+                self.free(old.ptr);
+            }
+            self.jump(done, other);
+            self.replace(t, at, saved);
+            self.jump(done, done);
+        }
+    }
+
+    // the items of a String or a Vec with room for the old ones
+    func put_items(mut self, t: int, now: Parts, old: Parts) {
+        ikwid {
+            bu = self.builder;
+            if t == type.STRING {
+                self.copy_bytes(now.ptr, old.ptr, old.length);
+                return;
+            }
+            elem = self.elem(t);
+            item = self.llvm_type(elem);
+            size = llvm.LLVMSizeOf(item);
+            if !self.owned(elem) {
+                self.copy_bytes(now.ptr, old.ptr, llvm.LLVMBuildMul(bu, old.length, size, ""));
+                return;
+            }
+            shorter = llvm.LLVMBuildICmp(bu, i32(llvm.INT_SLT), now.length, old.length, "");
+            count = llvm.LLVMBuildSelect(bu, shorter, now.length, old.length, "");
+            c = self.items_start(count);
+            self.call_put(elem, self.item_at(item, now.ptr, c.index), self.item_at(item, old.ptr, c.index));
+            self.items_end(c, count);
+            self.drop_items(elem, self.item_at(item, now.ptr, count), llvm.LLVMBuildSub(bu, now.length, count, ""));
+            left = llvm.LLVMBuildSub(bu, old.length, count, "");
+            self.copy_bytes(self.item_at(item, now.ptr, count), self.item_at(item, old.ptr, count),
+                            llvm.LLVMBuildMul(bu, left, size, ""));
+        }
+    }
+
+    // a map of the same size has every old entry back where it was
+    func put_entries(mut self, map: int, now: *u8, old: *u8, cap: *u8) {
+        ikwid {
+            bu = self.builder;
+            key = self.l.s.types.infos[self.at(map)].key;
+            value = self.elem(map);
+            entry = self.entry_type(map);
+            c = self.items_start(cap);
+            here = self.item_at(entry, now, c.index);
+            from = self.item_at(entry, old, c.index);
+            used = self.is_used(entry, here);
+            both = self.new_block("put.both");
+            not_both = self.new_block("put.one");
+            added = self.new_block("put.added");
+            move_in = self.new_block("put.entry");
+            step = self.new_block("put.step");
+            self.branch(llvm.LLVMBuildAnd(bu, used, self.is_used(entry, from), ""), both, not_both);
+            self.call_put(key, self.part(entry, here, 1), self.part(entry, from, 1));
+            self.call_put(value, self.part(entry, here, 2), self.part(entry, from, 2));
+            self.jump(step, not_both);
+            self.branch(used, added, move_in);
+            self.drop_owned(key, self.part(entry, here, 1));
+            self.drop_owned(value, self.part(entry, here, 2));
+            self.jump(move_in, move_in);
+            self.copy_bytes(here, from, llvm.LLVMSizeOf(entry));
+            self.jump(step, step);
+            self.items_end(c, cap);
+        }
+    }
+
+    func drop_owned(mut self, t: int, at: *u8) {
+        if self.owned(t) {
+            self.call_drop(t, at);
+        }
+    }
+
+    // only the first count items stay
+    func emit_cut(mut self, t: int, at: *u8, count: *u8) {
+        ikwid {
+            parts = self.vec_parts(at);
+            llvm.LLVMBuildStore(self.builder, count, self.part(self.vec_type, at, 1));
+            if t != type.STRING && self.owned(self.elem(t)) {
+                self.drop_items(self.elem(t), self.item_at(self.llvm_type(self.elem(t)), parts.ptr, count),
+                                llvm.LLVMBuildSub(self.builder, parts.length, count, ""));
+            }
+        }
+    }
+
+    func glue_type(&self, what: int) -> *u8 {
+        ikwid {
+            if what == GLUE_DROP {
+                return self.drop_type();
+            }
+            mut params = two(self.ptr_type(), self.ptr_type());
+            if what == GLUE_COPY {
+                params = three(self.ptr_type(), self.i32_type(), self.i32_type());
+            }
+            return llvm.LLVMFunctionType(self.void_type(), params.as_ptr(), u32(len(params)), 0);
+        }
+    }
+
     func drop_func(mut self, t: int) -> *u8 {
+        return self.glue(t, GLUE_DROP);
+    }
+
+    // the function goes into the cache before its body is made, so a type that drops itself through a box calls it
+    func glue(mut self, t: int, what: int) -> *u8 {
         ikwid {
             for i in 0..len(self.drop_types) {
-                if self.drop_types[i] == t {
+                if self.drop_types[i] == t * 3 + what {
                     return self.drop_funcs[i];
                 }
             }
 
-            f = llvm.LLVMAddFunction(self.module, "nili.drop", self.drop_type());
+            mut name = "nili.drop";
+            if what == GLUE_COPY {
+                name = "nili.copy";
+            } else if what == GLUE_PUT {
+                name = "nili.put";
+            }
+            f = llvm.LLVMAddFunction(self.module, name, self.glue_type(what));
             llvm.LLVMSetLinkage(f, i32(llvm.INTERNAL_LINKAGE));
-            self.drop_types.push(t);
+            self.drop_types.push(t * 3 + what);
             self.drop_funcs.push(f);
 
             // the body is made with its own builder, the function being emitted keeps its place
@@ -1258,7 +1669,14 @@ impl Codegen {
             self.cur = f;
 
             llvm.LLVMPositionBuilderAtEnd(self.builder, llvm.LLVMAppendBasicBlockInContext(self.context, f, ""));
-            self.emit_drop_body(t, llvm.LLVMGetParam(f, 0));
+            first = llvm.LLVMGetParam(f, 0);
+            if what == GLUE_DROP {
+                self.emit_drop_body(t, first);
+            } else if what == GLUE_COPY {
+                self.emit_copy_body(t, first, llvm.LLVMGetParam(f, 1), llvm.LLVMGetParam(f, 2));
+            } else {
+                self.emit_put_body(t, first, llvm.LLVMGetParam(f, 1));
+            }
             llvm.LLVMBuildRetVoid(self.builder);
 
             llvm.LLVMDisposeBuilder(self.builder);
@@ -2214,6 +2632,29 @@ impl Codegen {
                 result = self.emit_box(at, a);
             } else if op == ir.Op.Drop {
                 self.call_drop(self.elem(at.a.ty), a);
+            } else if op == ir.Op.Copy {
+                // a box around the type of b is made for it first
+                t = self.elem(at.b.ty);
+                line = self.i32_const(at.line);
+                column = self.i32_const(at.column);
+                mut to = a;
+                if self.elem(at.a.ty) == t {
+                    self.copy_value(t, a, b);
+                } else {
+                    to = self.copy_memory(b, self.i64_const(1), llvm.LLVMSizeOf(self.llvm_type(t)), line, column);
+                    llvm.LLVMBuildStore(bu, to, a);
+                }
+                self.call_copy(t, to, line, column);
+            } else if op == ir.Op.PutBack {
+                if self.elem(at.a.ty) == self.elem(at.b.ty) {
+                    self.call_put(self.elem(at.a.ty), a, b);
+                } else {
+                    inner = llvm.LLVMBuildLoad2(bu, self.ptr_type(), b, "");
+                    self.call_put(self.elem(at.a.ty), a, inner);
+                    self.free(inner);
+                }
+            } else if op == ir.Op.Cut {
+                self.emit_cut(self.elem(at.a.ty), a, b);
             } else if op == ir.Op.VecPush || op == ir.Op.VecPop || op == ir.Op.VecInsert || op == ir.Op.VecRemove ||
                       op == ir.Op.VecClear || op == ir.Op.VecContains || op == ir.Op.VecFrom || op == ir.Op.VecClone ||
                       op == ir.Op.VecSwap {

@@ -1,0 +1,6 @@
+// nili only
+mut N = 0;
+undo {
+    N += 1;
+}
+func main() {}

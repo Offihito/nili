@@ -1,0 +1,17 @@
+ok 70
+err too much
+ada 70
+bob! 50
+cem 5
+log 1 fees 1
+err ada has only 30
+ada 70
+bob! 50
+cem 5
+log 1 fees 1
+ok 10
+ada 10
+bob! 80
+cem 35
+log 1 fees 1
+exit 0
