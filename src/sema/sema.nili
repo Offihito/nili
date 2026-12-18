@@ -257,6 +257,8 @@ pub struct Change {
     // remembered and each item is copied right before its index in items changes it
     whole: bool,
     items: Vec[int],
+    // for every index in items the part of that item that changes, like v[i].x
+    parts: Vec[int],
 }
 
 pub struct Undo {
@@ -6221,6 +6223,7 @@ impl Sema {
         // an index or a box may lead somewhere else later, so the place ends before the first one
         mut place = target;
         mut item = -1;
+        mut part = -1;
         mut at = target;
         while at != root {
             match self.tree.exprs[at] {
@@ -6232,6 +6235,7 @@ impl Sema {
                     at = base;
                 }
                 ast.Expr.Index(base, index) => {
+                    part = place;
                     place = base;
                     item = at;
                     at = base;
@@ -6264,7 +6268,7 @@ impl Sema {
             for i in 0..len(self.reach_stack) {
                 r = self.reach_stack[i];
                 if self.reaches[r].decl >= 0 {
-                    self.reaches[r].globals.push(Change { place: place, sym: sym, whole: true, items: Vec.new() });
+                    self.reaches[r].globals.push(Change { place: place, sym: sym, whole: true, items: Vec.new(), parts: Vec.new() });
                 }
             }
         }
@@ -6282,11 +6286,16 @@ impl Sema {
             once = self.undos[u].lambdas == len(self.lambda_stack) && self.undos[u].repeats == self.repeats &&
                    self.defer_depth == 0;
             mut items: Vec[int] = Vec.new();
+            mut parts: Vec[int] = Vec.new();
             if item >= 0 && once {
                 items.push(item);
+                // a node can still turn into a deref of itself, the copy stays what it is now
+                kept = self.add_expr(self.tree.exprs[part], self.tree.expr_at[part]);
+                self.notes[kept] = self.notes[part];
+                parts.push(kept);
             }
             whole = len(items) == 0 && (!grows || place != target);
-            self.undos[u].changes.push(Change { place: place, sym: sym, whole: whole, items: items });
+            self.undos[u].changes.push(Change { place: place, sym: sym, whole: whole, items: items, parts: parts });
         }
         return true;
     }
@@ -6350,6 +6359,37 @@ impl Sema {
             }
         }
         return names;
+    }
+
+    // the field names from an item to a part of it
+    func part_path(&self, part: int) -> Vec[int] {
+        mut names: Vec[int] = Vec.new();
+        mut at = part;
+        while self.field_parts(at) >= 0 {
+            names.insert(0, self.field_name(at));
+            at = self.field_parts(at);
+        }
+        return names;
+    }
+
+    func same_part(&self, a: int, b: int) -> bool {
+        return len(self.part_path(a)) == len(self.part_path(b)) && !self.part_apart(a, b);
+    }
+
+    // whether they go different ways at some field
+    func part_apart(&self, a: int, b: int) -> bool {
+        first = self.part_path(a);
+        second = self.part_path(b);
+        for i in 0..min(len(first), len(second)) {
+            if self.text(first[i]) != self.text(second[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    func part_inside(&self, a: int, b: int) -> bool {
+        return len(self.part_path(a)) != len(self.part_path(b)) && !self.part_apart(a, b);
     }
 
     // whether b is a itself or inside it
@@ -6421,7 +6461,7 @@ impl Sema {
             next += 1;
             for i in 0..len(self.reaches[r].globals) {
                 c = self.reaches[r].globals[i].place;
-                all.push(Change { place: c, sym: self.reaches[r].globals[i].sym, whole: true, items: Vec.new() });
+                all.push(Change { place: c, sym: self.reaches[r].globals[i].sym, whole: true, items: Vec.new(), parts: Vec.new() });
             }
             mut decls = self.reaches[r].calls.clone();
             if self.reaches[r].indirect && !values_done {
@@ -6462,8 +6502,9 @@ impl Sema {
             self.add_globals(u, &by_decl, &mut all);
             for i in 0..len(self.undos[u].changes) {
                 items = self.undos[u].changes[i].items.clone();
+                parts = self.undos[u].changes[i].parts.clone();
                 all.push(Change { place: self.undos[u].changes[i].place, sym: self.undos[u].changes[i].sym,
-                                  whole: self.undos[u].changes[i].whole, items: items });
+                                  whole: self.undos[u].changes[i].whole, items: items, parts: parts });
             }
 
             // one change for every place, and none for a place inside another one
@@ -6484,11 +6525,25 @@ impl Sema {
                 }
                 if same < 0 {
                     same = len(kept);
-                    kept.push(Change { place: all[i].place, sym: all[i].sym, whole: false, items: Vec.new() });
+                    kept.push(Change { place: all[i].place, sym: all[i].sym, whole: false, items: Vec.new(), parts: Vec.new() });
                 }
                 kept[same].whole = kept[same].whole || all[i].whole;
                 for k in 0..len(all[i].items) {
                     kept[same].items.push(all[i].items[k]);
+                    kept[same].parts.push(all[i].parts[k]);
+                }
+            }
+
+            // parts inside each other would put back what the other one already changed, then it is whole items
+            for i in 0..len(kept) {
+                mut nested = false;
+                for a in 0..len(kept[i].parts) {
+                    for b in 0..len(kept[i].parts) {
+                        nested = nested || self.part_inside(kept[i].parts[a], kept[i].parts[b]);
+                    }
+                }
+                if nested {
+                    kept[i].parts = kept[i].items.clone();
                 }
             }
 
@@ -6521,7 +6576,7 @@ impl Sema {
                 for i in 0..len(kept) {
                     if self.symbols[kept[i].sym].is_global == (round == 0) {
                         sorted.push(Change { place: kept[i].place, sym: kept[i].sym, whole: kept[i].whole,
-                                             items: kept[i].items.clone() });
+                                             items: kept[i].items.clone(), parts: kept[i].parts.clone() });
                     }
                 }
             }

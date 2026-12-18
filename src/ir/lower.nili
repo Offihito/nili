@@ -28,6 +28,7 @@ struct Binding {
 struct Site {
     undo: int,
     change: int,
+    part: int,
     key: ir.SlotRef,
     saved: ir.SlotRef,
     flag: ir.SlotRef,
@@ -829,9 +830,22 @@ impl Lowerer {
         self.truncate(mark);
     }
 
+    // the address of a part of the item at address at
+    func part_address(mut self, part: int, at: ir.Operand) -> ir.Operand {
+        base = self.s.field_parts(part);
+        if base < 0 {
+            return at;
+        }
+        mut i = ir.instr(ir.Op.Field);
+        i.a = self.part_address(base, at);
+        i.b = ir.int_operand(type.INT, uint(self.field_index(self.ty(base), self.s.field_name(part))));
+        i.dst = self.temp(self.ptr(self.ty(part)));
+        self.emit(i);
+        return i.dst;
+    }
+
     // the item at address at is about to change, undos that keep single items copy it the first time
     func keep_item(mut self, e: int, base: int, index: ir.Operand, at: ir.Operand) {
-        t = self.ty(e);
         in_vec = self.kind(self.ty(base)) == type.Kind.Vec;
         for i in self.func_mark..len(self.bindings) {
             b = self.bindings[i];
@@ -839,6 +853,13 @@ impl Lowerer {
                !self.s.undos[b.undo].changes[b.change].items.contains(e) {
                 continue;
             }
+            mut part = e;
+            for k in 0..len(self.s.undos[b.undo].changes[b.change].items) {
+                if self.s.undos[b.undo].changes[b.change].items[k] == e {
+                    part = self.s.undos[b.undo].changes[b.change].parts[k];
+                }
+            }
+            t = self.ty(part);
             stmt = self.s.undos[b.undo].stmt;
             done = self.new_block();
             // a vec may move when it grows, so its items go by index. one pushed in the block is cut off anyway
@@ -860,7 +881,7 @@ impl Lowerer {
             }
             for k in 0..len(self.sites) {
                 site = self.sites[k];
-                if site.undo != b.undo || site.change != b.change {
+                if site.undo != b.undo || site.change != b.change || !self.s.same_part(site.part, part) {
                     continue;
                 }
                 compare = self.new_block();
@@ -872,7 +893,9 @@ impl Lowerer {
                 self.br(same, done, next);
                 self.block = next;
             }
-            made = Site { undo: b.undo, change: b.change, key: self.hidden_slot(key.ty), saved: self.save(t, at, stmt),
+            from = self.part_address(part, at);
+            made = Site { undo: b.undo, change: b.change, part: part, key: self.hidden_slot(key.ty),
+                          saved: self.save(t, from, stmt),
                           flag: self.clear_flag() };
             self.store(made.key, key);
             self.store(made.flag, ir.bool_operand(true));
@@ -928,7 +951,8 @@ impl Lowerer {
                         self.emit(step);
                         to = step.dst;
                     }
-                    self.two_places(ir.Op.PutBack, to, saved, stmt);
+                    put = self.part_address(site.part, to);
+                    self.two_places(ir.Op.PutBack, put, saved, stmt);
                 }
                 self.jmp(next);
                 self.block = next;
