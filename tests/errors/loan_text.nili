@@ -1,0 +1,10 @@
+// nili only: a String read for one argument is still looked at while the next one runs
+func clear(v: &mut Vec[String]) -> int {
+    v.clear();
+    return 0;
+}
+
+func main() {
+    mut v = Vec.from([String.from("a")]);
+    print(v[0], clear(&mut v));
+}

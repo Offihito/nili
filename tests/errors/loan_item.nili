@@ -1,0 +1,10 @@
+// nili only: the address of an item is worked out before the arguments
+func grow(v: &mut Vec[Vec[int]]) -> int {
+    v.push(Vec.new());
+    return 1;
+}
+
+func main() {
+    mut v = Vec.from([Vec.from([1])]);
+    v[0].push(grow(&mut v));
+}

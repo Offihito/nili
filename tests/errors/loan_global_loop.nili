@@ -1,0 +1,13 @@
+// nili only
+mut NAMES = Vec.from([String.from("a")]);
+
+func add() {
+    NAMES.push(String.from("b"));
+}
+
+func main() {
+    for name in NAMES {
+        add();
+        print(name);
+    }
+}

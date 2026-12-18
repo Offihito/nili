@@ -177,6 +177,8 @@ pub struct Note {
     lambda: int,
     // the variable an ident names, for nili lsp
     sym: int,
+    // a call that changes what it is called on
+    changes_self: bool,
 }
 
 pub enum Helper {
@@ -201,7 +203,7 @@ func is_anonymous(name: &String) -> bool {
 func note() -> Note {
     return Note { ty: type.UNKNOWN, module_tok: -1, module_index: -1, is_variant: false, is_move: false, builtin_len: false,
                   lends: false, target: -1, resolved: type.UNKNOWN, helper: Helper.NoHelper, variant: 0, to_slice: false,
-                  packed: false, lambda: -1, sym: -1 };
+                  packed: false, lambda: -1, sym: -1, changes_self: false };
 }
 
 // the moved flags of every visible variable, so branches can be checked from the same start
@@ -228,6 +230,23 @@ pub struct Lambda {
     module: int,
     syms: Vec[int],
     places: Vec[int],
+}
+
+// a place one part of an expression still looks at while the parts after it run
+struct Loan {
+    sym: int,
+    place: int,
+    // it is reached through a box or a vec, or it is text read already, so a change can free it
+    loose: bool,
+}
+
+// a global that is lent while a function runs, which may not change it. decl is -1 for any func value
+struct LentGlobal {
+    sym: int,
+    place: int,
+    decl: int,
+    at: int,
+    module: int,
 }
 
 // something an undo has to put back: a variable or fields inside one, up to the first index or box
@@ -325,6 +344,9 @@ pub struct Sema {
     reach_stack: Vec[int],
     // functions used as values
     func_values: Vec[int],
+    // what a loop or a match around here lends to its body
+    body_loans: Vec[Loan],
+    lent_globals: Vec[LentGlobal],
     // how many loops run what is being checked again, their conditions count too
     repeats: int,
 }
@@ -368,6 +390,8 @@ pub func new(tree: ast.Tree) -> Sema {
         reaches: Vec.new(),
         reach_stack: Vec.new(),
         func_values: Vec.new(),
+        body_loans: Vec.new(),
+        lent_globals: Vec.new(),
         repeats: 0,
     };
     s.setup();
@@ -2358,7 +2382,7 @@ impl Sema {
         self.notes[e].ty = self.types.func_type(&params, s.return_type);
         self.notes[e].target = s.decl;
         self.func_values.push(s.decl);
-        self.calls(s.decl);
+        self.calls(s.decl, e);
         return true;
     }
 
@@ -2379,14 +2403,11 @@ impl Sema {
                 return false;
             }
         }
+        self.notes[e].helper = Helper.Indirect;
         if !self.check_borrows(scope, e, false) {
             return false;
         }
         self.notes[e].ty = self.elem(t);
-        self.notes[e].helper = Helper.Indirect;
-        for i in 0..len(self.reach_stack) {
-            self.reaches[self.reach_stack[i]].indirect = true;
-        }
         // through a &func: a closure, or a plain function lent like one
         match self.tree.exprs[callee] {
             ast.Expr.Deref(inner) => {
@@ -2396,6 +2417,10 @@ impl Sema {
                 }
             }
             _ => {}
+        }
+        // where a closure was made already counts what it changes, a plain value can be any function
+        if self.notes[e].helper == Helper.Indirect {
+            self.mark_indirect(e);
         }
         return true;
     }
@@ -2412,6 +2437,7 @@ impl Sema {
         self.tree.exprs[value] = ast.Expr.Ref(false, moved);
         self.notes[value] = note();
         self.notes[value].ty = expected;
+        self.mark_indirect(value);
         return true;
     }
 
@@ -2608,7 +2634,7 @@ impl Sema {
                     return false;
                 }
                 self.notes[e].target = self.symbols[m].decl;
-                self.calls(self.symbols[m].decl);
+                self.calls(self.symbols[m].decl, e);
                 self.notes[e].ty = type.BOOL;
                 return true;
             }
@@ -2924,7 +2950,9 @@ impl Sema {
             if !self.place(scope, base, PLACE_METHOD) {
                 return false;
             }
-            self.changed(scope, base, self.is_word(name, "push"));
+            if !self.changed(scope, base, self.is_word(name, "push")) {
+                return false;
+            }
         } else if self.is_word(name, "as_ptr") && !self.not_owned_temp(base) {
             return false;
         }
@@ -3351,7 +3379,9 @@ impl Sema {
             if !self.place(scope, base, PLACE_METHOD) {
                 return FAIL;
             }
-            self.changed(scope, base, owner == type.STRING && self.symbols[method].decl < 0);
+            if !self.changed(scope, base, owner == type.STRING && self.symbols[method].decl < 0) {
+                return FAIL;
+            }
         }
         // runtime methods and &self only read the receiver, a fresh one goes away after the call. as_ptr points into it
         reads = self.symbols[method].decl < 0 || self.symbols[method].self_ref;
@@ -3451,13 +3481,19 @@ impl Sema {
     // references live for one call, so two uses of the same variable in it are the only way they can clash
     func check_borrows(mut self, scope: int, e: int, receiver_mut: bool) -> bool {
         callee = self.call_callee(e);
+        self.notes[e].changes_self = receiver_mut;
         mut uses: Vec[Use] = Vec.new();
         if self.field_parts(callee) >= 0 && self.ty(callee) == type.FUNC {
             uses.push(self.use_of(scope, self.field_parts(callee), true, receiver_mut));
         }
         args = self.call_args(e);
         for i in 0..len(args) {
-            uses.push(self.use_of(scope, args[i], false, false));
+            mut use = self.use_of(scope, args[i], false, false);
+            // a String lent as a str to a function of the program, the ones built in can take their own text
+            if use.root < 0 && self.notes[e].target >= 0 {
+                use.root = self.loan(scope, args[i], false).sym;
+            }
+            uses.push(use);
             // a closure borrows what it uses for the whole call
             l = self.notes[args[i]].lambda;
             if l >= 0 && self.lambdas[l].closure {
@@ -3492,7 +3528,331 @@ impl Sema {
                 }
             }
         }
+
+        // the receiver and the arguments are worked out in order, and all of them are lent while the call runs
+        mut parts: Vec[int] = Vec.new();
+        mut loans: Vec[Loan] = Vec.new();
+        if self.field_parts(callee) >= 0 && self.ty(callee) == type.FUNC {
+            base = self.field_parts(callee);
+            parts.push(base);
+            loans.push(self.loan(scope, base, receiver_mut || self.ty(base) != type.STRING));
+        } else if self.notes[callee].ty != type.FUNC {
+            parts.push(callee);
+            loans.push(Loan { sym: -1, place: callee, loose: false });
+        }
+        for i in 0..len(args) {
+            parts.push(args[i]);
+            loans.push(self.loan(scope, args[i], false));
+        }
+        for i in 0..len(parts) {
+            for j in i + 1..len(parts) {
+                if !self.check_loan(scope, loans[i], parts[j]) {
+                    return false;
+                }
+            }
+            if loans[i].sym >= 0 && (loans[i].loose || self.types.owned(self.ty(loans[i].place))) {
+                self.runs(loans[i], e);
+                for j in 0..len(parts) {
+                    if self.notes[parts[j]].lambda >= 0 || self.is_func(parts[j]) {
+                        self.runs(loans[i], parts[j]);
+                    }
+                }
+            }
+        }
         return true;
+    }
+
+    func is_func(&self, e: int) -> bool {
+        mut t = self.ty(e);
+        if self.kind(t) == type.Kind.Ref {
+            t = self.elem(t);
+        }
+        return self.kind(t) == type.Kind.Func;
+    }
+
+    // what e keeps looking at once it is worked out. by_address is for a receiver, like &e
+    func loan(&self, scope: int, e: int, by_address: bool) -> Loan {
+        mut place = -1;
+        mut text = false;
+        match self.tree.exprs[e] {
+            ast.Expr.Ref(m, operand) => {
+                place = operand;
+            }
+            ast.Expr.Slice(base, start, end) => {
+                place = base;
+            }
+            _ => {
+                if by_address {
+                    place = e;
+                } else if self.types.owned(self.ty(e)) && !self.notes[e].is_move {
+                    place = e;
+                    text = true;
+                }
+            }
+        }
+        if place < 0 || self.place_root(place) < 0 {
+            return Loan { sym: -1, place: e, loose: false };
+        }
+        return Loan { sym: self.root_sym(scope, place), place: place, loose: text || self.in_heap(place) };
+    }
+
+    func root_sym(&self, scope: int, place: int) -> int {
+        root = self.place_root(place);
+        if root < 0 {
+            return -1;
+        }
+        name = self.ident_tok(root);
+        if self.notes[root].module_index >= 0 {
+            return self.scope_find(self.module_scope(self.notes[root].module_index), name);
+        }
+        return self.lookup(scope, name);
+    }
+
+    // whether a place is inside a vec, a map or a box, where a change to what holds it can free it
+    func in_heap(&self, place: int) -> bool {
+        match self.tree.exprs[place] {
+            ast.Expr.Field(base, name) => {
+                return self.in_heap(base);
+            }
+            ast.Expr.Index(base, index) => {
+                k = self.kind(self.ty(base));
+                return k == type.Kind.Vec || k == type.Kind.Map || self.in_heap(base);
+            }
+            ast.Expr.Deref(operand) => {
+                return self.kind(self.ty(operand)) == type.Kind.Box || self.in_heap(operand);
+            }
+            _ => {
+                return false;
+            }
+        }
+    }
+
+    // e runs while l is lent, so nothing in it may change or move what l looks at
+    func check_loan(mut self, scope: int, l: Loan, e: int) -> bool {
+        if l.sym < 0 {
+            return true;
+        }
+        at = self.changes_loan(scope, l, e);
+        if at < 0 {
+            return true;
+        }
+        return self.fail_loan(l, at);
+    }
+
+    func fail_loan(mut self, l: Loan, at: int) -> bool {
+        name = self.text(self.symbols[l.sym].name);
+        self.fail_expr(at, f1("cannot change '", name, "' here, something before this still looks into it"));
+        return self.help(f1("work out the part that changes '", name, "' first and keep it in a variable"));
+    }
+
+    func hits(&self, scope: int, l: Loan, place: int) -> bool {
+        return l.loose && self.root_sym(scope, place) == l.sym && self.overlap(l.place, place);
+    }
+
+    // a function called by e while l is lent, checked when it is known what every function changes
+    func runs(mut self, l: Loan, e: int) {
+        if !self.symbols[l.sym].is_global {
+            return;
+        }
+        mut decl = self.notes[e].target;
+        helper = self.notes[e].helper;
+        if helper == Helper.Indirect || helper == Helper.Closure || (decl < 0 && self.is_func(e)) {
+            decl = -1;
+        } else if decl < 0 {
+            return;
+        }
+        self.lent_globals.push(LentGlobal { sym: l.sym, place: l.place, decl: decl, at: e, module: self.module });
+    }
+
+    // the first expression in e that changes what l looks at, -1 when none does
+    func changes_loan(mut self, scope: int, l: Loan, e: int) -> int {
+        if e < 0 {
+            return -1;
+        }
+        if self.notes[e].is_move && self.root_sym(scope, e) == l.sym {
+            return e;
+        }
+        self.runs(l, e);
+        mut parts: Vec[int] = Vec.new();
+        match self.tree.exprs[e] {
+            ast.Expr.Ident(name) => {
+                t = self.ty(e);
+                if self.kind(t) == type.Kind.Ref && self.types.infos[self.at(t)].mutable && self.hits(scope, l, e) {
+                    return e;
+                }
+            }
+            ast.Expr.Unary(op, operand) => {
+                parts.push(operand);
+            }
+            ast.Expr.Binary(op, left, right) => {
+                parts.push(left);
+                parts.push(right);
+            }
+            ast.Expr.Call(callee, start, count) => {
+                base = self.field_parts(callee);
+                if self.notes[e].changes_self && base >= 0 && self.hits(scope, l, base) {
+                    return e;
+                }
+                if base >= 0 {
+                    parts.push(base);
+                } else if self.ty(callee) != type.FUNC {
+                    parts.push(callee);
+                }
+                for i in 0..count {
+                    parts.push(self.list(start + i));
+                }
+            }
+            ast.Expr.Cast(ty, value) => {
+                parts.push(value);
+            }
+            ast.Expr.Array(start, count) => {
+                for i in 0..count {
+                    parts.push(self.list(start + i));
+                }
+            }
+            ast.Expr.Repeat(value, count) => {
+                parts.push(value);
+            }
+            ast.Expr.Index(base, index) => {
+                parts.push(base);
+                parts.push(index);
+            }
+            ast.Expr.Slice(base, start, end) => {
+                parts.push(base);
+                parts.push(start);
+                parts.push(end);
+            }
+            ast.Expr.Struct(module, name, start, count) => {
+                for i in 0..count {
+                    parts.push(self.list(start + 2 * i + 1));
+                }
+            }
+            ast.Expr.Field(base, name) => {
+                if !self.notes[e].is_variant {
+                    parts.push(base);
+                }
+            }
+            ast.Expr.Deref(operand) => {
+                // reading through a &mut changes nothing
+                if !self.is_ident(operand) {
+                    parts.push(operand);
+                }
+            }
+            ast.Expr.Ref(is_mut, operand) => {
+                if is_mut && self.hits(scope, l, operand) {
+                    return e;
+                }
+                parts.push(operand);
+            }
+            ast.Expr.Format(start, count) => {
+                for i in 0..count {
+                    parts.push(self.list(start + i));
+                }
+            }
+            ast.Expr.Choose(cond, a, b) => {
+                parts.push(cond);
+                parts.push(a);
+                parts.push(b);
+            }
+            ast.Expr.Spec(value, spec) => {
+                parts.push(value);
+            }
+            ast.Expr.Show(value) => {
+                parts.push(value);
+            }
+            ast.Expr.Lambda(decl) => {
+                f = self.notes[e].lambda;
+                if f >= 0 && l.loose {
+                    for i in 0..len(self.lambdas[f].syms) {
+                        if self.lambdas[f].syms[i] == l.sym && self.symbols[l.sym].is_mutable {
+                            return e;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        for i in 0..len(parts) {
+            found = self.changes_loan(scope, l, parts[i]);
+            if found >= 0 {
+                return found;
+            }
+        }
+        return -1;
+    }
+
+    // both parts of one expression, the second one runs while the first is looked at
+    func check_pair(mut self, scope: int, first: int, second: int, by_address: bool) -> bool {
+        if second < 0 {
+            return true;
+        }
+        return self.check_loan(scope, self.loan(scope, first, by_address), second);
+    }
+
+    // a loop or a match lends to its body, so every function the body calls runs while that is lent
+    func runs_in_body(mut self, decl: int, at: int) {
+        for i in 0..len(self.body_loans) {
+            l = self.body_loans[i];
+            if self.symbols[l.sym].is_global {
+                self.lent_globals.push(LentGlobal { sym: l.sym, place: l.place, decl: decl, at: at, module: self.module });
+            }
+        }
+    }
+
+    func mark_indirect(mut self, at: int) {
+        for i in 0..len(self.reach_stack) {
+            self.reaches[self.reach_stack[i]].indirect = true;
+        }
+        self.runs_in_body(-1, at);
+    }
+
+    func check_lent_globals(mut self, by_decl: &Vec[int]) -> bool {
+        for i in 0..len(self.lent_globals) {
+            l = self.lent_globals[i];
+            mut seen: Vec[bool] = Vec.new();
+            mut queue: Vec[int] = Vec.new();
+            for k in 0..len(self.reaches) {
+                seen.push(false);
+            }
+            if l.decl >= 0 {
+                self.reach_next(l.decl, by_decl, &mut seen, &mut queue);
+            } else {
+                for k in 0..len(self.func_values) {
+                    self.reach_next(self.func_values[k], by_decl, &mut seen, &mut queue);
+                }
+            }
+            mut next = 0;
+            while next < len(queue) {
+                r = queue[next];
+                next += 1;
+                for k in 0..len(self.reaches[r].globals) {
+                    if self.reaches[r].globals[k].sym == l.sym && self.overlap(self.reaches[r].globals[k].place, l.place) {
+                        name = self.text(self.symbols[l.sym].name);
+                        self.module = l.module;
+                        self.had_error = false;
+                        self.fail_expr(l.at, f1("this changes global '", name, "' while a part of it is lent"));
+                        return self.help(f1("copy what is needed out of '", name, "' first, or pass it along and change it only through that"));
+                    }
+                }
+                for k in 0..len(self.reaches[r].calls) {
+                    self.reach_next(self.reaches[r].calls[k], by_decl, &mut seen, &mut queue);
+                }
+                if self.reaches[r].indirect {
+                    for k in 0..len(self.func_values) {
+                        self.reach_next(self.func_values[k], by_decl, &mut seen, &mut queue);
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    func reach_next(&self, decl: int, by_decl: &Vec[int], seen: &mut Vec[bool], queue: &mut Vec[int]) {
+        r = by_decl[decl];
+        if r >= 0 && !seen[r] {
+            seen[r] = true;
+            queue.push(r);
+        }
     }
 
     // the values were checked before their types were known, so moving them out happens here
@@ -3589,13 +3949,13 @@ impl Sema {
                 return false;
             }
         }
+        self.notes[self.call_callee(e)].ty = type.FUNC;
+        self.notes[e].target = self.symbols[sym].decl;
         if !self.check_borrows(scope, e, self_mutable) {
             return false;
         }
-        self.notes[self.call_callee(e)].ty = type.FUNC;
         self.notes[e].ty = self.symbols[sym].return_type;
-        self.notes[e].target = self.symbols[sym].decl;
-        self.calls(self.symbols[sym].decl);
+        self.calls(self.symbols[sym].decl, e);
         return true;
     }
 
@@ -4023,12 +4383,12 @@ impl Sema {
             }
         }
 
+        self.notes[e].target = s.decl;
         if !self.check_borrows(scope, e, s.self_mutable) {
             return false;
         }
         self.notes[e].ty = s.return_type;
-        self.notes[e].target = s.decl;
-        self.calls(s.decl);
+        self.calls(s.decl, e);
         return true;
     }
 
@@ -4176,7 +4536,7 @@ impl Sema {
                 return false;
             }
             self.notes[e].ty = self.elem(t);
-            return true;
+            return self.check_pair(scope, base, index, true);
         }
         if !self.is_sequence(t) && self.kind(t) != type.Kind.Vec {
             return self.fail_expr(e, f1("cannot index ", self.tname(t), ""));
@@ -4185,7 +4545,7 @@ impl Sema {
             return false;
         }
         self.notes[e].ty = self.elem(t);
-        return true;
+        return self.check_pair(scope, base, index, true);
     }
 
     func check_slice(mut self, scope: int, e: int, base: int, start: int, end: int) -> bool {
@@ -4468,6 +4828,10 @@ impl Sema {
             self.symbols[sym].deferred = true;
         }
         self.notes[e].ty = self.symbols[sym].ty;
+        // a &func from the caller may change globals a loop or a match here lends
+        if self.kind(self.symbols[sym].ty) == type.Kind.Ref && self.is_func(e) {
+            self.runs_in_body(-1, e);
+        }
         if len(self.undo_stack) > 0 && self.kind(self.symbols[sym].ty) == type.Kind.Ref &&
            self.kind(self.elem(self.symbols[sym].ty)) == type.Kind.Func &&
            sym < self.undos[self.undo_stack[len(self.undo_stack) - 1]].mark {
@@ -4519,7 +4883,7 @@ impl Sema {
                 return self.check_unary(scope, e, op, operand, expected);
             }
             ast.Expr.Binary(op, left, right) => {
-                return self.check_binary(scope, e, op, left, right, expected);
+                return self.check_binary(scope, e, op, left, right, expected) && self.check_pair(scope, left, right, false);
             }
             ast.Expr.Call(c, start, count) => {
                 return self.check_call(scope, e, expected);
@@ -4599,6 +4963,12 @@ impl Sema {
         if !self.not_looped(sym, name) {
             return false;
         }
+        for i in 0..len(self.body_loans) {
+            if self.body_loans[i].sym == sym {
+                self.fail_tok(name, f1("cannot move '", self.text(name), "', the match around it lends a part of it"));
+                return self.help(String.from("move it after the match"));
+            }
+        }
         if len(self.lambda_stack) > 0 && sym < self.lambdas[self.lambda_stack[len(self.lambda_stack) - 1]].mark {
             self.fail_tok(name, f1("cannot move '", self.text(name), "' out from around a func value"));
             return self.help(String.from("a func value can read and change the variables around it, what it keeps comes in as a parameter"));
@@ -4628,8 +4998,8 @@ impl Sema {
         }
         // handing on a &mut parameter lets the call change what it points to
         if self.is_ident(value) && self.kind(self.ty(value)) == type.Kind.Ref &&
-           self.types.infos[self.at(self.ty(value))].mutable {
-            self.changed(scope, value, false);
+           self.types.infos[self.at(self.ty(value))].mutable && !self.changed(scope, value, false) {
+            return false;
         }
         if !self.types.owned(self.ty(value)) {
             return true;
@@ -4763,7 +5133,9 @@ impl Sema {
         if !self.not_in_packed(place, "point") {
             return false;
         }
-        self.changed(scope, place, false);
+        if !self.changed(scope, place, false) {
+            return false;
+        }
         self.notes[e].ty = self.types.ptr(t);
         return true;
     }
@@ -4849,6 +5221,9 @@ impl Sema {
             }
         }
         self.notes[e].ty = self.types.ref(t, is_mut);
+        if self.kind(t) == type.Kind.Func {
+            self.mark_indirect(e);
+        }
         return true;
     }
 
@@ -5014,7 +5389,9 @@ impl Sema {
                 }
                 place = self.add_expr(ast.Expr.Ident(name), name);
                 self.notes[place].ty = self.symbols[existing].ty;
-                self.changed(scope, place, false);
+                if !self.changed(scope, place, false) {
+                    return false;
+                }
                 self.symbols[existing].moved = false;
                 self.stmt_ty[s] = self.symbols[existing].ty;
                 self.stmt_flag[s] = true;
@@ -5161,16 +5538,14 @@ impl Sema {
         if !self.inner_place(scope, base, use) {
             return false;
         }
-        self.changed(scope, base, false);
-        return true;
+        return self.changed(scope, base, false);
     }
 
     func check_place(mut self, scope: int, target: int, use: int) -> bool {
         if !self.place(scope, target, use) {
             return false;
         }
-        self.changed(scope, target, false);
-        return true;
+        return self.changed(scope, target, false);
     }
 
     // the value is checked before the target, which is also the order they run in
@@ -5500,10 +5875,18 @@ impl Sema {
             loop_var = self.add_tok(token.Kind.Identifier, "for.index", line, column);
             loop = self.add_stmt(ast.Stmt.For(loop_var, zero, end, false, wrap), self.tree.stmt_at[s], self.stmt_module[s]);
             parts.push(loop);
+            mut lent = false;
             if held >= 0 {
                 self.symbols[held].looped += 1;
+                lent = self.symbols[held].is_global;
+            }
+            if lent {
+                self.body_loans.push(Loan { sym: held, place: items, loose: true });
             }
             ok = self.check_stmt(block, loop, current);
+            if lent {
+                self.body_loans.pop();
+            }
             if held >= 0 {
                 self.symbols[held].looped -= 1;
             }
@@ -5634,6 +6017,27 @@ impl Sema {
         return self.check_stmt(arm_scope, a.body, current);
     }
 
+    // whether a name in the pattern is lent something the matched value owns
+    func arm_lends(&self, arm: int, t: int) -> bool {
+        a = self.tree.arms[arm];
+        if a.is_wildcard {
+            return false;
+        }
+        info = self.at(t);
+        for v in 0..len(self.types.infos[info].variant_names) {
+            if self.types.infos[info].variant_names[v] != self.tree.toks[a.variant].text {
+                continue;
+            }
+            for b in 0..min(a.binding_count, self.types.infos[info].variant_sizes[v]) {
+                if !self.is_word(self.list(a.bindings + b), "_") &&
+                   self.types.owned(self.types.infos[info].field_types[self.types.infos[info].variant_starts[v] + b]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     // every variant needs an arm unless a `_` arm takes the rest
     func check_match(mut self, scope: int, s: int, value: int, start: int, count: int, current: int) -> bool {
         if !self.check_expr(scope, value, type.UNKNOWN) {
@@ -5665,6 +6069,11 @@ impl Sema {
             return false;
         }
 
+        mut lent = Loan { sym: -1, place: value, loose: false };
+        if by_ref {
+            lent = self.loan(scope, value, false);
+            lent.loose = true;
+        }
         moves = self.save_moves(scope);
         mut moved: Vec[bool] = Vec.new();
         for i in 0..len(moves.syms) {
@@ -5684,7 +6093,15 @@ impl Sema {
             }
             has_wildcard = self.tree.arms[arm].is_wildcard;
             self.restore_moves(&moves);
-            if !self.check_arm(scope, arm, t, by_ref, &mut covered, current) {
+            lends = lent.sym >= 0 && self.arm_lends(arm, t);
+            if lends {
+                self.body_loans.push(lent);
+            }
+            ok = self.check_arm(scope, arm, t, by_ref, &mut covered, current);
+            if lends {
+                self.body_loans.pop();
+            }
+            if !ok {
                 return false;
             }
             returns = self.stmt_returns(self.tree.arms[arm].body);
@@ -5747,10 +6164,11 @@ impl Sema {
         return ok;
     }
 
-    func calls(mut self, decl: int) {
+    func calls(mut self, decl: int, at: int) {
         if decl < 0 {
             return;
         }
+        self.runs_in_body(decl, at);
         for i in 0..len(self.reach_stack) {
             self.reaches[self.reach_stack[i]].calls.push(decl);
         }
@@ -5783,14 +6201,22 @@ impl Sema {
 
     // target is about to change, every undo around here that outlives it has to put it back.
     // grows is for a push, which leaves what was there alone
-    func changed(mut self, scope: int, target: int, grows: bool) {
+    func changed(mut self, scope: int, target: int, grows: bool) -> bool {
         root = self.place_root(target);
-        if root < 0 || (len(self.undo_stack) == 0 && len(self.reach_stack) == 0) {
-            return;
+        if root < 0 || (len(self.undo_stack) == 0 && len(self.reach_stack) == 0 && len(self.body_loans) == 0) {
+            return true;
         }
         sym = self.lookup_ident(scope, root);
         if sym < 0 {
-            return;
+            return true;
+        }
+        for i in 0..len(self.body_loans) {
+            l = self.body_loans[i];
+            if l.sym == sym && self.overlap(l.place, target) {
+                self.fail_expr(target, f1("cannot change this, the match around it lends a part of '",
+                                          self.text(self.symbols[sym].name), "'"));
+                return self.help(String.from("note what to change and do it after the match"));
+            }
         }
         // an index or a box may lead somewhere else later, so the place ends before the first one
         mut place = target;
@@ -5862,6 +6288,46 @@ impl Sema {
             whole = len(items) == 0 && (!grows || place != target);
             self.undos[u].changes.push(Change { place: place, sym: sym, whole: whole, items: items });
         }
+        return true;
+    }
+
+    // whether one of the places is inside the other
+    func overlap(&self, a: int, b: int) -> bool {
+        first = self.path(self.fixed(a));
+        second = self.path(self.fixed(b));
+        for i in 0..min(len(first), len(second)) {
+            if self.text(first[i]) != self.text(second[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // a place up to its first index or box
+    func fixed(&self, place: int) -> int {
+        mut found = place;
+        mut at = place;
+        while at >= 0 {
+            match self.tree.exprs[at] {
+                ast.Expr.Field(base, name) => {
+                    at = base;
+                }
+                ast.Expr.Index(base, index) => {
+                    found = base;
+                    at = base;
+                }
+                ast.Expr.Deref(operand) => {
+                    if self.kind(self.ty(operand)) == type.Kind.Box {
+                        found = operand;
+                    }
+                    at = operand;
+                }
+                _ => {
+                    at = -1;
+                }
+            }
+        }
+        return found;
     }
 
     // the fields from the variable to the place
@@ -5976,7 +6442,7 @@ impl Sema {
 
     // every body is checked now, so what each undo has to put back can be settled
     func finish_undos(mut self) -> bool {
-        if len(self.undos) == 0 {
+        if len(self.undos) == 0 && len(self.lent_globals) == 0 {
             return true;
         }
         mut by_decl: Vec[int] = Vec.new();
@@ -5987,6 +6453,9 @@ impl Sema {
             if self.reaches[i].decl >= 0 {
                 by_decl[self.reaches[i].decl] = i;
             }
+        }
+        if !self.check_lent_globals(&by_decl) {
+            return false;
         }
         for u in 0..len(self.undos) {
             mut all: Vec[Change] = Vec.new();
@@ -6782,7 +7251,8 @@ impl Sema {
                 if !self.distinct_type_params(self.tree.funcs[f].type_params, self.tree.funcs[f].type_param_count) {
                     return false;
                 }
-                self.scopes[0].syms.push(self.template_method(method, owner_type));
+                made = self.template_method(method, owner_type);
+                self.scopes[0].syms.push(made);
                 continue;
             }
             sym = self.declare_signature(globals, method);
@@ -7033,7 +7503,7 @@ impl Sema {
         }
         self.notes[e].ty = type.STRING;
         self.notes[e].target = self.symbols[m].decl;
-        self.calls(self.symbols[m].decl);
+        self.calls(self.symbols[m].decl, e);
         return true;
     }
 

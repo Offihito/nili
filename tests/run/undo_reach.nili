@@ -113,7 +113,7 @@ func handed(p: &mut Vec[int], yes: bool) -> Option[int] {
     return Some(len(p));
 }
 
-// q may point into p, or both into a global
+// two references at once, for all this knows one could point into the other
 func both(p: &mut Vec[int], q: &mut Vec[int], yes: bool) -> Result[int, str] {
     undo {
         p[0] = 1;
@@ -127,8 +127,10 @@ func both(p: &mut Vec[int], q: &mut Vec[int], yes: bool) -> Result[int, str] {
 
 mut SHARED = Vec.from([0, 5]);
 
-func lend_shared(p: &mut Vec[int], yes: bool) -> Result[int, str] {
-    return both(p, &mut SHARED, yes);
+func with_shared(yes: bool) -> Result[int, str] {
+    mut own = Vec.from([8]);
+    defer print("own", own[0]);
+    return both(&mut own, &mut SHARED, yes);
 }
 
 impl World {
@@ -251,8 +253,8 @@ func main() {
     print(handed(&mut v, true).is_none(), len(v));
     print(handed(&mut v, false).is_some(), len(v));
 
-    print(lend_shared(&mut SHARED, true).is_err(), SHARED[0], len(SHARED));
-    print(lend_shared(&mut SHARED, false).is_ok(), SHARED[0], len(SHARED));
+    print(with_shared(true).is_err(), SHARED[0], len(SHARED));
+    print(with_shared(false).is_ok(), SHARED[0], len(SHARED));
 
     mut w = World { ages: Map.new(), words: Map.new(), shape: Shape.Named(String.from("n")),
                     list: Node { value: 1, next: None }, cells: [0; 4] };

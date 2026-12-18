@@ -1,0 +1,15 @@
+// nili only
+mut NAMES = Vec.from([String.from("a")]);
+
+func show(name: &String, f: &func()) {
+    f();
+    print(*name);
+}
+
+func pass_on(f: &func()) {
+    show(&NAMES[0], f);
+}
+
+func main() {
+    pass_on(func() { NAMES.clear(); });
+}

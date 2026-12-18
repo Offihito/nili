@@ -1,0 +1,13 @@
+// nili only
+func eat(o: Option[String]) {}
+
+func main() {
+    o = Some(String.from("a"));
+    match &o {
+        Some(s) => {
+            eat(o);
+            print(s);
+        }
+        None => {}
+    }
+}

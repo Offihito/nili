@@ -1,0 +1,10 @@
+// nili only
+func grow(v: &mut Vec[Vec[int]]) -> int {
+    v.push(Vec.new());
+    return 0;
+}
+
+func main() {
+    mut v = Vec.from([Vec.from([1])]);
+    print(v[0][grow(&mut v)]);
+}

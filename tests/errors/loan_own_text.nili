@@ -1,0 +1,16 @@
+// nili only
+struct User {
+    name: String,
+}
+
+impl User {
+    func rename(mut self, name: str) {
+        self.name = String.from("new");
+        print(name);
+    }
+}
+
+func main() {
+    mut u = User { name: String.from("old") };
+    u.rename(u.name);
+}

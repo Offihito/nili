@@ -119,6 +119,19 @@ own.nili:4:18: error: cannot borrow 'v' as mutable while it is also borrowed
    = help: one call can change 'v' or look at it, not both, copy what it reads into a variable first
 ```
 
+The same goes for something that is still being read while a later part of the line changes it:
+
+```
+print(names[0], clear(&mut names));
+```
+
+```
+own.nili:4:26: error: cannot change 'names' here, something before this still looks into it
+ 4 |     print(names[0], clear(&mut names));
+   |                          ^
+   = help: work out the part that changes 'names' first and keep it in a variable
+```
+
 ## str and String
 
 A `str` is text you can look at. A `String` can be given where a `str` is wanted, and is then lent for the call,

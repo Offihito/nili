@@ -1,0 +1,10 @@
+// nili only
+func name(v: &mut Vec[String]) -> String {
+    v.clear();
+    return String.from("a");
+}
+
+func main() {
+    mut v = Vec.from([String.from("a")]);
+    print(v[0] == name(&mut v));
+}

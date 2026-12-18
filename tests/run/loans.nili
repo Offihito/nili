@@ -1,0 +1,60 @@
+// nili only: what is fine next to the loan rules, other fields, plain copies and changes that come first
+struct State {
+    names: Vec[String],
+    ids: Vec[int],
+    last: Option[String],
+    n: int,
+}
+
+mut TOTAL = 0;
+mut LOG: Vec[String] = Vec.new();
+
+func count() -> int {
+    TOTAL += 1;
+    LOG.push(to_string(TOTAL));
+    return TOTAL;
+}
+
+func both(name: &String, n: int) {
+    print(*name, n);
+}
+
+impl State {
+    func next(mut self) -> int {
+        self.n += 1;
+        self.ids.push(self.n);
+        return self.n;
+    }
+
+    func run(mut self) {
+        // the vec itself stays where it is, only what is in it moves
+        self.ids.push(self.next());
+        print(self.ids[0], self.next(), len(self.ids));
+        both(&self.names[0], self.ids.pop().unwrap_or(0));
+        match &self.last {
+            Some(s) => {
+                self.n = 10;
+                self.ids.clear();
+                print(s);
+            }
+            None => {}
+        }
+        match &self.last {
+            Some(_) => { self.last = None; }
+            None => {}
+        }
+        for name in self.names {
+            print(name, count());
+        }
+    }
+}
+
+func main() {
+    mut s = State { names: Vec.from([String.from("a"), String.from("b")]), ids: Vec.new(),
+                    last: Some(String.from("last")), n: 0 };
+    s.run();
+    s.names[0].push(s.names[1]);
+    s.names[0].push(s.names[0]);
+    both(&s.names[0], count());
+    print(s.last.is_none(), len(LOG), LOG[0]);
+}

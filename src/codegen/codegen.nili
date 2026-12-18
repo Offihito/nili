@@ -3023,7 +3023,8 @@ impl Codegen {
             self.panic_type = llvm.LLVMFunctionType(void, panic_params.as_ptr(), 5, 0);
             self.panic_func = llvm.LLVMAddFunction(self.module, "nili_panic", self.panic_type);
             self.noreturn(self.panic_func);
-            self.source_name = self.const_cstr(self.source);
+            source = self.source.clone();
+            self.source_name = self.const_cstr(source);
 
             mut index_params = three(p, t32, t32);
             index_params.push(t64);

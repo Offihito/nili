@@ -351,6 +351,11 @@ These are the rules from [why.md](why.md) in short:
 - `&` and `&mut` also lend a value made right there, like `total(&Vec.from([1, 2]))`. It lives until the
   statement ends, so what `&mut` changes in it is gone after that.
 - In one call, a variable can be lent as `&mut` once, or as `&` any number of times, but not both.
+- While a part of an expression is still looked at, the parts after it can't free it: `print(v[0], clear(&mut v))` is
+  an error, and so is `v[0].push(grow(&mut v))`. Work the second part out first and keep it in a variable.
+- A function that a global that owns memory, or a part of one, is lent to can't change that global on its own, and
+  neither can the functions it calls. The same goes for the body of a loop over a global.
+- A `match` through a `&` lends what its names are bound to, so the arm can't change or move that part.
 - A `String` given to a `str` parameter is lent, unless the function keeps the `str`, for example by storing it
   or returning it. The compiler works that out for every function.
 - A fresh owned value, like the result of a call, can be used where it is only read: compared, given to `len`,
