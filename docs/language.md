@@ -234,7 +234,7 @@ called. Four traits come with the language:
 - `Iter`, with `func next(mut self) -> Option[T]`. `for x in it` takes `it` and calls `next` until it gives
   `None`. A struct literal there goes in parentheses: `for i in (Count { at: 0, end: 3 }) { }`.
 
-Numbers, `bool`, `char` and text have `Show`, `Eq` and `Ord` already. Traits are only bounds for now: a value of "some
+Numbers, `char` and text have `Show`, `Eq` and `Ord` already, `bool` has `Show` and `Eq`. Traits are only bounds for now: a value of "some
 type with Shape" can't be kept in a variable or a `Vec` without knowing the type.
 
 ## Expressions
