@@ -1,0 +1,25 @@
+// a variant written out right where a method or a & needs an address
+enum Op { Add, Sub }
+
+impl Op {
+    func sign(&self) -> str {
+        match self {
+            Op.Add => { return "+"; }
+            Op.Sub => { return "-"; }
+        }
+    }
+}
+
+enum Tree { Leaf, Node(Box[Tree], int) }
+
+func depth(t: &Tree) -> int {
+    match t {
+        Tree.Leaf => { return 0; }
+        Tree.Node(under, value) => { return depth(&*under) + value; }
+    }
+}
+
+func main() {
+    print(Op.Add.sign(), Op.Sub.sign());
+    print(depth(&Tree.Leaf), depth(&Tree.Node(box(Tree.Leaf), 3)));
+}

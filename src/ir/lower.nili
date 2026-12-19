@@ -541,7 +541,8 @@ impl Lowerer {
                 return true;
             }
             ast.Expr.Field(b, n) => {
-                return true;
+                // Color.Red looks like a field but is a value
+                return !self.s.notes[e].is_variant;
             }
             ast.Expr.Index(b, i) => {
                 return true;
@@ -1649,23 +1650,7 @@ impl Lowerer {
 
     // like lower_place, but any other value is first stored in a hidden slot so it has an address
     func lower_address(mut self, e: int) -> ir.Operand {
-        mut place = false;
-        match self.s.tree.exprs[e] {
-            ast.Expr.Ident(name) => {
-                place = true;
-            }
-            ast.Expr.Index(base, index) => {
-                place = true;
-            }
-            ast.Expr.Field(base, name) => {
-                place = true;
-            }
-            ast.Expr.Deref(operand) => {
-                place = true;
-            }
-            _ => {}
-        }
-        if place {
+        if self.is_place(e) {
             return self.lower_place(e);
         }
         value = self.lower_expr(e);
