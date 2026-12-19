@@ -1,3 +1,5 @@
+<img src="docs/logo/nili.svg" alt="Nili's logo, a blue seal" width="220">
+
 # Nili
 
 Nili is a small, statically typed language that compiles to native code through LLVM. It is memory safe without
