@@ -152,6 +152,56 @@ func main() {
 cannot open b.txt: No such file or directory
 ```
 
+## Taking it back with undo
+
+`?` leaves a function in the middle, and what it changed before that stays changed. Money can leave one account
+and never reach the other. `undo { ... }` puts all of it back when the block fails:
+
+```nili
+struct Bank {
+    balances: Vec[int],
+    sent: int,
+}
+
+impl Bank {
+    func take(mut self, who: int, amount: int) -> Result[int, str] {
+        if self.balances[who] < amount {
+            return Err("not enough money");
+        }
+        self.balances[who] -= amount;
+        return Ok(amount);
+    }
+
+    func send(mut self, from: int, to: int, amount: int) -> Result[int, str] {
+        undo {
+            self.sent += 1;
+            self.balances[to] += amount;
+            self.take(from, amount)?;
+        }
+        return Ok(amount);
+    }
+}
+
+func main() {
+    mut bank = Bank { balances: Vec.from([100, 20]), sent: 0 };
+    print(bank.send(0, 1, 30).is_ok(), bank.balances[0], bank.balances[1], bank.sent);
+    print(bank.send(1, 0, 500).is_ok(), bank.balances[0], bank.balances[1], bank.sent);
+}
+```
+
+```output
+true 70 50 1
+false 70 50 1
+```
+
+A block fails when a `?` or a returned `Err` or `None` leaves it. Everything that outlives the function goes back:
+`self`, `&mut` parameters and globals, also the ones changed by functions the block calls. What was printed or
+written to a file stays.
+
+It works by copying what the block may change before it changes. One item like `self.balances[to]` is cheap, but
+a method that takes `mut self`, like `take` here, could change anything, so all of `self` is copied. For a big
+`self` in a hot place, change the items in the block itself.
+
 ## Input and arguments
 
 `read_line()` gives the next line of input as `Some(line)`, and `None` when the input ends. `arg_count()` and
