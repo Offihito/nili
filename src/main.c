@@ -539,7 +539,7 @@ static int run_frontend(const char *path, char mode, const char *out_path) {
 }
 
 // the release workflow checks this against the tag
-static const char version[] = "0.2.0";
+static const char version[] = "0.3.0";
 
 int main(int argc, char **argv) {
     platform_init();
