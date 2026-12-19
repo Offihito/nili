@@ -495,8 +495,9 @@ ikwid func c_length(s: str) -> int {
 
 An `extern func` can take numbers, `bool`, `char`, `str` and raw pointers, and can return numbers, `bool`,
 `char` and raw pointers. A `str` is passed as a nul ended copy. Calling an `extern` function needs `ikwid`, and
-so do `from_c` and `Vec.as_ptr()`. Libraries are linked with `nili build app.nili -o app -lname`. Only link
-inputs go on to the C compiler: `-L` and `-l` flags, `-Wl,` linker options, `-static`, and `.a` or `.o` files.
+so do `from_c` and `Vec.as_ptr()`. Libraries are linked with `nili build app.nili -o app -lname`. A program
+with link inputs is linked by the system's C compiler, `cc` or `clang` on Windows, others by nili itself. Only link
+inputs can be given: `-L` and `-l` flags, `-Wl,` linker options, `-static`, and `.a` or `.o` files.
 
 An `extern func` with a body goes the other way: it is Nili code that C, or assembly, calls by its own name.
 It is checked like any other function, so calling it from Nili needs no `ikwid`. C has no `str` to give it,

@@ -1,0 +1,42 @@
+
+// where windows starts a program that nili linked itself, cc links its own start instead. main's arguments are
+// asked for later. ___chkstk_ms is what llvm calls before it takes more than a page of stack: rax bytes, touched a
+// page at a time so windows grows the stack, with every register left alone
+ikwid {
+    asm("
+    .text
+    .globl nili_start
+nili_start:
+    subq $40, %rsp
+    xorl %ecx, %ecx
+    xorl %edx, %edx
+    call main
+    movl %eax, %ecx
+    call exit
+    int3
+
+    .globl nili_no_constructors
+nili_no_constructors:
+    ret
+
+    .globl ___chkstk_ms
+___chkstk_ms:
+    pushq %rcx
+    pushq %rax
+    cmpq $4096, %rax
+    leaq 24(%rsp), %rcx
+    jb 2f
+1:
+    subq $4096, %rcx
+    orq $0, (%rcx)
+    subq $4096, %rax
+    cmpq $4096, %rax
+    ja 1b
+2:
+    subq %rax, %rcx
+    orq $0, (%rcx)
+    popq %rax
+    popq %rcx
+    ret
+");
+}

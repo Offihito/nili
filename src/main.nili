@@ -7,6 +7,7 @@ import sema.sema;
 import ir.lower;
 import codegen.codegen;
 import codegen.runtime_text;
+import link.host;
 import fmt.fmt;
 import lsp.lsp;
 import platform;
@@ -313,13 +314,17 @@ func runtime_source() -> String {
     }
     text.push(runtime_text.runtime_source("os"));
     triple = codegen.host_triple();
+    mut name = String.from("linux");
     if triple.contains("windows") {
-        text.push(runtime_text.runtime_source("windows"));
+        name = String.from("windows");
     } else if triple.contains("darwin") || triple.contains("macos") {
-        text.push(runtime_text.runtime_source("macos"));
-    } else {
-        text.push(runtime_text.runtime_source("linux"));
+        name = String.from("macos");
     }
+    text.push(runtime_text.runtime_source(name));
+    // the start of a program is assembly, so it is per cpu. empty where there is none
+    name.push("_");
+    name.push(triple.split("-")[0]);
+    text.push(runtime_text.runtime_source(name));
     return text;
 }
 
@@ -357,12 +362,25 @@ func print_tree(path: str) -> int {
     }
 }
 
-// links the object and the runtime. the link inputs come last
+// links the object and the runtime. nili does it alone, unless the program has link inputs of its own or needs more
+// than the system's c library, then cc does. the link inputs come last
 func link_object(object_path: &String, runtime_path: &String, out_path: str) -> int {
     mut program = String.from(out_path);
     suffix = platform.exe_suffix();
     if len(out_path) < len(suffix) || out_path.slice(len(out_path) - len(suffix), len(out_path)) != suffix {
         program.push(suffix);
+    }
+    if len(link_flags) == 0 {
+        triple = codegen.host_triple();
+        if host.link(object_path, runtime_path, &program, &triple, false) {
+            return 0;
+        }
+        if !platform.has_cc() {
+            if !host.link(object_path, runtime_path, &program, &triple, true) {
+                put(2, "error: cannot link the program, and there is no c compiler that could\n");
+            }
+            return 1;
+        }
     }
     mut argv = platform.link_command();
     argv.push(object_path.clone());

@@ -1,0 +1,68 @@
+// links a program with lld and the libc that is there to run programs, so no c compiler or dev package is needed.
+// make copies the file of its os to host.nili
+import link.lld;
+import platform;
+
+extern func _ZN3lld3elf4linkEN4llvm8ArrayRefIPKcEERNS1_11raw_ostreamES7_bb(args: *u8, count: int, out: *u8, err: *u8, exit_early: bool, dry: bool) -> bool;
+
+func library(dirs: &Vec[str], name: str) -> String {
+    for i in 0..len(dirs) {
+        mut path = String.from(dirs[i]);
+        path.push(name);
+        if platform.exists(&path) {
+            return path;
+        }
+    }
+    return String.new();
+}
+
+// false when it cannot, loud says why
+pub func link(object: &String, runtime: &String, out: &String, triple: &String, loud: bool) -> bool {
+    mut dirs: Vec[str] = Vec.new();
+    mut loader = String.new();
+    if lld.starts_with(triple, "x86_64") {
+        dirs.push("/lib/x86_64-linux-gnu/");
+        loader = String.from("/lib64/ld-linux-x86-64.so.2");
+    } else if lld.starts_with(triple, "aarch64") {
+        dirs.push("/lib/aarch64-linux-gnu/");
+        loader = String.from("/lib/ld-linux-aarch64.so.1");
+    } else {
+        return false;
+    }
+    dirs.push("/lib64/");
+    dirs.push("/usr/lib64/");
+    dirs.push("/usr/lib/");
+    dirs.push("/lib/");
+    libc = library(&dirs, "libc.so.6");
+    libm = library(&dirs, "libm.so.6");
+    if libc == "" || libm == "" || !platform.exists(&loader) {
+        return false;
+    }
+
+    mut args: Vec[String] = Vec.new();
+    args.push(String.from("ld.lld"));
+    args.push(String.from("-pie"));
+    args.push(String.from("-z"));
+    args.push(String.from("now"));
+    args.push(String.from("--hash-style=gnu"));
+    args.push(String.from("--eh-frame-hdr"));
+    args.push(String.from("-dynamic-linker"));
+    args.push(loader);
+    args.push(String.from("-e"));
+    args.push(String.from("nili_start"));
+    args.push(String.from("-o"));
+    args.push(out.clone());
+    args.push(object.clone());
+    args.push(runtime.clone());
+    args.push(libc);
+    args.push(String.from("--as-needed"));
+    args.push(libm);
+    texts = lld.c_texts(&args);
+    ikwid {
+        list = lld.pointers(&texts);
+        ok = _ZN3lld3elf4linkEN4llvm8ArrayRefIPKcEERNS1_11raw_ostreamES7_bb(
+            ptr_from(uint(list.as_ptr())), len(list), lld.messages(loud), lld.messages(loud), false, false);
+        lld._ZN3lld19CommonLinkerContext7destroyEv();
+        return ok;
+    }
+}

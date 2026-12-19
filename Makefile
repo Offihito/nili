@@ -15,9 +15,14 @@ CXX_LIB = $(if $(MACOS)$(WINDOWS),-lc++,-lstdc++)
 # msys2's llvm-config names import libraries like -lzstd.dll, which would keep the dll even with -static.
 # macos has no -static, a release passes ZSTD=/path/to/libzstd.a so it does not need homebrew
 ZSTD = -lzstd
-LLVM_LIBS = $(if $(LLVM_LINK),$(STATIC_FLAGS)) \
-	$(patsubst -lzstd,$(ZSTD),$(patsubst -l%.dll,-l%,$(shell $(LLVM_CONFIG) $(LLVM_LINK) --ldflags --system-libs --libs core target native passes analysis x86 aarch64 riscv))) \
-	$(if $(LLVM_LINK),$(CXX_LIB))
+# lld links the programs nili builds
+# homebrew keeps lld apart from llvm, so there it is given
+LLD_DIR = $(shell $(LLVM_CONFIG) --libdir)
+LLD_LIBS = -L$(LLD_DIR) -llld$(if $(WINDOWS),COFF,$(if $(MACOS),MachO,ELF)) -llldCommon $(if $(LLVM_LINK)$(WINDOWS)$(MACOS),,-lz -lzstd)
+LLVM_PARTS = core target native passes analysis x86 aarch64 riscv lto dtlto option bitreader bitwriter objcarcopts textapi libdriver windowsdriver windowsmanifest debuginfopdb debuginfodwarf demangle
+LLVM_LIBS = $(LLD_LIBS) $(if $(LLVM_LINK),$(STATIC_FLAGS)) \
+	$(patsubst -lzstd,$(ZSTD),$(filter-out -lPolly%,$(patsubst -l%.dll,-l%,$(shell $(LLVM_CONFIG) $(LLVM_LINK) --ldflags --system-libs --libs $(LLVM_PARTS))))) \
+	$(CXX_LIB)
 LLVM_BIN = $(shell $(LLVM_CONFIG) --bindir)
 # on windows the compiler gets the manifest that makes it use utf-8
 WINDRES = windres
@@ -30,8 +35,11 @@ STAGE1 = build/nili-stage1$(EXE)
 TARGET = build/nili$(EXE)
 # the runtime nili puts into each program and std, as nili strings
 RUNTIME_TEXT = src/codegen/runtime_text.nili
-COMPILER_SRC = $(sort $(filter-out $(RUNTIME_TEXT),$(shell find src -name '*.nili')))
-NILI_SRC = $(COMPILER_SRC) $(RUNTIME_TEXT)
+# the linker part of the compiler for this os
+LINK_HOST = src/link/host.nili
+LINK_OS = $(if $(WINDOWS),windows,$(if $(MACOS),macos,linux))
+COMPILER_SRC = $(sort $(filter-out $(RUNTIME_TEXT) $(LINK_HOST),$(shell find src -name '*.nili')))
+NILI_SRC = $(COMPILER_SRC) $(RUNTIME_TEXT) $(LINK_HOST)
 # nili drives llvm through its c api
 NILI_LIBS = $(LLVM_LIBS) $(WIN_RES)
 
@@ -61,6 +69,17 @@ $(RUNTIME_TEXT): $(COMPILER_SRC) $(RUNTIME_SRC) $(STD_SRC) runtime/text.sh
 	  sh runtime/text.sh runtime_source $(RUNTIME_SRC); \
 	  sh runtime/text.sh std_source $(STD_SRC); } > $(RUNTIME_TEXT)
 
+# lld starts every cpu llvm knows, and llvm its plugin polly. nili has no use for those, so they get empty functions
+# and stay out of a static build
+$(LINK_HOST): src/link/$(LINK_OS).nili
+	{ cat src/link/$(LINK_OS).nili; \
+	  for t in $(filter-out X86 AArch64 RISCV,$(shell $(LLVM_CONFIG) --targets-built)); do \
+	      for part in TargetInfo Target TargetMC AsmParser AsmPrinter; do \
+	          echo "extern func LLVMInitialize$$t$$part() { }"; \
+	      done; \
+	  done; \
+	  echo 'extern func _Z18getPollyPluginInfov() { }'; } > $(LINK_HOST)
+
 test: $(TARGET)
 	sh tests/golden.sh $(TARGET)
 	sh tests/run.sh $(TARGET)
@@ -71,6 +90,6 @@ test: $(TARGET)
 
 # build/boot stays, so a build after this needs no network
 clean:
-	rm -f $(STAGE1) $(TARGET) $(RUNTIME_TEXT) $(WIN_RES)
+	rm -f $(STAGE1) $(TARGET) $(RUNTIME_TEXT) $(LINK_HOST) $(WIN_RES)
 
 .PHONY: all test clean

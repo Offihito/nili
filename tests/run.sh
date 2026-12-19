@@ -8,6 +8,13 @@ tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 failed=0
 
+# a c compiler that always fails comes first, so a build that needs one shows. nili links these programs by itself
+mkdir "$tmp/nocc"
+printf '#!/bin/sh\necho "this build used cc" >&2\nexit 1\n' > "$tmp/nocc/cc"
+chmod +x "$tmp/nocc/cc"
+printf '@echo this build used clang 1>&2\r\n@exit /b 1\r\n' > "$tmp/nocc/clang.cmd"
+plain=$PATH
+
 for source in tests/run/*.nili examples/*.nili; do
     base=${source%.nili}
     name=$(basename "$base")
@@ -21,7 +28,13 @@ for source in tests/run/*.nili examples/*.nili; do
         continue
     fi
 
-    if ! "$nili" build "$source" -o "$exe"; then
+    PATH="$tmp/nocc:$plain"
+    # write is not in the c library of windows under this name, so there it goes through clang
+    [ "$name" = extern ] && [ "$OS" = Windows_NT ] && PATH=$plain
+    "$nili" build "$source" -o "$exe"
+    built=$?
+    PATH=$plain
+    if [ $built != 0 ]; then
         echo "FAIL $name: build failed"
         failed=1
         continue
@@ -47,6 +60,10 @@ for source in tests/run/*.nili examples/*.nili; do
         failed=1
     fi
 done
+
+# link inputs of the program's own go through cc
+"$nili" build examples/hello.nili -o "$tmp/with_cc" -lm && "$tmp/with_cc" > "$tmp/with_cc.out" &&
+    head -1 "$tmp/with_cc.out" | grep -q '^hello' || { echo "FAIL build with -lm"; failed=1; }
 
 # nili run builds, runs with the args and stdin, gives the exit code and leaves nothing behind in TMPDIR
 printf 'func main() -> int {\n    print(arg(1), read_line().unwrap_or(String.new()));\n    return 7;\n}\n' > "$tmp/run.nili"

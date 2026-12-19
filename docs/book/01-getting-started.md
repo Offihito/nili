@@ -3,8 +3,7 @@
 ## Installing
 
 Download the archive for your system from the [releases](https://github.com/nili-lang/nili/releases) and put
-`nili` on your `PATH`. Nili turns your program into machine code and asks a C compiler to link it, so you need
-one of those too: `cc` on Linux and macOS, and `clang` from an MSYS2 CLANG64 shell on Windows. The
+`nili` on your `PATH`. Nothing else is needed. Only v0.3.0 and older want a C compiler too, the
 [README](../../README.md) has the details.
 
 Check that it works:

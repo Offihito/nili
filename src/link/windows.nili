@@ -1,0 +1,66 @@
+// links a program with lld and the dlls every windows has, so no msys2 is needed. make copies the file of its os to
+// host.nili
+import link.lld;
+import platform;
+
+// a c++ struct of two words, which windows passes by its address
+struct List { items: uint, count: int }
+
+extern func _ZN3lld4coff4linkEN4llvm8ArrayRefIPKcEERNS1_11raw_ostreamES7_bb(args: *List, out: *u8, err: *u8, exit_early: bool, dry: bool) -> bool;
+
+// false when it cannot, loud says why
+pub func link(object: &String, runtime: &String, out: &String, triple: &String, loud: bool) -> bool {
+    if !lld.starts_with(triple, "x86_64") {
+        return false;
+    }
+    mut args: Vec[String] = Vec.new();
+    args.push(String.from("lld-link"));
+    args.push(String.from("-lldmingw"));
+    args.push(String.from("-machine:x64"));
+    args.push(String.from("-subsystem:console"));
+    args.push(String.from("-entry:nili_start"));
+    // llvm has main call this first, for c++ constructors that only a program linked by cc can have
+    args.push(String.from("-alternatename:__main=nili_no_constructors"));
+    // the 8 MB programs have on linux, windows gives 1 MB
+    args.push(String.from("-stack:8388608"));
+    mut out_arg = String.from("-out:");
+    out_arg.push(out);
+    args.push(out_arg);
+    args.push(object.clone());
+    args.push(runtime.clone());
+    system = platform.system_dir();
+    for name in ["ucrtbase.dll", "kernel32.dll", "shell32.dll"] {
+        mut path = system.clone();
+        path.push(name);
+        if !platform.exists(&path) {
+            return false;
+        }
+        args.push(path);
+    }
+    texts = lld.c_texts(&args);
+    ikwid {
+        items = lld.pointers(&texts);
+        mut list = List { items: uint(items.as_ptr()), count: len(items) };
+        ok = _ZN3lld4coff4linkEN4llvm8ArrayRefIPKcEERNS1_11raw_ostreamES7_bb(ptr_to(list), lld.messages(loud), lld.messages(loud), false, false);
+        lld._ZN3lld19CommonLinkerContext7destroyEv();
+        return ok;
+    }
+}
+
+// lld merges xml manifests with libxml2, which nili never asks for, so a static build goes without it
+extern func xmlAddChild() { }
+extern func xmlCopyNamespace() { }
+extern func xmlDocDumpFormatMemoryEnc() { }
+extern func xmlDocGetRootElement() { }
+extern func xmlDocSetRootElement() { }
+extern func xmlFree() { }
+extern func xmlFreeDoc() { }
+extern func xmlFreeNode() { }
+extern func xmlFreeNs() { }
+extern func xmlNewDoc() { }
+extern func xmlNewNs() { }
+extern func xmlNewProp() { }
+extern func xmlReadMemory() { }
+extern func xmlSetGenericErrorFunc() { }
+extern func xmlStrdup() { }
+extern func xmlUnlinkNode() { }

@@ -1,0 +1,36 @@
+// what the three linkers share. lld is c++, its functions are called by the names c++ gives them
+
+pub extern func _ZN4llvm4errsEv() -> *u8;
+pub extern func _ZN4llvm5nullsEv() -> *u8;
+pub extern func _ZN3lld19CommonLinkerContext7destroyEv();
+
+// where lld writes what it has to say
+pub ikwid func messages(loud: bool) -> *u8 {
+    if loud {
+        return _ZN4llvm4errsEv();
+    }
+    return _ZN4llvm5nullsEv();
+}
+
+pub func c_texts(args: &Vec[String]) -> Vec[Vec[u8]] {
+    mut out: Vec[Vec[u8]] = Vec.new();
+    for i in 0..len(args) {
+        mut bytes = args[i].bytes();
+        bytes.push(0);
+        out.push(bytes);
+    }
+    return out;
+}
+
+// only good as long as the texts are
+pub ikwid func pointers(texts: &Vec[Vec[u8]]) -> Vec[*u8] {
+    mut out: Vec[*u8] = Vec.new();
+    for i in 0..len(texts) {
+        out.push(texts[i].as_ptr());
+    }
+    return out;
+}
+
+pub func starts_with(text: str, prefix: str) -> bool {
+    return len(text) >= len(prefix) && text.slice(0, len(prefix)) == prefix;
+}

@@ -42,6 +42,23 @@ pub func link_command() -> Vec[String] {
     return out;
 }
 
+// where windows keeps its dlls
+pub func system_dir() -> String {
+    mut dir = env("SystemRoot");
+    if dir == "" {
+        dir = String.from("C:\\Windows");
+    }
+    dir.push("\\System32\\");
+    return dir;
+}
+
+pub ikwid func has_cc() -> bool {
+    if is_windows() {
+        return system("where clang >nul 2>nul") == 0;
+    }
+    return system("command -v cc >/dev/null 2>&1") == 0;
+}
+
 pub func temp_dir() -> String {
     if is_windows() {
         mut dir = env("TEMP");

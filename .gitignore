@@ -1,2 +1,3 @@
 build/
 src/codegen/runtime_text.nili
+src/link/host.nili

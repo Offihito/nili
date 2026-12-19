@@ -17,20 +17,25 @@ jobs:
         run: |
           wget -qO llvm.sh https://apt.llvm.org/llvm.sh
           sudo bash llvm.sh 23
-          sudo apt-get install -y llvm-23-dev
+          sudo apt-get install -y llvm-23-dev liblld-23-dev
 
       - name: test
-        run: make test CC=clang-23 LLVM_CONFIG=llvm-config-23
+        run: make test LLVM_CONFIG=llvm-config-23
 
       - name: build the release compiler
         run: |
           rm -f build/nili
-          make CC=clang-23 LLVM_CONFIG=llvm-config-23 LLVM_LINK=--link-static
+          make LLVM_CONFIG=llvm-config-23 LLVM_LINK=--link-static
           sh tests/run.sh build/nili
           ./build/nili --version
           # only libraries every linux has, the release must run without llvm or z3 installed
           ldd build/nili
           ! ldd build/nili | grep -Ev 'linux-vdso|ld-linux|lib(c|m|stdc\+\+|gcc_s|z|zstd)\.so'
+
+      - name: a system with no compiler
+        run: |
+          docker run --rm -v "$PWD:/nili:ro" -w /tmp debian:12-slim sh -c '
+              ! command -v cc gcc clang ld && /nili/build/nili run /nili/examples/hello.nili'
 
       - name: package
         run: |
@@ -49,17 +54,27 @@ jobs:
 
       - name: install llvm
         run: |
-          brew install llvm
+          brew install llvm lld
           echo "LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config" >> $GITHUB_ENV
           $(brew --prefix llvm)/bin/llvm-config --version
 
       - name: test
-        run: make test CC=$(brew --prefix llvm)/bin/clang LLVM_CONFIG=$LLVM_CONFIG
+        run: make test LLVM_CONFIG=$LLVM_CONFIG LLD_DIR=$(brew --prefix lld)/lib
 
       - name: build the release compiler
         run: |
-          rm -f build/nili
-          make CC=$(brew --prefix llvm)/bin/clang LLVM_CONFIG=$LLVM_CONFIG LLVM_LINK=--link-static ZSTD=$(brew --prefix zstd)/lib/libzstd.a
+          # homebrew only has lld as dylibs, a release needs the archives
+          version=$($LLVM_CONFIG --version)
+          src=llvm-project-$version.src
+          curl -fsSL --retry 5 --retry-all-errors -o lld.tar.xz \
+              https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$src.tar.xz
+          mkdir lld-src && tar xf lld.tar.xz -C lld-src --strip-components 1 $src/lld $src/cmake $src/libunwind/include
+          cmake -S lld-src/lld -B lld-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLVM_INCLUDE_TESTS=OFF \
+              -DLLD_BUILD_TOOLS=OFF -DLLVM_DIR=$($LLVM_CONFIG --cmakedir)
+          cmake --build lld-build -j 4 --target lldMachO lldCommon
+          lld=$(dirname $(find $PWD/lld-build -name liblldMachO.a))
+          rm -f build/nili build/nili-stage1
+          make LLVM_CONFIG=$LLVM_CONFIG LLD_DIR=$lld LLVM_LINK=--link-static ZSTD=$(brew --prefix zstd)/lib/libzstd.a
           sh tests/run.sh build/nili
           ./build/nili --version
           # only what every mac has, the release must run without homebrew
@@ -106,6 +121,14 @@ jobs:
           ./build/nili.exe --version
           # only windows itself, the release must run without msys2 dlls
           ! ldd build/nili.exe | grep -iv '/c/windows/'
+
+      - name: a system with no compiler
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Windows\System32"
+          if (Get-Command clang -ErrorAction SilentlyContinue) { exit 1 }
+          build\nili.exe run examples\hello.nili
+          exit $LASTEXITCODE
 
       - name: package
         run: |
