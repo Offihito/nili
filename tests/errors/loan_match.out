@@ -1,5 +1,5 @@
-tests/errors/loan_match.nili:6:13: error: cannot change this, the match around it lends a part of 'o'
- 6 |             o = None;
+tests/errors/loan_match.nili:5:13: error: cannot change this, the match around it lends a part of 'o'
+ 5 |             o = None;
    |             ^
    = help: note what to change and do it after the match
 exit 1

@@ -1,4 +1,4 @@
-// nili only: precision is for floats
+// precision is for floats
 func main() {
     n = 3;
     s = f"{n:.2}";

@@ -1,4 +1,4 @@
-// nili only: const, do while and ~, for code coming from c
+// const, do while and ~, for code coming from c
 const LIMIT = 5;
 pub const NAME: str = "nili";
 

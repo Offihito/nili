@@ -1,4 +1,3 @@
-// nili only
 func eat(o: Option[String]) {}
 
 func main() {

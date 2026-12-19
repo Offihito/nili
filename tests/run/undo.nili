@@ -1,4 +1,4 @@
-// nili only: undo { } puts back what its block changed when a ? or a returned Err leaves it
+// undo { } puts back what its block changed when a ? or a returned Err leaves it
 struct Account {
     name: String,
     balance: int,

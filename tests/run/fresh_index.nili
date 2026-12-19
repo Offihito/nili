@@ -1,4 +1,4 @@
-// nili only: f()[i] and f().x read what f made, which is dropped once the statement is done
+// f()[i] and f().x read what f made, which is dropped once the statement is done
 struct Person {
     name: String,
     age: int,

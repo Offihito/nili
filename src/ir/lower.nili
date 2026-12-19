@@ -1,4 +1,4 @@
-// turns a checked program into the ir, step for step like src/ir/lower.c so -i prints the same text
+// turns a checked program into the ir
 import lexer.token;
 import parser.ast;
 import sema.sema;
@@ -3311,7 +3311,7 @@ impl Lowerer {
             self.ids.push(-1);
         }
 
-        // the order the c compiler numbers them in: the program's own functions, then the generic copies
+        // the program's own functions, then the generic copies
         for i in 0..len(self.s.prog) {
             s = self.s.prog[i];
             if self.is_template(s) {

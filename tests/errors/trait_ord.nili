@@ -1,3 +1,3 @@
-// nili only: < on a struct needs impl Ord
+// < on a struct needs impl Ord
 struct P { x: int }
 func main() { print(P { x: 1 } < P { x: 2 }); }

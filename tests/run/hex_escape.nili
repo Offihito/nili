@@ -1,4 +1,4 @@
-// nili only: \x00 to \x7f put one ascii byte in a string or a char
+// \x00 to \x7f put one ascii byte in a string or a char
 func main() {
     text = "a\x41\x7a\x20b";
     print(text, len(text));

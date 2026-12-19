@@ -1,4 +1,4 @@
-// nili only: a closure borrows what it uses for the whole call
+// a closure borrows what it uses for the whole call
 func run(v: &mut Vec[int], f: &func(int)) { f(1); }
 func main() {
     mut v = Vec.from([1]);

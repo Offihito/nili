@@ -1,4 +1,4 @@
-// nili only: enum variants with numbers, and int(e)
+// enum variants with numbers, and int(e)
 enum Color {
     Red = 1,
     Green,

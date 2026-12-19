@@ -1,4 +1,4 @@
-// a type is an int: the basic ones are fixed and the compound ones live in a Types table, like src/sema/type.c
+// a type is an int: the basic ones are fixed and the compound ones live in a Types table
 pub UNKNOWN = 0;
 pub VOID = 1;
 pub INT = 2;

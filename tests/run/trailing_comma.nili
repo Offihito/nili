@@ -1,4 +1,4 @@
-// nili only: array items and call arguments may end with a comma, like struct fields
+// array items and call arguments may end with a comma, like struct fields
 func add(a: int, b: int) -> int {
     return a + b;
 }

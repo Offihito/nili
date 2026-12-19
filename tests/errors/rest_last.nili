@@ -1,4 +1,4 @@
-// nili only: only the last parameter takes the rest
+// only the last parameter takes the rest
 func f(xs: ...int, y: int) {
 }
 

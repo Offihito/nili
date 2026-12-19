@@ -79,7 +79,7 @@ pub enum Kind {
     Dot,
     DotDot,
     DotDotEqual,
-    // f"text {value}", nili only, so it comes after what the c lexer knows
+    // f"text {value}"
     FString,
 }
 

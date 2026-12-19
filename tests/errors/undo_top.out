@@ -1,4 +1,4 @@
-tests/errors/undo_top.nili:3:1: error: undo outside function
- 3 | undo {
+tests/errors/undo_top.nili:2:1: error: undo outside function
+ 2 | undo {
    | ^
 exit 1

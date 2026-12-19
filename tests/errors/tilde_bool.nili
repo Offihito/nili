@@ -1,4 +1,4 @@
-// nili only: ~ flips the bits of an integer
+// ~ flips the bits of an integer
 func main() {
     b = ~true;
 }

@@ -1,4 +1,4 @@
-// nili only: an if value needs an else
+// an if value needs an else
 func main() {
     x = if true { 1 };
 }

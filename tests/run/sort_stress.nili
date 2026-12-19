@@ -1,4 +1,4 @@
-// nili only: sort and sort_by agree with a plain insertion sort for many sizes, and keep equal items in order
+// sort and sort_by agree with a plain insertion sort for many sizes, and keep equal items in order
 import std.vec;
 
 struct Item { key: int, at: int }

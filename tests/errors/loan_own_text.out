@@ -1,5 +1,5 @@
-tests/errors/loan_own_text.nili:15:15: error: cannot borrow 'u' as mutable while it is also borrowed
- 15 |     u.rename(u.name);
+tests/errors/loan_own_text.nili:14:15: error: cannot borrow 'u' as mutable while it is also borrowed
+ 14 |     u.rename(u.name);
     |               ^
     = help: one call can change 'u' or look at it, not both, copy what it reads into a variable first
 exit 1

@@ -1,4 +1,4 @@
-// nili only: a for over a type goes through its Iter impl
+// a for over a type goes through its Iter impl
 struct Count {
     at: int,
     end: int,

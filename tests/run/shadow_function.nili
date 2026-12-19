@@ -1,4 +1,4 @@
-// nili only: a plain `name = value` inside a function makes a variable even when a function has that name
+// a plain `name = value` inside a function makes a variable even when a function has that name
 func size() -> int {
     return 3;
 }

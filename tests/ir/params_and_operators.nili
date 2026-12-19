@@ -1,0 +1,5 @@
+func f(a: int, b: float) -> bool {
+    u: uint = 7 % 2;
+    c = -b * 2.5;
+    return a >= 3;
+}

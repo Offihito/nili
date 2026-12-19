@@ -1,4 +1,4 @@
-// checks the program and works out the type of every expression, like src/sema/sema.c and with the same messages
+// checks the program and works out the type of every expression
 import lexer.token;
 import parser.ast;
 import sema.type;

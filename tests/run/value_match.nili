@@ -1,4 +1,4 @@
-// nili only: match on numbers, chars, text and bool, ranges, and | in one arm
+// match on numbers, chars, text and bool, ranges, and | in one arm
 enum Dir { North, South, East, West, }
 func kind(c: char) -> str {
     match c {

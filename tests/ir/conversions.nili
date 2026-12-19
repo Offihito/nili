@@ -1,0 +1,1 @@
+func f(n: int) -> float { same = int(n); return float(same); }

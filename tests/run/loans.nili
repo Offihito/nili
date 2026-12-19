@@ -1,4 +1,4 @@
-// nili only: what is fine next to the loan rules, other fields, plain copies and changes that come first
+// what is fine next to the loan rules, other fields, plain copies and changes that come first
 struct State {
     names: Vec[String],
     ids: Vec[int],

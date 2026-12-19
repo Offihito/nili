@@ -1,4 +1,3 @@
-// nili only
 func main() {
     mut o = Some(String.from("a"));
     match &o {

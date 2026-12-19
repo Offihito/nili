@@ -1,5 +1,5 @@
-tests/errors/loan_match_move.nili:8:17: error: cannot move 'o', the match around it lends a part of it
- 8 |             eat(o);
+tests/errors/loan_match_move.nili:7:17: error: cannot move 'o', the match around it lends a part of it
+ 7 |             eat(o);
    |                 ^
    = help: move it after the match
 exit 1

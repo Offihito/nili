@@ -1,4 +1,4 @@
-// nili only: starts_with, ends_with, trim, split and words
+// starts_with, ends_with, trim, split and words
 func main() {
     line = "  mem   alloc 4096\t";
     print(line.trim(), len(line.trim()));

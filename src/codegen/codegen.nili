@@ -1,5 +1,4 @@
-// turns the ir into llvm through its c api, call for call like src/codegen/codegen.c, so -l prints the same module.
-// llvm names a second "ok" block ok1 and a second "str" global str.1, so the calls keep the c order exactly
+// turns the ir into llvm through its c api
 import sema.type;
 import ir.ir;
 import ir.lower;
@@ -3083,7 +3082,7 @@ impl Codegen {
         }
     }
 
-    // llvm's own error from on_diagnostic replaces whatever was said before, like fail in codegen.c
+    // llvm's own error from on_diagnostic replaces whatever was said before
     func take_llvm_error(mut self) {
         self.error = llvm_message.clone();
     }

@@ -1,4 +1,4 @@
-// nili only: if owns_memory(T) only checks the side that is taken for T
+// if owns_memory(T) only checks the side that is taken for T
 func first_copy[T](v: &Vec[T]) -> int {
     if owns_memory(T) {
         return -1;

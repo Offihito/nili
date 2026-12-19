@@ -1,4 +1,4 @@
-// reads tokens into a Tree, the same way src/parser/parser.c does, with the same messages
+// reads tokens into a Tree
 import lexer.lexer;
 import lexer.token;
 import parser.ast;

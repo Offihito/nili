@@ -1,4 +1,3 @@
-// nili only
 struct User {
     name: String,
 }

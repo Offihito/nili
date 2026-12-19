@@ -1,4 +1,4 @@
-// nili only: ptr_to needs a place
+// ptr_to needs a place
 func main() {
     p = ptr_to(1 + 2);
 }

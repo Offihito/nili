@@ -1,4 +1,4 @@
-// nili only: ptr_to(place) is the address of a variable, a field or an item
+// ptr_to(place) is the address of a variable, a field or an item
 struct Point {
     x: int,
     y: int,

@@ -1,0 +1,1 @@
+func f() { mut u: uint = 10; u -= 3; }

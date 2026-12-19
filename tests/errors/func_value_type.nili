@@ -1,4 +1,4 @@
-// nili only: a function value only takes the function type it names
+// a function value only takes the function type it names
 func inc(x: int) -> int {
     return x + 1;
 }

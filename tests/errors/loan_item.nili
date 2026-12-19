@@ -1,4 +1,4 @@
-// nili only: the address of an item is worked out before the arguments
+// the address of an item is worked out before the arguments
 func grow(v: &mut Vec[Vec[int]]) -> int {
     v.push(Vec.new());
     return 1;

@@ -1,4 +1,4 @@
-// nili only: std.vec sort, contains and max_at by the traits, and closures given to its helpers
+// std.vec sort, contains and max_at by the traits, and closures given to its helpers
 import std.vec;
 
 struct Job { name: String, cost: int }

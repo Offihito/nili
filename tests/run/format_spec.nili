@@ -1,4 +1,4 @@
-// nili only: {value:spec} in f strings, width, alignment, zero padding, precision and bases
+// {value:spec} in f strings, width, alignment, zero padding, precision and bases
 func main() {
     pi = 3.14159265;
     print(f"[{pi:.2}] [{pi:8.3}] [{pi:<8.1}|] [{-2.5:07.2}]");

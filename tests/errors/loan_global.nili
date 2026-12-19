@@ -1,4 +1,4 @@
-// nili only: the function a part of a global is lent to may not change that global, however far down
+// the function a part of a global is lent to may not change that global, however far down
 mut NAMES = Vec.from([String.from("a")]);
 
 func add() {

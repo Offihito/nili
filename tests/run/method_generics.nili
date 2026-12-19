@@ -1,4 +1,4 @@
-// nili only: methods with type parameters of their own
+// methods with type parameters of their own
 struct Box[T] { v: T }
 impl Box[T] {
     func map[U](&self, f: &func(&T) -> U) -> Box[U] {

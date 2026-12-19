@@ -1,4 +1,4 @@
-// nili only: f"..." puts values into text, {{ and }} are the braces themselves
+// f"..." puts values into text, {{ and }} are the braces themselves
 struct Point {
     x: int,
     y: int,

@@ -1,0 +1,1 @@
+func f(v: Vec[String]) -> int { mut n = 0; for s in v { n += len(s); } return n; }

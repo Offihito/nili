@@ -1,4 +1,4 @@
-// nili only: next gives back an Option
+// next gives back an Option
 struct C { at: int }
 impl Iter for C {
     func next(mut self) -> int { return 1; }

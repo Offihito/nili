@@ -1,0 +1,1 @@
+struct P { x: int, y: int } func f(a: int) -> int { mut p = P { y: a, x: 2 }; p.y += 1; return p.x; }

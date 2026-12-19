@@ -1,4 +1,4 @@
-// nili only: functions are values of a func(...) -> T type and can be called through one
+// functions are values of a func(...) -> T type and can be called through one
 func double(x: int) -> int {
     return x * 2;
 }

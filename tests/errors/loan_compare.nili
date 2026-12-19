@@ -1,4 +1,3 @@
-// nili only
 func name(v: &mut Vec[String]) -> String {
     v.clear();
     return String.from("a");

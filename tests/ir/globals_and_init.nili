@@ -1,0 +1,4 @@
+name = "Tuna";
+mut age = 18;
+age = age + 1;
+func main() { print(name); }

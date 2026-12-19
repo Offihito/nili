@@ -1,4 +1,3 @@
-// nili only
 mut NAMES = Vec.from([String.from("a")]);
 
 func add() {

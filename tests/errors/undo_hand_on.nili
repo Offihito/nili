@@ -1,4 +1,3 @@
-// nili only
 func go(change: &func()) -> Option[int] {
     change();
     return None;

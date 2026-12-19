@@ -1,4 +1,4 @@
-// nili only: changing one needs ikwid too
+// changing one needs ikwid too
 extern mut ticks: u64 = 0;
 
 func main() {

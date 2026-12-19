@@ -1,4 +1,4 @@
-// nili only: == and != on structs and arrays compare field by field and item by item, text by its bytes
+// == and != on structs and arrays compare field by field and item by item, text by its bytes
 enum Color {
     Red,
     Green,

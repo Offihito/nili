@@ -280,7 +280,7 @@ pub func new_tree() -> Tree {
     };
 }
 
-// writes the tree the way -p shows it, the same text src/parser/ast.c prints
+// writes the tree the way -p shows it
 pub struct Printer {
     out: String,
 }

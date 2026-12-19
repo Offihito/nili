@@ -1,4 +1,4 @@
-// nili only: a String read for one argument is still looked at while the next one runs
+// a String read for one argument is still looked at while the next one runs
 func clear(v: &mut Vec[String]) -> int {
     v.clear();
     return 0;

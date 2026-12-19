@@ -1,5 +1,5 @@
-tests/errors/undo_never.nili:4:5: error: nothing in this undo can fail
- 4 |     undo {
+tests/errors/undo_never.nili:3:5: error: nothing in this undo can fail
+ 3 |     undo {
    |     ^
    = help: it puts things back when a ? or a returned Err or None leaves the block
 exit 1

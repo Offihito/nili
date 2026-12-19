@@ -1,2 +1,2 @@
-// nili only: functions are values now
+// functions are values now
 func f() { } x = f;

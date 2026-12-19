@@ -1,2 +1,2 @@
-// nili only: structs compare with == now
+// structs compare with == now
 struct P { x: int } a = P { x: 1 }; b = a == a;

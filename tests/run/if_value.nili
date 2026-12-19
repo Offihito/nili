@@ -1,4 +1,4 @@
-// nili only: if c { a } else { b } where a value goes
+// if c { a } else { b } where a value goes
 func sign(x: int) -> int {
     return if x > 0 { 1 } else if x < 0 { -1 } else { 0 };
 }

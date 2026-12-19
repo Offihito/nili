@@ -1,0 +1,3 @@
+ikwid func print(msg: str) { }
+func twice(n: int) -> int { return n * 2; }
+func main() { print("hi\n"); y = twice(twice(1)); }

@@ -1,4 +1,4 @@
-// nili only: std.math, std.os and std.random
+// std.math, std.os and std.random
 import std.math;
 import std.os;
 import std.random;

@@ -1,0 +1,2014 @@
+== tests/check/error_001.nili
+tests/check/error_001.nili:1:29: error: undefined name 'cuont'
+ 1 | func f() { count = 1; print(cuont); }
+   |                             ^
+   = help: did you mean 'count'?
+exit 1
+== tests/check/error_002.nili
+tests/check/error_002.nili:1:18: error: undefined name 'zzzz'
+ 1 | func f() { print(zzzz); }
+   |                  ^
+exit 1
+== tests/check/error_003.nili
+tests/check/error_003.nili:1:19: error: cannot assign to immutable 'x'
+ 1 | func f() { x = 1; x = 2; }
+   |                   ^
+   = help: declare it as `mut x = ...` to change it
+exit 1
+== tests/check/error_004.nili
+tests/check/error_004.nili:1:18: error: cannot assign to immutable 'a'
+ 1 | func f(a: int) { a = 1; }
+   |                  ^
+   = help: it cannot change, copy it into a mut variable first
+exit 1
+== tests/check/error_005.nili
+tests/check/error_005.nili:1:47: error: cannot assign to immutable 'self'
+ 1 | struct P { x: int } impl P { func set(self) { self.x = 1; } }
+   |                                               ^
+   = help: the method has to take mut self to change it
+exit 1
+== tests/check/error_006.nili
+tests/check/error_006.nili:1:55: error: no field 'nmae' in P
+ 1 | struct P { name: int } func f(p: P) -> int { return p.nmae; }
+   |                                                       ^
+   = help: did you mean 'name'?
+exit 1
+== tests/check/error_007.nili
+tests/check/error_007.nili:1:41: error: use of moved value 's'
+ 1 | func f() { s = String.new(); t = s; u = s; }
+   |                                         ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_008.nili
+tests/check/error_008.nili:1:6: error: missing return in function 'f'
+ 1 | func f() -> int { }
+   |      ^
+   = help: every path has to end in a return, a loop never counts as one
+exit 1
+== tests/check/error_009.nili
+tests/check/error_009.nili:1:32: error: match is missing variant 'B'
+ 1 | enum E { A, B } func f(e: E) { match e { E.A => { } } }
+   |                                ^
+   = help: add an arm for B, or a _ arm for the rest
+exit 1
+== tests/check/error_010.nili
+tests/check/error_010.nili:1:22: error: from_c needs ikwid { } or an ikwid func
+ 1 | func f(p: *u8) { s = from_c(p); }
+   |                      ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_011.nili
+tests/check/error_011.nili:1:48: error: 's' is moved inside a loop
+ 1 | func f() { s = String.from("a"); for i in 0..2 { t = s; } }
+   |                                                ^
+   = help: the next round would find it gone, move it after the loop or give it a new value in the loop
+exit 1
+== tests/check/error_018.nili
+tests/check/error_018.nili:1:7: error: undefined name 'y'
+ 1 | print(y);
+   |       ^
+exit 1
+== tests/check/error_019.nili
+tests/check/error_019.nili:1:5: error: undefined name 'x'
+ 1 | x = x;
+   |     ^
+exit 1
+== tests/check/error_020.nili
+tests/check/error_020.nili:1:19: error: undefined name 'z'
+ 1 | func f() { return z; }
+   |                   ^
+exit 1
+== tests/check/error_021.nili
+tests/check/error_021.nili:1:29: error: undefined name 'a'
+ 1 | func f() { { a = 1; } print(a); }
+   |                             ^
+exit 1
+== tests/check/error_022.nili
+tests/check/error_022.nili:1:8: error: cannot assign to immutable 'x'
+ 1 | x = 1; x = 2;
+   |        ^
+   = help: declare it as `mut x = ...` to change it
+exit 1
+== tests/check/error_023.nili
+tests/check/error_023.nili:2:1: error: 'f' is already declared
+ 2 | f = 1; func f() { }
+   | ^
+exit 1
+== tests/check/error_024.nili
+tests/check/error_024.nili:1:16: error: 'x' is already declared
+ 1 | mut x = 1; mut x = 2;
+   |                ^
+exit 1
+== tests/check/error_025.nili
+tests/check/error_025.nili:1:19: error: 'f' is already declared
+ 1 | func f() { } func f() { }
+   |                   ^
+exit 1
+== tests/check/error_026.nili
+tests/check/error_026.nili:1:16: error: 'a' is already declared
+ 1 | func f(a: int, a: int) { }
+   |                ^
+exit 1
+== tests/check/error_027.nili
+tests/check/error_027.nili:1:17: error: functions can only be declared at top level
+ 1 | func f() { func g() { } }
+   |                 ^
+exit 1
+== tests/check/error_029.nili
+tests/check/error_029.nili:1:18: error: expected an integer, found float
+ 1 | x = wrapping_add(1.5, 2.0);
+   |                  ^
+exit 1
+== tests/check/error_030.nili
+tests/check/error_030.nili:1:17: error: expected 2 arguments, got 1
+ 1 | x = wrapping_add(1);
+   |                 ^
+exit 1
+== tests/check/error_031.nili
+tests/check/error_031.nili:1:32: error: integer literal out of range for u8
+ 1 | a: u8 = 1; x = wrapping_add(a, 300);
+   |                                ^
+exit 1
+== tests/check/error_034.nili
+tests/check/error_034.nili:1:13: error: unknown type 'Nope'
+ 1 | n = size_of(Nope);
+   |             ^
+exit 1
+== tests/check/error_035.nili
+tests/check/error_035.nili:1:10: error: expected int, found uint
+ 1 | n: int = size_of(int);
+   |          ^
+exit 1
+== tests/check/error_038.nili
+tests/check/error_038.nili:1:8: error: a packed struct cannot be generic
+ 1 | struct A[T] packed { x: T }
+   |        ^
+exit 1
+== tests/check/error_039.nili
+tests/check/error_039.nili:1:19: error: a packed struct holds numbers, bool, char, pointers, arrays of them and packed structs, not String
+ 1 | struct A packed { s: String }
+   |                   ^
+exit 1
+== tests/check/error_040.nili
+tests/check/error_040.nili:1:38: error: a packed struct holds numbers, bool, char, pointers, arrays of them and packed structs, not P
+ 1 | struct P { x: u8 } struct A packed { p: P }
+   |                                      ^
+exit 1
+== tests/check/error_041.nili
+tests/check/error_041.nili:1:74: error: cannot borrow inside packed struct A, its fields may sit on any byte
+ 1 | struct A packed { x: u8, y: u64 } func f() { a = A { x: 1, y: 2 }; r = &a.y; }
+   |                                                                          ^
+   = help: copy the value out into a variable first
+exit 1
+== tests/check/error_042.nili
+tests/check/error_042.nili:1:69: error: cannot slice inside packed struct A, its fields may sit on any byte
+ 1 | struct A packed { t: [u8; 4] } func f() { a = A { t: [0; 4] }; s = a.t[0..2]; }
+   |                                                                     ^
+   = help: copy the value out into a variable first
+exit 1
+== tests/check/error_043.nili
+tests/check/error_043.nili:1:74: error: cannot loop over an array inside packed struct A, its fields may sit on any byte
+ 1 | struct A packed { t: [u8; 4] } func f() { a = A { t: [0; 4] }; for x in a.t { } }
+   |                                                                          ^
+   = help: copy the value out into a variable first
+exit 1
+== tests/check/error_044.nili
+tests/check/error_044.nili:1:57: error: fields of packed struct A cannot be reached through a pointer
+ 1 | struct A packed { x: u8, y: u64 } func f(p: *A) { q = p.y; }
+   |                                                         ^
+   = help: read or write the whole struct, its fields may sit on any byte
+exit 1
+== tests/check/error_046.nili
+tests/check/error_046.nili:1:13: error: align needs a power of two up to 1073741824
+ 1 | t: u8 align(3) = 0;
+   |             ^
+exit 1
+== tests/check/error_047.nili
+tests/check/error_047.nili:1:13: error: align needs a power of two up to 1073741824
+ 1 | t: u8 align(0) = 0;
+   |             ^
+exit 1
+== tests/check/error_048.nili
+tests/check/error_048.nili:1:13: error: align needs a power of two up to 1073741824
+ 1 | t: u8 align(2147483648) = 0;
+   |             ^
+exit 1
+== tests/check/error_052.nili
+tests/check/error_052.nili:1:15: error: asm needs ikwid { } or an ikwid func
+ 1 | func f() { asm("hlt", ""); }
+   |               ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_053.nili
+tests/check/error_053.nili:1:21: error: asm takes a template and constraints, like `asm("hlt", "")`
+ 1 | ikwid func f() { asm("hlt"); }
+   |                     ^
+   = help: a template alone is assembly for the whole program, written at the top of a file in ikwid { }
+exit 1
+== tests/check/error_054.nili
+tests/check/error_054.nili:1:28: error: the asm template has to be a string literal
+ 1 | ikwid func f(s: str) { asm(s, ""); }
+   |                            ^
+exit 1
+== tests/check/error_055.nili
+tests/check/error_055.nili:1:29: error: the asm constraints has to be a string literal
+ 1 | ikwid func f() { asm("hlt", 1); }
+   |                             ^
+exit 1
+== tests/check/error_056.nili
+tests/check/error_056.nili:1:21: error: asm with an "=" constraint needs a result
+ 1 | ikwid func f() { asm("", "=r"); }
+   |                     ^
+   = help: give it a type, like `value: u64 = asm(...);`
+exit 1
+== tests/check/error_057.nili
+tests/check/error_057.nili:1:30: error: asm with a result needs one "=" constraint
+ 1 | ikwid func f() { x: u64 = asm("", "r", 1); }
+   |                              ^
+exit 1
+== tests/check/error_058.nili
+tests/check/error_058.nili:1:21: error: asm constraints take 2 values, got 1
+ 1 | ikwid func f() { asm("", "r,r", 1); }
+   |                     ^
+exit 1
+== tests/check/error_059.nili
+tests/check/error_059.nili:1:27: error: asm constraints with '+' or '*' are not supported
+ 1 | ikwid func f(a: u64) { asm("", "+r", a); }
+   |                           ^
+   = help: take the result with "=r" and pass the value in with a tied input like "0"
+exit 1
+== tests/check/error_060.nili
+tests/check/error_060.nili:1:40: error: asm takes numbers, bool, char and pointers, not String
+ 1 | ikwid func f(s: String) { asm("", "r", s); }
+   |                                        ^
+exit 1
+== tests/check/error_064.nili
+tests/check/error_064.nili:1:34: error: reading through a pointer needs ikwid { } or an ikwid func
+ 1 | func f(p: *u32) -> u32 { return p.read(); }
+   |                                  ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_065.nili
+tests/check/error_065.nili:1:20: error: writing through a pointer needs ikwid { } or an ikwid func
+ 1 | func f(p: *u32) { p.write(1); }
+   |                    ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_066.nili
+tests/check/error_066.nili:1:47: error: cannot read String through a pointer, it owns memory
+ 1 | ikwid func f(p: *String) -> String { return p.read(); }
+   |                                               ^
+exit 1
+== tests/check/error_067.nili
+tests/check/error_067.nili:1:20: error: no method 'poke' in *u8
+ 1 | func f(p: *u8) { p.poke(); }
+   |                    ^
+exit 1
+== tests/check/error_068.nili
+tests/check/error_068.nili:1:31: error: expected 1 arguments, got 2
+ 1 | ikwid func f(p: *u8) { p.write(1, 2); }
+   |                               ^
+exit 1
+== tests/check/error_069.nili
+tests/check/error_069.nili:1:32: error: integer literal out of range for u8
+ 1 | ikwid func f(p: *u8) { p.write(300); }
+   |                                ^
+exit 1
+== tests/check/error_070.nili
+tests/check/error_070.nili:1:31: error: expected int, found float
+ 1 | func f(p: *u8) { q = p.offset(1.5); }
+   |                               ^
+exit 1
+== tests/check/error_071.nili
+tests/check/error_071.nili:1:13: error: ptr_from has to know which pointer to make
+ 1 | p = ptr_from(0xb8000);
+   |             ^
+   = help: give the result a pointer type, like `p: *u8 = ptr_from(address);`
+exit 1
+== tests/check/error_072.nili
+tests/check/error_072.nili:1:19: error: cannot negate uint
+ 1 | p: *u8 = ptr_from(-1);
+   |                   ^
+exit 1
+== tests/check/error_073.nili
+tests/check/error_073.nili:1:25: error: cannot convert *u8 to u32
+ 1 | func f(p: *u8) { n = u32(p); }
+   |                         ^
+exit 1
+== tests/check/error_074.nili
+tests/check/error_074.nili:1:46: error: generic function 'id' has no address
+ 1 | func id[T](x: T) -> T { return x; } a = uint(id);
+   |                                              ^
+exit 1
+== tests/check/error_075.nili
+tests/check/error_075.nili:1:10: error: function 'print' is not a value
+ 1 | a = uint(print);
+   |          ^
+exit 1
+== tests/check/error_078.nili
+tests/check/error_078.nili:1:50: error: a field behind a pointer only changes through write
+ 1 | struct P { x: u32 } func f(p: *P) { mut q = p; q.x = 1; }
+   |                                                  ^
+   = help: write it like `p.x.write(value);`
+exit 1
+== tests/check/error_079.nili
+tests/check/error_079.nili:1:54: error: no field 'y' in P
+ 1 | struct P { x: u32 } func f(p: *P) -> *u32 { return p.y; }
+   |                                                      ^
+exit 1
+== tests/check/error_080.nili
+tests/check/error_080.nili:1:25: error: *u32 has no fields
+ 1 | func f(p: *u32) { q = p.x; }
+   |                         ^
+exit 1
+== tests/check/error_082.nili
+tests/check/error_082.nili:1:15: error: c cannot pass a str to nili, take *u8 instead
+ 1 | extern func k(s: str) { }
+   |               ^
+exit 1
+== tests/check/error_083.nili
+tests/check/error_083.nili:1:13: error: cannot get String back from c, use numbers, bool, char or pointers
+ 1 | extern func k() -> String { return String.new(); }
+   |             ^
+exit 1
+== tests/check/error_084.nili
+tests/check/error_084.nili:1:13: error: missing return in function 'k'
+ 1 | extern func k() -> int { }
+   |             ^
+   = help: every path has to end in a return, a loop never counts as one
+exit 1
+== tests/check/error_085.nili
+tests/check/error_085.nili:1:27: error: integer literal out of range for u8
+ 1 | extern func k() { x: u8 = 300; }
+   |                           ^
+exit 1
+== tests/check/error_087.nili
+tests/check/error_087.nili:1:33: error: as_ptr needs ikwid { } or an ikwid func
+ 1 | func f(s: str) -> *u8 { return s.as_ptr(); }
+   |                                 ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_088.nili
+tests/check/error_088.nili:1:6: error: 'print' is a builtin, use ikwid func to override
+ 1 | func print() { }
+   |      ^
+exit 1
+== tests/check/error_090.nili
+tests/check/error_090.nili:1:49: error: calling extern 'abs2' needs ikwid { } or an ikwid func
+ 1 | extern func abs2(x: i32) -> i32; func f() { x = abs2(1); }
+   |                                                 ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_093.nili
+tests/check/error_093.nili:1:78: error: from_c needs ikwid { } or an ikwid func
+ 1 | extern func getenv(n: str) -> *u8; func f() { ikwid { p = getenv("A"); } s = from_c(getenv("B")); }
+   |                                                                              ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_094.nili
+tests/check/error_094.nili:1:42: error: as_ptr needs ikwid { } or an ikwid func
+ 1 | func f() { v: Vec[int] = Vec.new(); p = v.as_ptr(); }
+   |                                          ^
+   = help: nili cannot check this, wrap it in ikwid { } once you know it is safe
+exit 1
+== tests/check/error_108.nili
+tests/check/error_108.nili:1:10: error: expected int, found str
+ 1 | x: int = "a";
+   |          ^
+exit 1
+== tests/check/error_109.nili
+tests/check/error_109.nili:1:16: error: expected int, found bool
+ 1 | mut x = 1; x = true;
+   |                ^
+exit 1
+== tests/check/error_110.nili
+tests/check/error_110.nili:1:12: error: expected float, found int
+ 1 | x: float = 1;
+   |            ^
+exit 1
+== tests/check/error_111.nili
+tests/check/error_111.nili:1:7: error: mismatched types int and float
+ 1 | x = 1 + 2.0;
+   |       ^
+exit 1
+== tests/check/error_112.nili
+tests/check/error_112.nili:1:27: error: mismatched types int and uint
+ 1 | a = 1; b: uint = 2; c = a + b;
+   |                           ^
+exit 1
+== tests/check/error_113.nili
+tests/check/error_113.nili:1:9: error: operator not supported for str
+ 1 | x = "a" + "b";
+   |         ^
+exit 1
+== tests/check/error_114.nili
+tests/check/error_114.nili:1:10: error: operator not supported for bool
+ 1 | x = true < false;
+   |          ^
+exit 1
+== tests/check/error_115.nili
+tests/check/error_115.nili:1:18: error: cannot negate uint
+ 1 | u: uint = 1; x = -u;
+   |                  ^
+exit 1
+== tests/check/error_116.nili
+tests/check/error_116.nili:1:5: error: cannot negate bool
+ 1 | x = -true;
+   |     ^
+exit 1
+== tests/check/error_117.nili
+tests/check/error_117.nili:1:10: error: integer literal out of range for int
+ 1 | x: int = 9223372036854775808;
+   |          ^
+exit 1
+== tests/check/error_118.nili
+tests/check/error_118.nili:1:11: error: integer literal out of range for uint
+ 1 | x: uint = 18446744073709551616;
+   |           ^
+exit 1
+== tests/check/error_119.nili
+tests/check/error_119.nili:1:4: error: unknown type 'Foo'
+ 1 | x: Foo = 1;
+   |    ^
+exit 1
+== tests/check/error_120.nili
+tests/check/error_120.nili:1:11: error: unknown type 'Foo'
+ 1 | func f(a: Foo) { }
+   |           ^
+exit 1
+== tests/check/error_121.nili
+tests/check/error_121.nili:1:13: error: unknown type 'Foo'
+ 1 | func f() -> Foo { }
+   |             ^
+exit 1
+== tests/check/error_122.nili
+exit 0
+== tests/check/error_123.nili
+tests/check/error_123.nili:1:8: error: only functions can be called
+ 1 | x = 1; x();
+   |        ^
+exit 1
+== tests/check/error_124.nili
+tests/check/error_124.nili:1:27: error: expected str, found int
+ 1 | func f(a: int) { b: str = a; }
+   |                           ^
+exit 1
+== tests/check/error_125.nili
+tests/check/error_125.nili:1:10: error: cannot assign void value
+ 1 | x = print("hi");
+   |          ^
+exit 1
+== tests/check/error_126.nili
+tests/check/error_126.nili:1:22: error: operator not supported for void
+ 1 | func f() { } x = f() == f();
+   |                      ^
+exit 1
+== tests/check/error_127.nili
+tests/check/error_127.nili:1:21: error: cannot pass void value
+ 1 | func f() { } print(f());
+   |                     ^
+exit 1
+== tests/check/error_128.nili
+tests/check/error_128.nili:1:58: error: expected 2 arguments, got 1
+ 1 | func add(a: int, b: int) -> int { return a + b; } x = add(1);
+   |                                                          ^
+exit 1
+== tests/check/error_129.nili
+tests/check/error_129.nili:1:62: error: expected int, found str
+ 1 | func add(a: int, b: int) -> int { return a + b; } x = add(1, "a");
+   |                                                              ^
+exit 1
+== tests/check/error_130.nili
+tests/check/error_130.nili:1:63: error: expected str, found int
+ 1 | func add(a: int, b: int) -> int { return a + b; } s: str = add(1, 2);
+   |                                                               ^
+exit 1
+== tests/check/error_131.nili
+tests/check/error_131.nili:1:1: error: return outside function
+ 1 | return 1;
+   | ^
+exit 1
+== tests/check/error_132.nili
+tests/check/error_132.nili:1:19: error: cannot return value from void function
+ 1 | func f() { return 1; }
+   |                   ^
+exit 1
+== tests/check/error_133.nili
+tests/check/error_133.nili:1:19: error: expected return value
+ 1 | func f() -> int { return; }
+   |                   ^
+exit 1
+== tests/check/error_134.nili
+tests/check/error_134.nili:1:26: error: expected int, found str
+ 1 | func f() -> int { return "a"; }
+   |                          ^
+exit 1
+== tests/check/error_135.nili
+tests/check/error_135.nili:1:4: error: expected bool, found int
+ 1 | if 1 { }
+   |    ^
+exit 1
+== tests/check/error_136.nili
+tests/check/error_136.nili:1:18: error: expected bool, found void
+ 1 | func f() { } if f() { }
+   |                  ^
+exit 1
+== tests/check/error_137.nili
+tests/check/error_137.nili:1:26: error: undefined name 'a'
+ 1 | if true { a = 1; } print(a);
+   |                          ^
+exit 1
+== tests/check/error_138.nili
+tests/check/error_138.nili:1:6: error: missing return in function 'f'
+ 1 | func f(a: int) -> int { if a > 0 { return 1; } }
+   |      ^
+   = help: every path has to end in a return, a loop never counts as one
+exit 1
+== tests/check/error_139.nili
+tests/check/error_139.nili:1:6: error: missing return in function 'f'
+ 1 | func f(a: int) -> int { if a > 0 { return 1; } else { x = 2; } }
+   |      ^
+   = help: every path has to end in a return, a loop never counts as one
+exit 1
+== tests/check/error_143.nili
+tests/check/error_143.nili:1:18: error: expected bool, found int
+ 1 | func f() { while 1 { } }
+   |                  ^
+exit 1
+== tests/check/error_144.nili
+tests/check/error_144.nili:1:12: error: break outside loop
+ 1 | func f() { break; }
+   |            ^
+exit 1
+== tests/check/error_145.nili
+tests/check/error_145.nili:1:22: error: continue outside loop
+ 1 | func f() { if true { continue; } }
+   |                      ^
+exit 1
+== tests/check/error_146.nili
+tests/check/error_146.nili:1:6: error: missing return in function 'f'
+ 1 | func f() -> int { while true { return 1; } }
+   |      ^
+   = help: every path has to end in a return, a loop never counts as one
+exit 1
+== tests/check/error_147.nili
+tests/check/error_147.nili:1:40: error: undefined name 'x'
+ 1 | func f() { while true { x = 1; } print(x); }
+   |                                        ^
+exit 1
+== tests/check/error_150.nili
+tests/check/error_150.nili:1:5: error: expected bool, found int
+ 1 | x = 1 && true;
+   |     ^
+exit 1
+== tests/check/error_151.nili
+tests/check/error_151.nili:1:13: error: expected bool, found str
+ 1 | x = true || "a";
+   |             ^
+exit 1
+== tests/check/error_152.nili
+tests/check/error_152.nili:1:6: error: ! needs a bool or an integer, found float
+ 1 | x = !1.5;
+   |      ^
+exit 1
+== tests/check/error_156.nili
+tests/check/error_156.nili:1:9: error: operator not supported for float
+ 1 | x = 1.5 & 2.0;
+   |         ^
+exit 1
+== tests/check/error_157.nili
+tests/check/error_157.nili:1:10: error: operator not supported for bool
+ 1 | x = true | false;
+   |          ^
+exit 1
+== tests/check/error_158.nili
+tests/check/error_158.nili:1:30: error: mismatched types u8 and u32
+ 1 | a: u8 = 1; b: u32 = 2; c = a << b;
+   |                              ^
+exit 1
+== tests/check/error_159.nili
+tests/check/error_159.nili:1:14: error: operator not supported for float
+ 1 | mut f = 1.5; f |= 1.0;
+   |              ^
+exit 1
+== tests/check/error_160.nili
+tests/check/error_160.nili:1:8: error: mismatched types int and bool
+ 1 | ok = 1 & true;
+   |        ^
+exit 1
+== tests/check/error_164.nili
+tests/check/error_164.nili:1:8: error: cannot assign to immutable 'x'
+ 1 | x = 1; x += 1;
+   |        ^
+   = help: declare it as `mut x = ...` to change it
+exit 1
+== tests/check/error_165.nili
+tests/check/error_165.nili:1:1: error: undefined name 'y'
+ 1 | y += 1;
+   | ^
+exit 1
+== tests/check/error_166.nili
+tests/check/error_166.nili:1:14: error: operator not supported for str
+ 1 | mut s = "a"; s += "b";
+   |              ^
+exit 1
+== tests/check/error_167.nili
+tests/check/error_167.nili:1:15: error: operator not supported for bool
+ 1 | mut b = true; b += true;
+   |               ^
+exit 1
+== tests/check/error_168.nili
+tests/check/error_168.nili:1:17: error: expected int, found float
+ 1 | mut x = 1; x += 1.5;
+   |                 ^
+exit 1
+== tests/check/error_169.nili
+tests/check/error_169.nili:1:14: error: cannot assign to function 'f'
+ 1 | func f() { } f += 1;
+   |              ^
+exit 1
+== tests/check/error_170.nili
+tests/check/error_170.nili:1:15: error: invalid assignment target
+ 1 | mut x = 1; (x + 1) += 1;
+   |               ^
+exit 1
+== tests/check/error_173.nili
+tests/check/error_173.nili:1:11: error: expected char, found str
+ 1 | x: char = "a";
+   |           ^
+exit 1
+== tests/check/error_174.nili
+tests/check/error_174.nili:1:10: error: expected int, found char
+ 1 | x: int = 'a';
+   |          ^
+exit 1
+== tests/check/error_175.nili
+tests/check/error_175.nili:1:9: error: operator not supported for char
+ 1 | x = 'a' + 'b';
+   |         ^
+exit 1
+== tests/check/error_176.nili
+tests/check/error_176.nili:1:14: error: operator not supported for char
+ 1 | mut c = 'a'; c += 'b';
+   |              ^
+exit 1
+== tests/check/error_177.nili
+tests/check/error_177.nili:1:9: error: mismatched types char and int
+ 1 | x = 'a' == 97;
+   |         ^
+exit 1
+== tests/check/error_182.nili
+tests/check/error_182.nili:1:5: error: cannot convert str to int
+ 1 | x = int("5");
+   |     ^
+exit 1
+== tests/check/error_184.nili
+tests/check/error_184.nili:1:5: error: cannot convert float to char
+ 1 | x = char(1.5);
+   |     ^
+exit 1
+== tests/check/error_185.nili
+tests/check/error_185.nili:1:5: error: cannot convert bool to char
+ 1 | x = char(true);
+   |     ^
+exit 1
+== tests/check/error_186.nili
+tests/check/error_186.nili:1:5: error: cannot convert int to bool
+ 1 | x = bool(1);
+   |     ^
+exit 1
+== tests/check/error_187.nili
+tests/check/error_187.nili:1:5: error: cannot convert int to str
+ 1 | x = str(1);
+   |     ^
+exit 1
+== tests/check/error_188.nili
+tests/check/error_188.nili:1:10: error: expected int, found float
+ 1 | x: int = float(1);
+   |          ^
+exit 1
+== tests/check/error_192.nili
+tests/check/error_192.nili:1:5: error: integer literal out of range for int
+ 1 | x = 9223372036854775808;
+   |     ^
+exit 1
+== tests/check/error_193.nili
+tests/check/error_193.nili:1:6: error: integer literal out of range for int
+ 1 | x = -9223372036854775809;
+   |      ^
+exit 1
+== tests/check/error_194.nili
+tests/check/error_194.nili:1:5: error: integer literal out of range for int
+ 1 | x = 0xFFFF_FFFF_FFFF_FFFF;
+   |     ^
+exit 1
+== tests/check/error_195.nili
+tests/check/error_195.nili:1:11: error: integer literal out of range for uint
+ 1 | x: uint = 0x1_0000_0000_0000_0000;
+   |           ^
+exit 1
+== tests/check/error_196.nili
+tests/check/error_196.nili:1:11: error: cannot negate uint
+ 1 | x: uint = -1;
+   |           ^
+exit 1
+== tests/check/error_200.nili
+tests/check/error_200.nili:1:28: error: cannot assign to immutable 'i'
+ 1 | func f() { for i in 0..3 { i = 5; } }
+   |                            ^
+   = help: it cannot change, copy it into a mut variable first
+exit 1
+== tests/check/error_201.nili
+tests/check/error_201.nili:1:36: error: undefined name 'i'
+ 1 | func f() { for i in 0..3 { } print(i); }
+   |                                    ^
+exit 1
+== tests/check/error_202.nili
+tests/check/error_202.nili:1:21: error: for range needs int or uint, found float
+ 1 | func f() { for i in 0.0..1.0 { } }
+   |                     ^
+exit 1
+== tests/check/error_203.nili
+tests/check/error_203.nili:1:28: error: cannot negate uint
+ 1 | func f(u: uint) { for i in -1..u { } }
+   |                            ^
+exit 1
+== tests/check/error_204.nili
+tests/check/error_204.nili:1:39: error: expected int, found uint
+ 1 | func f(u: uint, n: int) { for i in n..u { } }
+   |                                       ^
+exit 1
+== tests/check/error_205.nili
+tests/check/error_205.nili:1:24: error: for range needs int or uint, found str
+ 1 | func f() { for i in 0.."a" { } }
+   |                        ^
+exit 1
+== tests/check/error_210.nili
+tests/check/error_210.nili:1:18: error: expected str, found int
+ 1 | func f() { panic(1); }
+   |                  ^
+exit 1
+== tests/check/error_211.nili
+tests/check/error_211.nili:1:17: error: expected 1 arguments, got 0
+ 1 | func f() { panic(); }
+   |                 ^
+exit 1
+== tests/check/error_212.nili
+tests/check/error_212.nili:1:21: error: cannot assign void value
+ 1 | func f() { x = panic("a"); }
+   |                     ^
+exit 1
+== tests/check/error_213.nili
+tests/check/error_213.nili:2:6: error: missing return in function 'f'
+ 2 | func f() -> int { panic("a"); }
+   |      ^
+   = help: every path has to end in a return, a loop never counts as one
+exit 1
+== tests/check/error_214.nili
+tests/check/error_214.nili:1:18: error: undefined name 'x'
+ 1 | func f() { print(x); x = 1; }
+   |                  ^
+exit 1
+== tests/check/error_215.nili
+tests/check/error_215.nili:1:37: error: undefined name 'x'
+ 1 | func f() { if true { x = 1; } print(x); }
+   |                                     ^
+exit 1
+== tests/check/error_216.nili
+tests/check/error_216.nili:1:20: error: undefined name 'x'
+ 1 | func f() { mut x = x + 1; }
+   |                    ^
+exit 1
+== tests/check/error_222.nili
+tests/check/error_222.nili:1:5: error: cannot infer the type of an empty array
+ 1 | x = [];
+   |     ^
+exit 1
+== tests/check/error_223.nili
+tests/check/error_223.nili:1:9: error: expected int, found bool
+ 1 | x = [1, true];
+   |         ^
+exit 1
+== tests/check/error_224.nili
+tests/check/error_224.nili:1:15: error: expected [int; 2], found [int; 3]
+ 1 | x: [int; 2] = [1, 2, 3];
+   |               ^
+exit 1
+== tests/check/error_225.nili
+tests/check/error_225.nili:1:16: error: expected int, found float
+ 1 | x: [int; 2] = [1.0, 2.0];
+   |                ^
+exit 1
+== tests/check/error_226.nili
+tests/check/error_226.nili:1:13: error: cannot index int
+ 1 | x = 5; y = x[0];
+   |             ^
+exit 1
+== tests/check/error_227.nili
+tests/check/error_227.nili:1:16: error: index must be int or uint, found bool
+ 1 | x = [1]; y = x[true];
+   |                ^
+exit 1
+== tests/check/error_228.nili
+tests/check/error_228.nili:1:10: error: cannot assign to immutable 'x'
+ 1 | x = [1]; x[0] = 2;
+   |          ^
+   = help: declare it as `mut x = ...` to change it
+exit 1
+== tests/check/error_229.nili
+tests/check/error_229.nili:1:39: error: invalid assignment target
+ 1 | func f() -> [int; 1] { return [1]; } f()[0] = 2;
+   |                                       ^
+exit 1
+== tests/check/error_230.nili
+tests/check/error_230.nili:1:16: error: operator not supported for str
+ 1 | mut x = ["a"]; x[0] += "b";
+   |                ^
+exit 1
+== tests/check/error_231.nili
+exit 0
+== tests/check/error_232.nili
+tests/check/error_232.nili:1:7: error: cannot print [int; 2]
+ 1 | print([1, 2]);
+   |       ^
+exit 1
+== tests/check/error_233.nili
+tests/check/error_233.nili:1:9: error: len needs an array, slice, Vec, Map or string, found int
+ 1 | y = len(5);
+   |         ^
+exit 1
+== tests/check/error_234.nili
+tests/check/error_234.nili:1:8: error: expected 1 arguments, got 0
+ 1 | y = len();
+   |        ^
+exit 1
+== tests/check/error_235.nili
+tests/check/error_235.nili:1:20: error: cannot put a void value in an array
+ 1 | func f() { } x = [f()];
+   |                    ^
+exit 1
+== tests/check/error_236.nili
+tests/check/error_236.nili:1:10: error: array length out of range
+ 1 | x: [int; 99999999999999999999] = [];
+   |          ^
+exit 1
+== tests/check/error_240.nili
+tests/check/error_240.nili:1:23: error: expected []uint, found []int
+ 1 | x = [1]; s: []uint = x[..];
+   |                       ^
+exit 1
+== tests/check/error_241.nili
+tests/check/error_241.nili:1:13: error: cannot slice int
+ 1 | x = 5; s = x[1..];
+   |             ^
+exit 1
+== tests/check/error_242.nili
+tests/check/error_242.nili:1:18: error: index must be int or uint, found float
+ 1 | x = [1]; s = x[..1.5];
+   |                  ^
+exit 1
+== tests/check/error_243.nili
+tests/check/error_243.nili:1:26: error: cannot assign through a slice, slices are read only
+ 1 | x = [1]; mut s = x[..]; s[0] = 2;
+   |                          ^
+exit 1
+== tests/check/error_244.nili
+tests/check/error_244.nili:1:27: error: operator not supported for []int
+ 1 | x = [1]; s = x[..]; y = s == s;
+   |                           ^
+exit 1
+== tests/check/error_245.nili
+exit 0
+== tests/check/error_250.nili
+tests/check/error_250.nili:1:37: error: cannot assign to immutable 'p'
+ 1 | struct P { x: int } p = P { x: 1 }; p.x = 2;
+   |                                     ^
+   = help: declare it as `mut p = ...` to change it
+exit 1
+== tests/check/error_251.nili
+tests/check/error_251.nili:1:25: error: missing field 'x' in P
+ 1 | struct P { x: int } p = P { };
+   |                         ^
+exit 1
+== tests/check/error_252.nili
+tests/check/error_252.nili:1:35: error: field 'x' is given twice
+ 1 | struct P { x: int } p = P { x: 1, x: 2 };
+   |                                   ^
+exit 1
+== tests/check/error_253.nili
+tests/check/error_253.nili:1:35: error: no field 'z' in P
+ 1 | struct P { x: int } p = P { x: 1, z: 2 };
+   |                                   ^
+exit 1
+== tests/check/error_254.nili
+tests/check/error_254.nili:1:32: error: expected int, found bool
+ 1 | struct P { x: int } p = P { x: true };
+   |                                ^
+exit 1
+== tests/check/error_255.nili
+tests/check/error_255.nili:1:43: error: no field 'z' in P
+ 1 | struct P { x: int } p = P { x: 1 }; y = p.z;
+   |                                           ^
+exit 1
+== tests/check/error_256.nili
+tests/check/error_256.nili:1:14: error: int has no fields
+ 1 | x = 1; y = x.z;
+   |              ^
+exit 1
+== tests/check/error_257.nili
+tests/check/error_257.nili:1:5: error: unknown struct 'Q'
+ 1 | p = Q { x: 1 };
+   |     ^
+exit 1
+== tests/check/error_258.nili
+tests/check/error_258.nili:1:20: error: field 'x' is already declared
+ 1 | struct P { x: int, x: int }
+   |                    ^
+exit 1
+== tests/check/error_259.nili
+tests/check/error_259.nili:1:8: error: struct 'P' contains itself
+ 1 | struct P { q: Q } struct Q { ps: [P; 2] }
+   |        ^
+exit 1
+== tests/check/error_260.nili
+tests/check/error_260.nili:1:8: error: struct 'P' contains itself
+ 1 | struct P { p: P }
+   |        ^
+exit 1
+== tests/check/error_261.nili
+tests/check/error_261.nili:1:15: error: unknown type 'Nope'
+ 1 | struct P { x: Nope }
+   |               ^
+exit 1
+== tests/check/error_262.nili
+tests/check/error_262.nili:1:25: error: 'P' is a type, not a value
+ 1 | struct P { x: int } y = P;
+   |                         ^
+exit 1
+== tests/check/error_263.nili
+tests/check/error_263.nili:1:21: error: cannot assign to type 'P'
+ 1 | struct P { x: int } P = 1;
+   |                     ^
+exit 1
+== tests/check/error_264.nili
+tests/check/error_264.nili:1:26: error: 'P' is already declared
+ 1 | struct P { x: int } func P() { }
+   |                          ^
+exit 1
+== tests/check/error_265.nili
+tests/check/error_265.nili:1:19: error: structs can only be declared at top level
+ 1 | func f() { struct P { x: int } }
+   |                   ^
+exit 1
+== tests/check/error_266.nili
+exit 0
+== tests/check/error_267.nili
+tests/check/error_267.nili:2:27: error: cannot print P
+ 2 | struct P { x: int } print(P { x: 1 });
+   |                           ^
+   = help: add impl Show for P { func show(&self) -> String { ... } }
+exit 1
+== tests/check/error_268.nili
+tests/check/error_268.nili:1:55: error: cannot assign through a slice, slices are read only
+ 1 | struct P { x: int } s = [P { x: 1 }][..]; mut t = s; t[0].x = 2;
+   |                                                       ^
+exit 1
+== tests/check/error_275.nili
+tests/check/error_275.nili:1:5: error: cannot infer the type of None, write the Option type out
+ 1 | a = None;
+   |     ^
+exit 1
+== tests/check/error_276.nili
+tests/check/error_276.nili:1:5: error: cannot infer the type of Ok(...), write the Result type out
+ 1 | a = Ok(1);
+   |     ^
+exit 1
+== tests/check/error_277.nili
+tests/check/error_277.nili:1:9: error: Some takes 1 value, got 0
+ 1 | a = Some();
+   |         ^
+exit 1
+== tests/check/error_278.nili
+tests/check/error_278.nili:1:23: error: expected int, found bool
+ 1 | a: Option[int] = Some(true);
+   |                       ^
+exit 1
+== tests/check/error_279.nili
+tests/check/error_279.nili:1:27: error: expected str, found int
+ 1 | a: Result[int, str] = Err(1);
+   |                           ^
+exit 1
+== tests/check/error_280.nili
+tests/check/error_280.nili:1:45: error: expected Option[uint], found Option[int]
+ 1 | a: Option[int] = Some(1); b: Option[uint] = a;
+   |                                             ^
+exit 1
+== tests/check/error_281.nili
+tests/check/error_281.nili:1:4: error: Option takes 1 types, got 2
+ 1 | a: Option[int, str] = None;
+   |    ^
+exit 1
+== tests/check/error_282.nili
+tests/check/error_282.nili:1:4: error: unknown generic type 'Maybe'
+ 1 | a: Maybe[int] = None;
+   |    ^
+exit 1
+== tests/check/error_283.nili
+tests/check/error_283.nili:1:14: error: match is missing variant 'None'
+ 1 | a = Some(1); match a { Some(x) => { } }
+   |              ^
+   = help: add an arm for None, or a _ arm for the rest
+exit 1
+== tests/check/error_284.nili
+tests/check/error_284.nili:1:24: error: no variant 'Ok' in Option[int]
+ 1 | a = Some(1); match a { Ok(x) => { } _ => { } }
+   |                        ^
+exit 1
+== tests/check/error_285.nili
+tests/check/error_285.nili:1:24: error: cannot put a void value in Some
+ 1 | func f() { } a = Some(f());
+   |                        ^
+exit 1
+== tests/check/error_294.nili
+tests/check/error_294.nili:1:35: error: use of moved value 'b'
+ 1 | func f() { b = box(1); c = b; d = b; }
+   |                                   ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_295.nili
+tests/check/error_295.nili:1:51: error: use of moved value 'b'
+ 1 | func f(c: bool) { b = box(1); if c { d = b; } e = b; }
+   |                                                   ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_296.nili
+tests/check/error_296.nili:1:68: error: use of moved value 'b'
+ 1 | func f(c: bool) { b = box(1); if c { d = b; } else { e = b; } g = *b; }
+   |                                                                    ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_297.nili
+tests/check/error_297.nili:1:38: error: 'b' is moved inside a loop
+ 1 | func f() { b = box(1); for i in 0..2 { c = b; } }
+   |                                      ^
+   = help: the next round would find it gone, move it after the loop or give it a new value in the loop
+exit 1
+== tests/check/error_298.nili
+tests/check/error_298.nili:1:35: error: 'b' is moved inside a loop
+ 1 | func f() { b = box(1); while true { c = b; } }
+   |                                   ^
+   = help: the next round would find it gone, move it after the loop or give it a new value in the loop
+exit 1
+== tests/check/error_299.nili
+tests/check/error_299.nili:1:51: error: cannot move out of global 'p'
+ 1 | struct P { b: Box[int] } p = P { b: box(1) }; c = p.b;
+   |                                                   ^
+   = help: a global lives as long as the program, lend it with &p instead
+exit 1
+== tests/check/error_300.nili
+tests/check/error_300.nili:1:22: error: cannot move Box[int] out of here, it owns memory
+ 1 | bs = [box(1)]; c = bs[0];
+   |                      ^
+   = help: only a whole variable can be moved, take this part out with remove or pop instead
+exit 1
+== tests/check/error_301.nili
+tests/check/error_301.nili:1:22: error: cannot move Box[int] out of here, it owns memory
+ 1 | b = box(box(1)); c = *b;
+   |                      ^
+   = help: only a whole variable can be moved, take this part out with remove or pop instead
+exit 1
+== tests/check/error_302.nili
+tests/check/error_302.nili:1:28: error: cannot move out of global 'g'
+ 1 | g = box(1); func f() { c = g; }
+   |                            ^
+   = help: a global lives as long as the program, lend it with &g instead
+exit 1
+== tests/check/error_303.nili
+tests/check/error_303.nili:1:47: error: store this Box[int] in a variable first, it owns memory
+ 1 | func f() -> Box[int] { return box(1); } n = *f();
+   |                                               ^
+   = help: give it a name first, like `value = ...;`, and use the name
+exit 1
+== tests/check/error_304.nili
+tests/check/error_304.nili:1:14: error: cannot assign to immutable 'b'
+ 1 | b = box(1); *b = 2;
+   |              ^
+   = help: declare it as `mut b = ...` to change it
+exit 1
+== tests/check/error_305.nili
+tests/check/error_305.nili:1:36: error: use of moved value 'b'
+ 1 | func f() { mut b = box(1); c = b; *b = 2; }
+   |                                    ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_306.nili
+tests/check/error_306.nili:1:12: error: cannot dereference int
+ 1 | x = 1; y = *x;
+   |            ^
+exit 1
+== tests/check/error_307.nili
+tests/check/error_307.nili:1:4: error: Box takes 1 types, got 2
+ 1 | x: Box[int, int] = box(1);
+   |    ^
+exit 1
+== tests/check/error_308.nili
+tests/check/error_308.nili:1:23: error: cannot box a void value
+ 1 | func f() { } b = box(f());
+   |                       ^
+exit 1
+== tests/check/error_309.nili
+tests/check/error_309.nili:1:19: error: operator not supported for Box[int]
+ 1 | b = box(1); c = b == b;
+   |                   ^
+exit 1
+== tests/check/error_310.nili
+tests/check/error_310.nili:1:99: error: use of moved value 'p'
+ 1 | struct P { b: Box[int] } impl P { func take(self) { } } func f() { p = P { b: box(1) }; p.take(); p.take(); }
+   |                                                                                                   ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_311.nili
+tests/check/error_311.nili:1:75: error: use of moved value 'o'
+ 1 | func f() { o = Some(box(1)); match o { Some(b) => { } None => { } } match o { _ => { } } }
+   |                                                                           ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_316.nili
+tests/check/error_316.nili:1:20: error: cannot change anything through 'n', it is not a &mut reference
+ 1 | func f(n: &int) { *n = 2; }
+   |                    ^
+exit 1
+== tests/check/error_317.nili
+tests/check/error_317.nili:1:37: error: cannot change anything through 'p', it is not a &mut reference
+ 1 | struct P { x: int } func f(p: &P) { p.x = 2; }
+   |                                     ^
+exit 1
+== tests/check/error_318.nili
+tests/check/error_318.nili:1:39: error: cannot borrow immutable 'x' as mutable
+ 1 | func f(n: &mut int) { } x = 1; f(&mut x);
+   |                                       ^
+   = help: declare it as `mut x = ...` to change it
+exit 1
+== tests/check/error_319.nili
+tests/check/error_319.nili:1:38: error: expected &mut int, found &int
+ 1 | func f(n: &mut int) { } mut x = 1; f(&x);
+   |                                      ^
+exit 1
+== tests/check/error_320.nili
+tests/check/error_320.nili:2:16: error: references can only be passed to functions, cannot keep &int
+ 2 | func f() { r = &1; }
+   |                ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_321.nili
+tests/check/error_321.nili:1:23: error: references can only be passed to functions, cannot keep &int
+ 1 | func f() { x = 1; r = &x; }
+   |                       ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_322.nili
+tests/check/error_322.nili:1:23: error: references can only be passed to functions, cannot keep &int
+ 1 | func f(n: &int) { m = n; }
+   |                       ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_323.nili
+tests/check/error_323.nili:1:27: error: references can only be passed to functions, cannot keep &int
+ 1 | func f() { x = 1; b = box(&x); }
+   |                           ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_324.nili
+tests/check/error_324.nili:1:42: error: cannot borrow &int
+ 1 | func f(n: &int) { } func g(n: &int) { f(&n); }
+   |                                          ^
+exit 1
+== tests/check/error_325.nili
+tests/check/error_325.nili:1:59: error: use of moved value 'b'
+ 1 | func f(b: &Box[int]) { } func g() { b = box(1); c = b; f(&b); }
+   |                                                           ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_326.nili
+tests/check/error_326.nili:1:28: error: cannot move Box[int] out of here, it owns memory
+ 1 | func f(b: &Box[int]) { c = *b; }
+   |                            ^
+   = help: only a whole variable can be moved, take this part out with remove or pop instead
+exit 1
+== tests/check/error_331.nili
+tests/check/error_331.nili:1:66: error: cannot borrow 'x' as mutable while it is also borrowed
+ 1 | func f(a: &mut int, b: &int) { } func g() { mut x = 1; f(&mut x, &x); }
+   |                                                                  ^
+   = help: one call can change 'x' or look at it, not both, copy what it reads into a variable first
+exit 1
+== tests/check/error_332.nili
+tests/check/error_332.nili:1:78: error: cannot borrow 'x' as mutable more than once in a call
+ 1 | func f(a: &mut int, b: &mut int) { } func g() { mut x = [1, 2]; f(&mut x[0], &mut x[1]); }
+   |                                                                              ^
+   = help: one call can change 'x' or look at it, not both, copy what it reads into a variable first
+exit 1
+== tests/check/error_333.nili
+tests/check/error_333.nili:1:64: error: cannot move 'b' while it is borrowed
+ 1 | func f(a: &int, b: Box[int]) { } func g() { b = box(1); f(&*b, b); }
+   |                                                                ^
+   = help: the call would still look at 'b' after it moved, lend it with & instead
+exit 1
+== tests/check/error_334.nili
+tests/check/error_334.nili:1:101: error: cannot borrow 'p' as mutable while it is also borrowed
+ 1 | struct P { x: int } impl P { func set(mut self, n: &int) { } } func g() { mut p = P { x: 1 }; p.set(&p.x); }
+   |                                                                                                     ^
+   = help: one call can change 'p' or look at it, not both, copy what it reads into a variable first
+exit 1
+== tests/check/error_335.nili
+tests/check/error_335.nili:1:67: error: cannot borrow 'r' as mutable while it is also borrowed
+ 1 | func f(a: &mut int, b: &int) { } func g(r: &mut int) { f(&mut *r, &*r); }
+   |                                                                   ^
+   = help: one call can change 'r' or look at it, not both, copy what it reads into a variable first
+exit 1
+== tests/check/error_336.nili
+tests/check/error_336.nili:1:47: error: cannot borrow inside the box of global 'g'
+ 1 | g = box(1); func f(a: &int) { } func h() { f(&*g); }
+   |                                               ^
+exit 1
+== tests/check/error_340.nili
+tests/check/error_340.nili:1:1: error: defer outside function
+ 1 | defer print(1);
+   | ^
+exit 1
+== tests/check/error_341.nili
+tests/check/error_341.nili:1:27: error: cannot return from inside a defer
+ 1 | func f() -> int { defer { return 1; } return 0; }
+   |                           ^
+exit 1
+== tests/check/error_342.nili
+tests/check/error_342.nili:1:36: error: cannot break out of a defer
+ 1 | func f() { for i in 0..2 { defer { break; } } }
+   |                                    ^
+exit 1
+== tests/check/error_343.nili
+tests/check/error_343.nili:1:36: error: cannot move 'b' inside a defer
+ 1 | func f() { b = box(1); defer { c = b; } }
+   |                                    ^
+exit 1
+== tests/check/error_344.nili
+tests/check/error_344.nili:1:45: error: cannot move 'b', a defer still uses it
+ 1 | func f() { b = box(1); defer print(*b); c = b; }
+   |                                             ^
+exit 1
+== tests/check/error_348.nili
+tests/check/error_348.nili:1:47: error: use of moved value 's'
+ 1 | func f() { s = String.from("a"); t = s; print(s); }
+   |                                               ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_350.nili
+tests/check/error_350.nili:1:35: error: store this String in a variable first, it owns memory
+ 1 | func f() { ikwid { p = String.from("x").as_ptr(); } }
+   |                                   ^
+   = help: give it a name first, like `value = ...;`, and use the name
+exit 1
+== tests/check/error_351.nili
+tests/check/error_351.nili:1:30: error: cannot call a mut method on immutable 's'
+ 1 | func f() { s = String.new(); s.push("x"); }
+   |                              ^
+   = help: declare it as `mut s = ...` to change it
+exit 1
+== tests/check/error_352.nili
+tests/check/error_352.nili:1:28: error: expected str, found int
+ 1 | func f() { s = String.from(1); }
+   |                            ^
+exit 1
+== tests/check/error_353.nili
+tests/check/error_353.nili:1:32: error: no method 'nope' in String
+ 1 | func f() { s = String.new(); s.nope(); }
+   |                                ^
+exit 1
+== tests/check/error_354.nili
+tests/check/error_354.nili:1:39: error: expected str, found String
+ 1 | func f() { s = String.new(); t: str = s; }
+   |                                       ^
+exit 1
+== tests/check/error_355.nili
+tests/check/error_355.nili:1:21: error: operator not supported for bool
+ 1 | func f() { b = true < false; }
+   |                     ^
+exit 1
+== tests/check/error_361.nili
+tests/check/error_361.nili:1:65: error: cannot infer type parameter 'T'
+ 1 | func none[T]() -> Option[T] { return None; } func f() { x = none(); }
+   |                                                                 ^
+exit 1
+== tests/check/error_362.nili
+tests/check/error_362.nili:1:42: error: type parameter 'T' is both int and bool
+ 1 | func p[T](a: T, b: T) {} func f() { p(1, true); }
+   |                                          ^
+exit 1
+== tests/check/error_363.nili
+tests/check/error_363.nili:1:32: error: 'P' needs type arguments, like P[...]
+ 1 | struct P[T] { x: T } func f(p: P) {}
+   |                                ^
+exit 1
+== tests/check/error_364.nili
+tests/check/error_364.nili:1:32: error: P takes 1 types, got 2
+ 1 | struct P[T] { x: T } func f(p: P[int, int]) {}
+   |                                ^
+exit 1
+== tests/check/error_365.nili
+tests/check/error_365.nili:1:8: error: P[int] contains itself
+ 1 | struct P[T] { p: P[T] } func f(p: Option[P[int]]) {}
+   |        ^
+exit 1
+== tests/check/error_366.nili
+tests/check/error_366.nili:1:27: error: impl P needs 1 type parameters, like impl P[T]
+ 1 | struct P[T] { x: T } impl P { func f(self) {} }
+   |                           ^
+exit 1
+== tests/check/error_367.nili
+tests/check/error_367.nili:1:26: error: 'P' is not generic
+ 1 | struct P { x: int } impl P[T] {}
+   |                          ^
+exit 1
+== tests/check/error_368.nili
+tests/check/error_368.nili:2:40: error: type parameter 'T' is already declared
+ 2 | struct P { x: int } impl P { func f[T, T](self) {} }
+   |                                        ^
+exit 1
+== tests/check/error_369.nili
+tests/check/error_369.nili:1:11: error: type parameter 'T' is already declared
+ 1 | func f[T, T]() {}
+   |           ^
+exit 1
+== tests/check/error_370.nili
+tests/check/error_370.nili:1:6: error: main cannot be generic
+ 1 | func main[T]() {}
+   |      ^
+exit 1
+== tests/check/error_371.nili
+tests/check/error_371.nili:1:6: error: too many generic copies, does a generic use itself with ever bigger types?
+ 1 | func f[T](x: T) { f(box(x)); } func g() { f(1); }
+   |      ^
+exit 1
+== tests/check/error_372.nili
+tests/check/error_372.nili:1:39: error: cannot infer the types of E here, write the type out
+ 1 | enum E[T] { A, B(T) } func f() { a = E.A; }
+   |                                       ^
+exit 1
+== tests/check/error_374.nili
+tests/check/error_374.nili:1:41: error: operator not supported for bool
+ 1 | func add[T](a: T, b: T) -> T { return a + b; } func f() { add(true, false); }
+   |                                         ^
+exit 1
+== tests/check/error_378.nili
+tests/check/error_378.nili:1:23: error: cannot infer the type of Vec.new(), write the Vec type out
+ 1 | func f() { v = Vec.new(); }
+   |                       ^
+exit 1
+== tests/check/error_379.nili
+tests/check/error_379.nili:1:31: error: cannot call a mut method on immutable 'v'
+ 1 | func f() { v = Vec.from([1]); v.push(2); }
+   |                               ^
+   = help: declare it as `mut v = ...` to change it
+exit 1
+== tests/check/error_380.nili
+tests/check/error_380.nili:1:24: error: cannot change anything through 'v', it is not a &mut reference
+ 1 | func f(v: &Vec[int]) { v.push(2); }
+   |                        ^
+exit 1
+== tests/check/error_381.nili
+tests/check/error_381.nili:1:47: error: cannot move String out of here, it owns memory
+ 1 | func f() { v = Vec.from([String.new()]); s = v[0]; }
+   |                                               ^
+   = help: only a whole variable can be moved, take this part out with remove or pop instead
+exit 1
+== tests/check/error_382.nili
+tests/check/error_382.nili:1:48: error: cannot clone Vec[String] yet, its items own memory
+ 1 | func f() { v = Vec.from([String.new()]); w = v.clone(); }
+   |                                                ^
+exit 1
+== tests/check/error_383.nili
+tests/check/error_383.nili:1:48: error: cannot search a Vec[[int; 1]], its items cannot be compared
+ 1 | func f() { v = Vec.from([[1]]); b = v.contains([1]); }
+   |                                                ^
+exit 1
+== tests/check/error_384.nili
+tests/check/error_384.nili:1:32: error: references can only be passed to functions, cannot keep [&int; 1]
+ 1 | func f(x: &int) { v = Vec.from([x]); }
+   |                                ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_385.nili
+tests/check/error_385.nili:1:36: error: cannot slice Vec[int]
+ 1 | func f() { v = Vec.from([1]); s = v[..]; }
+   |                                    ^
+exit 1
+== tests/check/error_386.nili
+tests/check/error_386.nili:1:41: error: cannot slice inside a Box or Vec, it may move or be freed
+ 1 | func f() { v = Vec.from([[1]]); s = v[0][..]; }
+   |                                         ^
+exit 1
+== tests/check/error_387.nili
+tests/check/error_387.nili:1:31: error: cannot slice inside a Box or Vec, it may move or be freed
+ 1 | func f() { b = box([1]); s = b[..]; }
+   |                               ^
+exit 1
+== tests/check/error_388.nili
+tests/check/error_388.nili:1:25: error: Vec.from needs an array, found int
+ 1 | func f() { v = Vec.from(1); }
+   |                         ^
+exit 1
+== tests/check/error_389.nili
+tests/check/error_389.nili:1:82: error: cannot borrow 'v' as mutable while it is also borrowed
+ 1 | func g(a: &mut Vec[int], b: &int) {} func f() { mut v = Vec.from([1]); g(&mut v, &v[0]); }
+   |                                                                                  ^
+   = help: one call can change 'v' or look at it, not both, copy what it reads into a variable first
+exit 1
+== tests/check/error_391.nili
+tests/check/error_391.nili:1:20: error: integer literal out of range for u8
+ 1 | func f() { a: u8 = 256; }
+   |                    ^
+exit 1
+== tests/check/error_392.nili
+tests/check/error_392.nili:1:21: error: integer literal out of range for i8
+ 1 | func f() { a: i8 = -129; }
+   |                     ^
+exit 1
+== tests/check/error_393.nili
+tests/check/error_393.nili:1:32: error: mismatched types i32 and int
+ 1 | func f(a: i32, b: int) { c = a + b; }
+   |                                ^
+exit 1
+== tests/check/error_394.nili
+tests/check/error_394.nili:1:22: error: cannot negate u16
+ 1 | func f(a: u16) { b = -a; }
+   |                      ^
+exit 1
+== tests/check/error_395.nili
+tests/check/error_395.nili:1:29: error: expected float, found f32
+ 1 | func f(a: f32) { b: float = a; }
+   |                             ^
+exit 1
+== tests/check/error_397.nili
+tests/check/error_397.nili:1:35: error: cannot pass P to c, use numbers, bool, char, str or pointers
+ 1 | struct P { x: int } extern func f(p: P);
+   |                                   ^
+exit 1
+== tests/check/error_398.nili
+tests/check/error_398.nili:1:13: error: cannot get str back from c, use numbers, bool, char or pointers
+ 1 | extern func f() -> str;
+   |             ^
+exit 1
+== tests/check/error_399.nili
+tests/check/error_399.nili:1:13: error: extern functions cannot be generic
+ 1 | extern func f[T](x: T);
+   |             ^
+exit 1
+== tests/check/error_400.nili
+tests/check/error_400.nili:1:24: error: expected a pointer, found int
+ 1 | func f() { x = is_null(5); }
+   |                        ^
+exit 1
+== tests/check/error_402.nili
+tests/check/error_402.nili:2:21: error: cannot loop over int, only over arrays, slices, Vec, strings and types with impl Iter
+ 2 | func f() { for x in 5 { } }
+   |                     ^
+exit 1
+== tests/check/error_403.nili
+tests/check/error_403.nili:1:43: error: references can only be passed to functions, cannot keep &String
+ 1 | func f(v: Vec[String]) { for s in v { t = s; } }
+   |                                           ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_405.nili
+tests/check/error_405.nili:1:45: error: cannot match through &mut E yet, use a & reference
+ 1 | enum E { A(int) } func f(e: &mut E) { match e { E.A(n) => {} } }
+   |                                             ^
+exit 1
+== tests/check/error_407.nili
+tests/check/error_407.nili:1:127: error: use of moved value 's'
+ 1 | struct S { v: Vec[int] } impl S { func take(self) -> int { return 1; } } func f() { s = S { v: Vec.new() }; a = s.take(); b = s.take(); }
+   |                                                                                                                               ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_409.nili
+tests/check/error_409.nili:1:20: error: no method 'push' in str
+ 1 | func f(s: str) { s.push("a"); }
+   |                    ^
+exit 1
+== tests/check/error_411.nili
+tests/check/error_411.nili:1:54: error: operator not supported for S
+ 1 | enum S { A(int), B } func f(s: S) -> bool { return s == S.B; }
+   |                                                      ^
+exit 1
+== tests/check/error_413.nili
+tests/check/error_413.nili:1:60: error: expected *u8, found *int
+ 1 | ikwid func f() { v: Vec[int] = Vec.new(); p: *u8 = v.as_ptr(); }
+   |                                                            ^
+exit 1
+== tests/check/error_416.nili
+tests/check/error_416.nili:1:24: error: ? needs an Option or a Result, found int
+ 1 | func f() -> int { x = 1?; return x; }
+   |                        ^
+exit 1
+== tests/check/error_417.nili
+tests/check/error_417.nili:1:70: error: ? on an Option needs the function to return an Option
+ 1 | func f() -> Option[int] { return None; } func g() -> int { return f()?; }
+   |                                                                      ^
+exit 1
+== tests/check/error_418.nili
+tests/check/error_418.nili:1:93: error: ? on a Result needs the function to return a Result with error int
+ 1 | func f() -> Result[int, int] { return Ok(1); } func g() -> Result[int, bool] { return Ok(f()?); }
+   |                                                                                             ^
+exit 1
+== tests/check/error_421.nili
+tests/check/error_421.nili:1:95: error: 's' is kept by the function, pass a str or make it take String
+ 1 | struct W { t: str } func f(s: str) -> W { return W { t: s }; } func h() { s = String.new(); f(s); }
+   |                                                                                               ^
+   = help: the function keeps the str after it returns, a lent String would be freed under it
+exit 1
+== tests/check/error_422.nili
+tests/check/error_422.nili:1:114: error: 's' is kept by the function, pass a str or make it take String
+ 1 | func k(s: str) -> str { t = s; return t; } func f(s: str) -> str { return k(s); } func h() { s = String.new(); f(s); }
+   |                                                                                                                  ^
+   = help: the function keeps the str after it returns, a lent String would be freed under it
+exit 1
+== tests/check/error_425.nili
+tests/check/error_425.nili:1:11: error: Map keys must be integers, char, bool, str or String, found float
+ 1 | func f(m: Map[float, int]) {}
+   |           ^
+exit 1
+== tests/check/error_426.nili
+tests/check/error_426.nili:1:23: error: cannot infer the type of Map.new(), write the Map type out
+ 1 | func f() { m = Map.new(); }
+   |                       ^
+exit 1
+== tests/check/error_427.nili
+tests/check/error_427.nili:1:37: error: cannot get a String out of Map[int, String], use map[key] or remove
+ 1 | func f(m: Map[int, String]) { x = m.get(1); }
+   |                                     ^
+exit 1
+== tests/check/error_428.nili
+tests/check/error_428.nili:1:28: error: cannot call a mut method on immutable 'm'
+ 1 | func f(m: Map[int, int]) { m.insert(1, 2); }
+   |                            ^
+   = help: it cannot change, copy it into a mut variable first
+exit 1
+== tests/check/error_429.nili
+tests/check/error_429.nili:1:54: error: expected str or String, found int
+ 1 | func f(mut_m: Map[String, int]) { b = mut_m.contains(1); }
+   |                                                      ^
+exit 1
+== tests/check/error_430.nili
+tests/check/error_430.nili:1:58: error: expected String, found str
+ 1 | func f() { mut m: Map[String, int] = Map.new(); m.insert("a", 1); }
+   |                                                          ^
+exit 1
+== tests/check/error_431.nili
+tests/check/error_431.nili:1:39: error: cannot move String out of here, it owns memory
+ 1 | func f(m: Map[String, String]) { s = m["a"]; }
+   |                                       ^
+   = help: only a whole variable can be moved, take this part out with remove or pop instead
+exit 1
+== tests/check/error_432.nili
+tests/check/error_432.nili:1:30: error: no method 'nope' in Map[int, int]
+ 1 | func f(m: Map[int, int]) { m.nope(); }
+   |                              ^
+exit 1
+== tests/check/error_435.nili
+tests/check/error_435.nili:1:26: error: expected str, found int
+ 1 | func f() { r = read_file(1); }
+   |                          ^
+exit 1
+== tests/check/error_436.nili
+tests/check/error_436.nili:1:33: error: expected String, found Option[String]
+ 1 | func f() { s: String = read_line(); }
+   |                                 ^
+exit 1
+== tests/check/error_437.nili
+tests/check/error_437.nili:1:20: error: expected int, found str
+ 1 | func f() { a = arg("x"); }
+   |                    ^
+exit 1
+== tests/check/error_441.nili
+tests/check/error_441.nili:1:32: error: no method 'is_ok' in Option[int]
+ 1 | func f(o: Option[int]) { b = o.is_ok(); }
+   |                                ^
+exit 1
+== tests/check/error_442.nili
+tests/check/error_442.nili:1:37: error: no method 'is_some' in Result[int, int]
+ 1 | func f(r: Result[int, int]) { b = r.is_some(); }
+   |                                     ^
+exit 1
+== tests/check/error_443.nili
+tests/check/error_443.nili:1:51: error: use of moved value 'o'
+ 1 | func f(o: Option[Box[int]]) { a = o.unwrap(); b = o.unwrap(); }
+   |                                                   ^
+   = help: it was moved away before, give it a new value first or lend it with & where it moved
+exit 1
+== tests/check/error_444.nili
+tests/check/error_444.nili:1:42: error: expected int, found str
+ 1 | func f(o: Option[int]) { a = o.unwrap_or("x"); }
+   |                                          ^
+exit 1
+== tests/check/error_445.nili
+tests/check/error_445.nili:1:38: error: expected 0 arguments, got 1
+ 1 | func f(o: Option[int]) { a = o.unwrap(1); }
+   |                                      ^
+exit 1
+== tests/check/error_446.nili
+tests/check/error_446.nili:1:9: error: expected a number, found bool
+ 1 | a = abs(true);
+   |         ^
+exit 1
+== tests/check/error_447.nili
+tests/check/error_447.nili:1:12: error: expected int, found float
+ 1 | a = min(1, 2.0);
+   |            ^
+exit 1
+== tests/check/error_448.nili
+tests/check/error_448.nili:1:8: error: expected 2 arguments, got 1
+ 1 | a = max(1);
+   |        ^
+exit 1
+== tests/check/error_451.nili
+tests/check/error_451.nili:1:26: error: cannot turn [int; 1] into a string
+ 1 | func f() { s = to_string([1]); }
+   |                          ^
+exit 1
+== tests/check/error_452.nili
+tests/check/error_452.nili:1:25: error: expected 1 arguments, got 0
+ 1 | func f() { s = to_string(); }
+   |                         ^
+exit 1
+== tests/check/error_453.nili
+tests/check/error_453.nili:1:66: error: cannot change or move 'v' while a for loop goes over its items
+ 1 | func main() { mut v = Vec.from([String.from("a")]); for x in v { v.push(String.from("b")); } }
+   |                                                                  ^
+   = help: the loop lends each item, note what to change and do it after the loop
+exit 1
+== tests/check/error_454.nili
+tests/check/error_454.nili:1:66: error: cannot change or move 'v' while a for loop goes over its items
+ 1 | func main() { mut v = Vec.from([String.from("a")]); for x in v { v = Vec.new(); } }
+   |                                                                  ^
+   = help: the loop lends each item, note what to change and do it after the loop
+exit 1
+== tests/check/error_455.nili
+tests/check/error_455.nili:1:91: error: cannot change or move 'v' while a for loop goes over its items
+ 1 | func g(v: Vec[String]) { } func main() { v = Vec.from([String.from("a")]); for x in v { g(v); } }
+   |                                                                                           ^
+   = help: the loop lends each item, note what to change and do it after the loop
+exit 1
+== tests/check/error_456.nili
+tests/check/error_456.nili:1:44: error: cannot change or move 'v' while a for loop goes over its items
+ 1 | func f(v: &mut Vec[String]) { for x in v { v.clear(); } }
+   |                                            ^
+   = help: the loop lends each item, note what to change and do it after the loop
+exit 1
+== tests/check/error_457.nili
+tests/check/error_457.nili:1:66: error: references can only be passed to functions, cannot keep &String
+ 1 | func main() { v = Vec.from([String.from("a")]); for x in v { y = x; } }
+   |                                                                  ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_458.nili
+tests/check/error_458.nili:1:66: error: cannot assign to immutable 'x'
+ 1 | func main() { mut v = Vec.from([String.from("a")]); for x in v { x = String.new(); } }
+   |                                                                  ^
+   = help: it cannot change, copy it into a mut variable first
+exit 1
+== tests/check/error_459.nili
+tests/check/error_459.nili:1:98: error: cannot change or move 's' while a for loop goes over its items
+ 1 | struct S { items: Vec[String] } func main() { mut s = S { items: Vec.new() }; for x in s.items { s.items.clear(); } }
+   |                                                                                                  ^
+   = help: the loop lends each item, note what to change and do it after the loop
+exit 1
+== tests/check/error_470.nili
+tests/check/error_470.nili:1:1: error: 'f' is already declared
+ 1 | f = 1; func f() { }
+   | ^
+exit 1
+== tests/check/error_471.nili
+tests/check/error_471.nili:1:21: error: asm takes a template and constraints, like `asm("hlt", "")`
+ 1 | ikwid func f() { asm("hlt"); }
+   |                     ^
+   = help: a template alone is assembly for the whole program, written at the top of a file in ikwid { }
+exit 1
+== tests/check/error_472.nili
+exit 0
+== tests/check/error_473.nili
+exit 0
+== tests/check/error_474.nili
+exit 0
+== tests/check/error_475.nili
+exit 0
+== tests/check/error_476.nili
+tests/check/error_476.nili:1:27: error: cannot print P
+ 1 | struct P { x: int } print(P { x: 1 });
+   |                           ^
+   = help: add impl Show for P { func show(&self) -> String { ... } }
+exit 1
+== tests/check/error_477.nili
+tests/check/error_477.nili:1:16: error: references can only be passed to functions, cannot keep &int
+ 1 | func f() { r = &1; }
+   |                ^
+   = help: a reference only lives for the call it is passed to, keep the value itself or where to find it
+exit 1
+== tests/check/error_479.nili
+exit 0
+== tests/check/error_480.nili
+tests/check/error_480.nili:1:21: error: cannot loop over int, only over arrays, slices, Vec, strings and types with impl Iter
+ 1 | func f() { for x in 5 { } }
+   |                     ^
+exit 1
+== tests/check/error_482.nili
+tests/check/error_482.nili:1:63: error: cannot change or move 'v' while a for loop goes over its items
+ 1 | func f() { mut v = Vec.from([String.from("a")]); for s in v { v.clear(); } }
+   |                                                               ^
+   = help: the loop lends each item, note what to change and do it after the loop
+exit 1
+== tests/check/error_global_not_pub.nili
+tests/check/error_global_not_pub.nili:3:18: error: 'name' is not pub in consts
+ 3 |     print(consts.name);
+   |                  ^
+exit 1
+== tests/check/ok_012.nili
+exit 0
+== tests/check/ok_013.nili
+exit 0
+== tests/check/ok_014.nili
+exit 0
+== tests/check/ok_015.nili
+exit 0
+== tests/check/ok_016.nili
+exit 0
+== tests/check/ok_017.nili
+exit 0
+== tests/check/ok_028.nili
+exit 0
+== tests/check/ok_032.nili
+exit 0
+== tests/check/ok_033.nili
+exit 0
+== tests/check/ok_036.nili
+exit 0
+== tests/check/ok_037.nili
+exit 0
+== tests/check/ok_045.nili
+exit 0
+== tests/check/ok_049.nili
+exit 0
+== tests/check/ok_050.nili
+exit 0
+== tests/check/ok_051.nili
+exit 0
+== tests/check/ok_061.nili
+exit 0
+== tests/check/ok_062.nili
+exit 0
+== tests/check/ok_063.nili
+exit 0
+== tests/check/ok_076.nili
+exit 0
+== tests/check/ok_077.nili
+exit 0
+== tests/check/ok_081.nili
+exit 0
+== tests/check/ok_086.nili
+exit 0
+== tests/check/ok_089.nili
+exit 0
+== tests/check/ok_091.nili
+exit 0
+== tests/check/ok_092.nili
+exit 0
+== tests/check/ok_095.nili
+exit 0
+== tests/check/ok_096.nili
+exit 0
+== tests/check/ok_097.nili
+exit 0
+== tests/check/ok_098.nili
+exit 0
+== tests/check/ok_099.nili
+exit 0
+== tests/check/ok_100.nili
+exit 0
+== tests/check/ok_101.nili
+exit 0
+== tests/check/ok_102.nili
+exit 0
+== tests/check/ok_103.nili
+exit 0
+== tests/check/ok_104.nili
+exit 0
+== tests/check/ok_105.nili
+exit 0
+== tests/check/ok_106.nili
+exit 0
+== tests/check/ok_107.nili
+exit 0
+== tests/check/ok_140.nili
+exit 0
+== tests/check/ok_141.nili
+exit 0
+== tests/check/ok_142.nili
+exit 0
+== tests/check/ok_148.nili
+exit 0
+== tests/check/ok_149.nili
+exit 0
+== tests/check/ok_153.nili
+exit 0
+== tests/check/ok_154.nili
+exit 0
+== tests/check/ok_155.nili
+exit 0
+== tests/check/ok_161.nili
+exit 0
+== tests/check/ok_162.nili
+exit 0
+== tests/check/ok_163.nili
+exit 0
+== tests/check/ok_171.nili
+exit 0
+== tests/check/ok_172.nili
+exit 0
+== tests/check/ok_178.nili
+exit 0
+== tests/check/ok_179.nili
+exit 0
+== tests/check/ok_180.nili
+exit 0
+== tests/check/ok_181.nili
+exit 0
+== tests/check/ok_183.nili
+exit 0
+== tests/check/ok_189.nili
+exit 0
+== tests/check/ok_190.nili
+exit 0
+== tests/check/ok_191.nili
+exit 0
+== tests/check/ok_197.nili
+exit 0
+== tests/check/ok_198.nili
+exit 0
+== tests/check/ok_199.nili
+exit 0
+== tests/check/ok_206.nili
+exit 0
+== tests/check/ok_207.nili
+exit 0
+== tests/check/ok_208.nili
+exit 0
+== tests/check/ok_209.nili
+exit 0
+== tests/check/ok_217.nili
+exit 0
+== tests/check/ok_218.nili
+exit 0
+== tests/check/ok_219.nili
+exit 0
+== tests/check/ok_220.nili
+exit 0
+== tests/check/ok_221.nili
+exit 0
+== tests/check/ok_237.nili
+exit 0
+== tests/check/ok_238.nili
+exit 0
+== tests/check/ok_239.nili
+exit 0
+== tests/check/ok_246.nili
+exit 0
+== tests/check/ok_247.nili
+exit 0
+== tests/check/ok_248.nili
+exit 0
+== tests/check/ok_249.nili
+exit 0
+== tests/check/ok_269.nili
+exit 0
+== tests/check/ok_270.nili
+exit 0
+== tests/check/ok_271.nili
+exit 0
+== tests/check/ok_272.nili
+exit 0
+== tests/check/ok_273.nili
+exit 0
+== tests/check/ok_274.nili
+exit 0
+== tests/check/ok_286.nili
+exit 0
+== tests/check/ok_287.nili
+exit 0
+== tests/check/ok_288.nili
+exit 0
+== tests/check/ok_289.nili
+exit 0
+== tests/check/ok_290.nili
+exit 0
+== tests/check/ok_291.nili
+exit 0
+== tests/check/ok_292.nili
+exit 0
+== tests/check/ok_293.nili
+exit 0
+== tests/check/ok_312.nili
+exit 0
+== tests/check/ok_313.nili
+exit 0
+== tests/check/ok_314.nili
+exit 0
+== tests/check/ok_315.nili
+exit 0
+== tests/check/ok_327.nili
+exit 0
+== tests/check/ok_328.nili
+exit 0
+== tests/check/ok_329.nili
+exit 0
+== tests/check/ok_330.nili
+exit 0
+== tests/check/ok_337.nili
+exit 0
+== tests/check/ok_338.nili
+exit 0
+== tests/check/ok_339.nili
+exit 0
+== tests/check/ok_345.nili
+exit 0
+== tests/check/ok_346.nili
+exit 0
+== tests/check/ok_347.nili
+exit 0
+== tests/check/ok_349.nili
+exit 0
+== tests/check/ok_356.nili
+exit 0
+== tests/check/ok_357.nili
+exit 0
+== tests/check/ok_358.nili
+exit 0
+== tests/check/ok_359.nili
+exit 0
+== tests/check/ok_360.nili
+exit 0
+== tests/check/ok_373.nili
+exit 0
+== tests/check/ok_375.nili
+exit 0
+== tests/check/ok_376.nili
+exit 0
+== tests/check/ok_377.nili
+exit 0
+== tests/check/ok_390.nili
+exit 0
+== tests/check/ok_396.nili
+exit 0
+== tests/check/ok_401.nili
+exit 0
+== tests/check/ok_404.nili
+exit 0
+== tests/check/ok_406.nili
+exit 0
+== tests/check/ok_408.nili
+exit 0
+== tests/check/ok_410.nili
+exit 0
+== tests/check/ok_412.nili
+exit 0
+== tests/check/ok_414.nili
+exit 0
+== tests/check/ok_415.nili
+exit 0
+== tests/check/ok_419.nili
+exit 0
+== tests/check/ok_420.nili
+exit 0
+== tests/check/ok_423.nili
+exit 0
+== tests/check/ok_424.nili
+exit 0
+== tests/check/ok_433.nili
+exit 0
+== tests/check/ok_434.nili
+exit 0
+== tests/check/ok_438.nili
+exit 0
+== tests/check/ok_439.nili
+exit 0
+== tests/check/ok_440.nili
+exit 0
+== tests/check/ok_449.nili
+exit 0
+== tests/check/ok_450.nili
+exit 0
+== tests/check/ok_460.nili
+exit 0
+== tests/check/ok_478.nili
+exit 0
+== tests/check/ok_481.nili
+exit 0
+== tests/check/ok_483.nili
+exit 0

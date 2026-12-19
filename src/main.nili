@@ -52,7 +52,7 @@ ikwid func use_color() -> bool {
     return isatty(2) != 0 && no_color == "";
 }
 
-// path:line:col: error: message, then the line itself with a caret under the column, like src/main.c
+// path:line:col: error: message, then the line itself with a caret under the column
 // help is how to fix it, empty when there is nothing to add
 func report(path: str, source: str, line: int, column: int, message: str, help: str) {
     if collecting {
@@ -150,7 +150,7 @@ func report(path: str, source: str, line: int, column: int, message: str, help: 
     put(2, out);
 }
 
-// -t prints every token like the c compiler: line:column, the kind padded to 16, the text
+// -t prints every token: line:column, the kind padded to 16, the text
 func tokenize(source: str) -> int {
     mut lex = lexer.new(source);
     while true {

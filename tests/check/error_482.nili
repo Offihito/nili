@@ -1,0 +1,1 @@
+func f() { mut v = Vec.from([String.from("a")]); for s in v { v.clear(); } }

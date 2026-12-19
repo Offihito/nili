@@ -1,4 +1,4 @@
-// nili only: every "=" after the result writes to a &mut place, here cpuid's four registers and a split value
+// every "=" after the result writes to a &mut place, here cpuid's four registers and a split value
 func vendor() -> String {
     mut b: u32 = 0;
     mut c: u32 = 0;

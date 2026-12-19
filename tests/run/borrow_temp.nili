@@ -1,4 +1,4 @@
-// nili only: & lends a value made in the statement, it lives until the statement ends
+// & lends a value made in the statement, it lives until the statement ends
 import std.vec;
 import std.text;
 func total(v: &Vec[int]) -> int {

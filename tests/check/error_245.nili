@@ -1,2 +1,2 @@
-// nili only: an array goes where a slice is wanted now
+// an array goes where a slice is wanted now
 func f(xs: []int) { } f([1, 2]);

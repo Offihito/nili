@@ -1,4 +1,4 @@
-// nili only: traits, impl Trait for Type, bounds, and Show, Eq and Ord behind print, == and <
+// traits, impl Trait for Type, bounds, and Show, Eq and Ord behind print, == and <
 trait Shape {
     func area(&self) -> float;
     func name(&self) -> String;

@@ -1,0 +1,1 @@
+func f(xs: []int) -> int { s = xs[1..]; return len(s) + s[0]; }

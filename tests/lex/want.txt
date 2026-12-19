@@ -1,0 +1,232 @@
+== tests/lex/comment_at_end.nili
+1:1 IDENTIFIER       s
+1:3 EQUAL            =
+1:5 STRING           "ok"
+1:29 EOF              
+exit 0
+== tests/lex/empty.nili
+1:1 EOF              
+exit 0
+== tests/lex/err_at.nili
+1:1 IDENTIFIER       x
+1:3 EQUAL            =
+1:5 INTEGER          1
+1:6 SEMICOLON        ;
+1:8 ERROR            @
+exit 1
+== tests/lex/err_binary_digit.nili
+1:1 IDENTIFIER       x
+1:3 EQUAL            =
+1:5 ERROR            0b102
+exit 1
+== tests/lex/err_char_empty.nili
+1:1 IDENTIFIER       c
+1:3 EQUAL            =
+1:5 ERROR            ''
+exit 1
+== tests/lex/err_char_range.nili
+1:1 IDENTIFIER       c
+1:3 EQUAL            =
+1:5 ERROR            '\u{110000}'
+exit 1
+== tests/lex/err_char_two.nili
+1:1 IDENTIFIER       c
+1:3 EQUAL            =
+1:5 ERROR            'ab'
+exit 1
+== tests/lex/err_char_unclosed.nili
+1:1 IDENTIFIER       c
+1:3 EQUAL            =
+1:5 ERROR            'a
+exit 1
+== tests/lex/err_double_underscore.nili
+1:1 IDENTIFIER       x
+1:3 EQUAL            =
+1:5 ERROR            1__0
+exit 1
+== tests/lex/err_empty_exponent.nili
+1:1 IDENTIFIER       x
+1:3 EQUAL            =
+1:5 ERROR            1e
+exit 1
+== tests/lex/err_empty_hex.nili
+1:1 IDENTIFIER       x
+1:3 EQUAL            =
+1:5 ERROR            0x
+exit 1
+== tests/lex/err_empty_unicode.nili
+1:1 IDENTIFIER       s
+1:3 EQUAL            =
+1:5 ERROR            "\u{}"
+exit 1
+== tests/lex/err_escape.nili
+1:1 IDENTIFIER       s
+1:3 EQUAL            =
+1:5 ERROR            "bad \q escape"
+exit 1
+== tests/lex/err_long_unicode.nili
+1:1 IDENTIFIER       s
+1:3 EQUAL            =
+1:5 ERROR            "\u{1234567}"
+exit 1
+== tests/lex/err_non_ascii.nili
+1:1 IDENTIFIER       x
+1:3 EQUAL            =
+1:5 STRING           "ok"
+1:9 SEMICOLON        ;
+2:1 ERROR            é
+exit 1
+== tests/lex/err_number_suffix.nili
+1:1 ERROR            12abc
+exit 1
+== tests/lex/err_single_pipe.nili
+1:1 IDENTIFIER       a
+1:3 PIPE             |
+1:5 IDENTIFIER       b
+2:1 EOF              
+exit 0
+== tests/lex/err_string_unclosed.nili
+1:1 IDENTIFIER       s
+1:3 EQUAL            =
+1:5 ERROR            "never closed
+
+exit 1
+== tests/lex/err_surrogate.nili
+1:1 IDENTIFIER       s
+1:3 EQUAL            =
+1:5 ERROR            "\u{d800}"
+exit 1
+== tests/lex/tokens.nili
+2:1 PLUS             +
+2:3 PLUS_EQUAL       +=
+2:6 MINUS            -
+2:8 MINUS_EQUAL      -=
+2:11 ARROW            ->
+2:14 ARROW            ->
+2:16 EQUAL            =
+2:18 STAR             *
+2:20 STAR_EQUAL       *=
+2:23 SLASH            /
+2:25 SLASH_EQUAL      /=
+2:28 PERCENT          %
+2:30 PERCENT_EQUAL    %=
+2:33 EQUAL            =
+2:35 EQUAL_EQUAL      ==
+2:38 FAT_ARROW        =>
+2:41 EQUAL_EQUAL      ==
+2:43 EQUAL            =
+3:1 BANG             !
+3:3 BANG_EQUAL       !=
+3:6 AMP              &
+3:8 AND_AND          &&
+3:11 PIPE_PIPE        ||
+3:14 LESS             <
+3:16 LESS_EQUAL       <=
+3:19 GREATER          >
+3:21 GREATER_EQUAL    >=
+3:24 LEFT_BRACE       {
+3:26 RIGHT_BRACE      }
+3:28 LEFT_PAREN       (
+3:30 RIGHT_PAREN      )
+3:32 LEFT_BRACKET     [
+3:34 RIGHT_BRACKET    ]
+3:36 COMMA            ,
+3:38 COLON            :
+3:40 SEMICOLON        ;
+3:42 QUESTION         ?
+3:44 DOT              .
+3:46 DOT_DOT          ..
+3:49 DOT_DOT_EQUAL    ..=
+3:53 DOT_DOT          ..
+3:55 DOT              .
+4:1 IDENTIFIER       a
+4:2 PLUS             +
+4:3 IDENTIFIER       b
+4:4 MINUS            -
+4:5 IDENTIFIER       c
+4:6 STAR             *
+4:7 IDENTIFIER       d
+4:8 SLASH            /
+4:9 IDENTIFIER       e
+4:10 PERCENT          %
+4:11 IDENTIFIER       f
+4:13 IDENTIFIER       a
+4:14 ARROW            ->
+4:16 IDENTIFIER       b
+4:18 IDENTIFIER       a
+4:19 FAT_ARROW        =>
+4:21 IDENTIFIER       b
+4:23 IDENTIFIER       x
+4:24 QUESTION         ?
+4:25 DOT              .
+4:26 IDENTIFIER       y
+6:1 INTEGER          0
+6:3 INTEGER          7
+6:5 INTEGER          1_000
+6:11 INTEGER          0x1F
+6:16 INTEGER          0xdead_BEEF
+6:28 INTEGER          0b1010
+6:35 INTEGER          0o17
+6:40 FLOAT            1.5
+6:44 FLOAT            1.5e10
+6:51 FLOAT            2.5E-3
+6:58 FLOAT            3e+7
+6:63 INTEGER          1
+6:64 DOT_DOT          ..
+6:66 INTEGER          2
+6:68 INTEGER          1
+6:69 DOT_DOT          ..
+6:71 DOT              .
+6:72 INTEGER          3
+6:74 INTEGER          1
+6:75 DOT              .
+6:76 IDENTIFIER       foo
+6:80 INTEGER          08
+8:1 STRING           "plain"
+8:9 STRING           "esc \n \t \r \0 \' \" \\"
+8:36 STRING           "\u{1f600} \u{41}"
+8:55 STRING           "é ü ✓ 😀"
+8:72 CHAR             'a'
+8:76 CHAR             '\n'
+8:81 CHAR             '\u{e9}'
+8:90 CHAR             'é'
+8:95 CHAR             '😀'
+8:102 CHAR             '\''
+9:2 IDENTIFIER       tab
+9:6 IDENTIFIER       indented
+10:1 IDENTIFIER       _under
+10:8 IDENTIFIER       _9
+10:11 IDENTIFIER       snake_case
+10:22 IDENTIFIER       CamelCase
+10:32 KW_FUNC          func
+10:37 KW_IKWID         ikwid
+10:43 KW_MUT           mut
+10:47 KW_IF            if
+10:50 KW_ELSE          else
+10:55 KW_RETURN        return
+10:62 KW_TRUE          true
+10:67 KW_FALSE         false
+10:73 KW_WHILE         while
+10:79 KW_BREAK         break
+10:85 KW_CONTINUE      continue
+10:94 KW_FOR           for
+10:98 KW_IN            in
+11:1 KW_STRUCT        struct
+11:8 KW_IMPL          impl
+11:13 KW_ENUM          enum
+11:18 KW_MATCH         match
+11:24 KW_DEFER         defer
+11:30 KW_IMPORT        import
+11:37 KW_PUB           pub
+11:41 KW_EXTERN        extern
+11:48 TYPE_INT         int
+11:52 TYPE_UINT        uint
+11:57 TYPE_FLOAT       float
+11:63 TYPE_STR         str
+11:67 TYPE_BOOL        bool
+11:72 TYPE_CHAR        char
+11:77 IDENTIFIER       i32
+11:81 IDENTIFIER       u8
+11:84 IDENTIFIER       f64
+12:1 EOF              
+exit 0

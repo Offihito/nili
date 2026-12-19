@@ -1,4 +1,3 @@
-// nili only
 mut N = 0;
 func f() -> Option[int] {
     defer undo {

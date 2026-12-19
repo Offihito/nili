@@ -1,2 +1,2 @@
-// nili only: a plain assignment to a function name makes a variable, here in the same scope as the function
+// a plain assignment to a function name makes a variable, here in the same scope as the function
 f = 1; func f() { }

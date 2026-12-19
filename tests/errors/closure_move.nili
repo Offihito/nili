@@ -1,4 +1,4 @@
-// nili only: a closure cannot move what it uses away
+// a closure cannot move what it uses away
 func each(n: int, f: &func(int)) { f(n); }
 func take(s: String) {}
 func main() {

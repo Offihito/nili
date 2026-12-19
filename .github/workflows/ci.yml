@@ -89,7 +89,7 @@ jobs:
         with:
           msystem: CLANG64
           install: >-
-            make diffutils zip
+            make diffutils zip unzip
             mingw-w64-clang-x86_64-clang
             mingw-w64-clang-x86_64-lld
             mingw-w64-clang-x86_64-llvm
@@ -135,6 +135,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          grep -q "version\[\] = \"${GITHUB_REF_NAME#v}\"" src/main.c
           grep -q "^VERSION = \"${GITHUB_REF_NAME#v}\";" src/main.nili
           gh release create "$GITHUB_REF_NAME" dist/* --title "Nili $GITHUB_REF_NAME" --generate-notes

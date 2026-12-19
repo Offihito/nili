@@ -1,4 +1,4 @@
-// the ir, like include/nili/ir.h, and the text -i prints, the same as src/ir/ir.c.
+// the ir and the text -i prints.
 // operands and instrs hold no memory of their own: call arguments live in Module.args and text in Module.texts
 import sema.type;
 import ir.number;
@@ -253,7 +253,7 @@ pub func is_terminator(op: Op) -> bool {
     return op == Op.Ret || op == Op.Jmp || op == Op.Br || op == Op.Unreachable;
 }
 
-// writes a module the way src/ir/ir.c prints it
+// writes a module the way -i prints it
 pub struct Printer {
     out: String,
 }

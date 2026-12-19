@@ -1,4 +1,4 @@
-// nili only: a pointer cannot reach memory it would have to free
+// a pointer cannot reach memory it would have to free
 func main() {
     s = String.from("a");
     p = ptr_to(s);

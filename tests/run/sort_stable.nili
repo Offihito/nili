@@ -1,4 +1,4 @@
-// nili only: sort_by keeps equal keys in order and every item once, for sizes around the run and merge edges
+// sort_by keeps equal keys in order and every item once, for sizes around the run and merge edges
 import std.vec;
 
 struct P { key: int, at: int }

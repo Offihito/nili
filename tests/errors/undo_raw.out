@@ -1,5 +1,5 @@
-tests/errors/undo_raw.nili:4:10: error: writing through a pointer cannot be undone
- 4 |         p.write(3);
+tests/errors/undo_raw.nili:3:10: error: writing through a pointer cannot be undone
+ 3 |         p.write(3);
    |          ^
    = help: nili cannot see what this changes, do it outside the undo or in a function of its own
 exit 1

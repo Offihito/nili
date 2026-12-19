@@ -1,5 +1,5 @@
-tests/errors/undo_pointer.nili:5:9: error: cannot undo changes to 'self', it holds a raw pointer
- 5 |         undo {
+tests/errors/undo_pointer.nili:4:9: error: cannot undo changes to 'self', it holds a raw pointer
+ 4 |         undo {
    |         ^
    = help: the memory behind the pointer would stay as it is, change it outside the undo
 exit 1

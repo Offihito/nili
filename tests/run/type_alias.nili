@@ -1,4 +1,4 @@
-// nili only: type Name = T; is another name for T, the same type and not a new one
+// type Name = T; is another name for T, the same type and not a new one
 type Id = u32;
 type Names = Vec[String];
 type Grid = [[int; 3]; 2];

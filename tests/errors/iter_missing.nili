@@ -1,4 +1,4 @@
-// nili only: a struct without impl Iter is not looped over
+// a struct without impl Iter is not looped over
 struct C { at: int }
 func main() {
     c = C { at: 0 };

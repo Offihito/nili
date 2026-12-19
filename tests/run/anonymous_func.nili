@@ -1,4 +1,4 @@
-// nili only: func(...) { } written where a value goes, and Vec.swap
+// func(...) { } written where a value goes, and Vec.swap
 func apply(f: func(int) -> int, x: int) -> int {
     return f(x);
 }

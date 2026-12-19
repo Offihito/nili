@@ -1,4 +1,4 @@
-// turns source text into tokens, the same ones src/lexer/lexer.c makes
+// turns source text into tokens
 import lexer.token;
 
 pub struct Lexer {

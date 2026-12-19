@@ -1,4 +1,4 @@
-// nili only: if let and while let take the value out when it matches one pattern
+// if let and while let take the value out when it matches one pattern
 enum Shape {
     Circle(int),
     Rect(int, int),

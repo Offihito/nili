@@ -1,4 +1,4 @@
-// nili only: std.vec and std.text come with the compiler, func values written in place
+// std.vec and std.text come with the compiler, func values written in place
 import std.vec;
 import std.text;
 

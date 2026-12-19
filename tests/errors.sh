@@ -1,6 +1,5 @@
 #!/bin/sh
 # checks every tests/errors/*.nili with -c and compares what it says and its exit code with the .out file.
-# for messages only the nili compiler has, so stage1.sh cannot hold them against the c seed
 nili=${1:-build/nili}
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT

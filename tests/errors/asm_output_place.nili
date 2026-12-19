@@ -1,4 +1,4 @@
-// nili only: each "=" after the result needs a &mut place to write to
+// each "=" after the result needs a &mut place to write to
 func main() {
     ikwid {
         low: u32 = asm("cpuid", "={eax},={ebx},{eax}", u32(0));

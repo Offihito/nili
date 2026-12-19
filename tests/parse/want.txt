@@ -1,0 +1,409 @@
+== tests/parse/align_close.nili
+tests/parse/align_close.nili:1:15: error: expected ')' after the alignment
+ 1 | x: u8 align(4 = 0;
+   |               ^
+exit 1
+== tests/parse/align_number.nili
+tests/parse/align_number.nili:1:13: error: expected a number in align(...)
+ 1 | x: u8 align(n) = 0;
+   |             ^
+exit 1
+== tests/parse/align_open.nili
+tests/parse/align_open.nili:1:13: error: expected '(' after align
+ 1 | x: u8 align 4 = 0;
+   |             ^
+exit 1
+== tests/parse/arm_open.nili
+tests/parse/arm_open.nili:1:29: error: expected '{' after '=>'
+ 1 | func f() { match x { E.A => 1 } }
+   |                             ^
+exit 1
+== tests/parse/array_close.nili
+tests/parse/array_close.nili:1:12: error: expected ']' after array length
+ 1 | x: [int; 3 = 1;
+   |            ^
+exit 1
+== tests/parse/array_items.nili
+tests/parse/array_items.nili:1:10: error: expected ']' after array items
+ 1 | x = [1, 2;
+   |          ^
+exit 1
+== tests/parse/array_length.nili
+tests/parse/array_length.nili:1:10: error: expected array length
+ 1 | x: [int; a] = 1;
+   |          ^
+exit 1
+== tests/parse/array_semicolon.nili
+tests/parse/array_semicolon.nili:1:9: error: expected ';' after array element type
+ 1 | x: [int 3] = 1;
+   |         ^
+exit 1
+== tests/parse/assign_semicolon.nili
+tests/parse/assign_semicolon.nili:1:20: error: expected ';' after assignment
+ 1 | func f() { a.b = 1 }
+   |                    ^
+exit 1
+== tests/parse/binding.nili
+tests/parse/binding.nili:1:26: error: expected a name to bind
+ 1 | func f() { match x { E.A(1) => {} } }
+   |                          ^
+exit 1
+== tests/parse/bindings_close.nili
+tests/parse/bindings_close.nili:1:28: error: expected ')' after bindings
+ 1 | func f() { match x { E.A(a => {} } }
+   |                            ^
+exit 1
+== tests/parse/block_close.nili
+tests/parse/block_close.nili:2:1: error: expected '}' after block
+ 2 | 
+   | ^
+exit 1
+== tests/parse/break_semicolon.nili
+tests/parse/break_semicolon.nili:1:31: error: expected ';' after break
+ 1 | func f() { while true { break } }
+   |                               ^
+exit 1
+== tests/parse/call_close.nili
+tests/parse/call_close.nili:1:18: error: expected ')' after arguments
+ 1 | func f() { g(1, 2; }
+   |                  ^
+exit 1
+== tests/parse/cast_close.nili
+tests/parse/cast_close.nili:1:10: error: expected ')' after conversion
+ 1 | x = int(5;
+   |          ^
+exit 1
+== tests/parse/cast_open.nili
+tests/parse/cast_open.nili:1:9: error: expected '(' after type name in expression
+ 1 | x = int 5;
+   |         ^
+exit 1
+== tests/parse/continue_semicolon.nili
+tests/parse/continue_semicolon.nili:1:34: error: expected ';' after continue
+ 1 | func f() { while true { continue } }
+   |                                  ^
+exit 1
+== tests/parse/else_open.nili
+tests/parse/else_open.nili:1:25: error: expected '{' or 'if' after 'else'
+ 1 | func f() { if x {} else ; }
+   |                         ^
+exit 1
+== tests/parse/enum_close.nili
+tests/parse/enum_close.nili:1:12: error: expected '}' after enum variants
+ 1 | enum E { A B }
+   |            ^
+exit 1
+== tests/parse/enum_name.nili
+tests/parse/enum_name.nili:1:6: error: expected enum name
+ 1 | enum 1 {}
+   |      ^
+exit 1
+== tests/parse/enum_open.nili
+tests/parse/enum_open.nili:1:8: error: expected '{' after enum name
+ 1 | enum E (
+   |        ^
+exit 1
+== tests/parse/error_after_tab.nili
+tests/parse/error_after_tab.nili:3:1: error: expected ';' after variable declaration
+ 3 | }
+   | ^
+exit 1
+== tests/parse/error_after_utf8.nili
+tests/parse/error_after_utf8.nili:1:14: error: expected ';' after variable declaration
+ 1 | s = "ğüş" x
+   |           ^
+exit 1
+== tests/parse/error_at_eof.nili
+tests/parse/error_at_eof.nili:2:1: error: expected '}' after block
+ 2 | 
+   | ^
+exit 1
+== tests/parse/expr_semicolon.nili
+tests/parse/expr_semicolon.nili:1:16: error: expected ';' after expression
+ 1 | func f() { g() }
+   |                ^
+exit 1
+== tests/parse/expression.nili
+tests/parse/expression.nili:1:5: error: expected expression
+ 1 | x = ;
+   |     ^
+exit 1
+== tests/parse/extern_func.nili
+tests/parse/extern_func.nili:1:8: error: expected 'func' or 'mut' after 'extern'
+ 1 | extern struct P {}
+   |        ^
+exit 1
+== tests/parse/extern_semicolon.nili
+extern func f()
+  block
+exit 0
+== tests/parse/extern_without_end.nili
+tests/parse/extern_without_end.nili:2:1: error: expected ';' or '{' after extern function
+ 2 | 
+   | ^
+exit 1
+== tests/parse/fat_arrow.nili
+tests/parse/fat_arrow.nili:1:26: error: expected '=>' after pattern
+ 1 | func f() { match x { E.A {} } }
+   |                          ^
+exit 1
+== tests/parse/field_name.nili
+tests/parse/field_name.nili:1:18: error: expected field name after '.'
+ 1 | func f() { x = a.1; }
+   |                  ^
+exit 1
+== tests/parse/for_in.nili
+tests/parse/for_in.nili:1:18: error: expected 'in' after loop variable
+ 1 | func f() { for i of x {} }
+   |                  ^
+exit 1
+== tests/parse/for_open.nili
+tests/parse/for_open.nili:1:26: error: expected '{' after for header
+ 1 | func f() { for i in 0..3 ; }
+   |                          ^
+exit 1
+== tests/parse/for_var.nili
+tests/parse/for_var.nili:1:16: error: expected loop variable after 'for'
+ 1 | func f() { for 1 in x {} }
+   |                ^
+exit 1
+== tests/parse/func_body.nili
+tests/parse/func_body.nili:1:16: error: expected '{' before function body
+ 1 | func f() -> int;
+   |                ^
+exit 1
+== tests/parse/func_name.nili
+tests/parse/func_name.nili:1:6: error: expected function name
+ 1 | func 1() {}
+   |      ^
+exit 1
+== tests/parse/func_open.nili
+tests/parse/func_open.nili:1:8: error: expected '(' after function name
+ 1 | func f {}
+   |        ^
+exit 1
+== tests/parse/if_open.nili
+tests/parse/if_open.nili:1:17: error: expected '{' after if condition
+ 1 | func f() { if x ; }
+   |                 ^
+exit 1
+== tests/parse/ikwid_func.nili
+tests/parse/ikwid_func.nili:1:7: error: expected 'func' or '{' after 'ikwid'
+ 1 | ikwid struct P {}
+   |       ^
+exit 1
+== tests/parse/ikwid_without_func.nili
+tests/parse/ikwid_without_func.nili:2:11: error: expected 'func' or '{' after 'ikwid'
+ 2 |     ikwid return;
+   |           ^
+exit 1
+== tests/parse/impl_func.nili
+tests/parse/impl_func.nili:1:10: error: expected 'func' in impl block
+ 1 | impl P { x }
+   |          ^
+exit 1
+== tests/parse/impl_name.nili
+tests/parse/impl_name.nili:1:6: error: expected type name after 'impl'
+ 1 | impl 1 {}
+   |      ^
+exit 1
+== tests/parse/impl_open.nili
+tests/parse/impl_open.nili:1:8: error: expected '{' after impl name
+ 1 | impl P (
+   |        ^
+exit 1
+== tests/parse/import_semicolon.nili
+tests/parse/import_semicolon.nili:2:1: error: expected ';' after import
+ 2 | 
+   | ^
+exit 1
+== tests/parse/index_close.nili
+tests/parse/index_close.nili:1:19: error: expected ']' after index
+ 1 | func f() { x = a[1; }
+   |                   ^
+exit 1
+== tests/parse/literal_close.nili
+tests/parse/literal_close.nili:1:14: error: expected '}' after struct fields
+ 1 | x = P { a: 1 b: 2 };
+   |              ^
+exit 1
+== tests/parse/literal_field_colon.nili
+tests/parse/literal_field_colon.nili:1:11: error: expected ':' after field name
+ 1 | x = P { a 1 };
+   |           ^
+exit 1
+== tests/parse/literal_field_name.nili
+tests/parse/literal_field_name.nili:1:9: error: expected field name
+ 1 | x = P { 1: 2 };
+   |         ^
+exit 1
+== tests/parse/match_open.nili
+tests/parse/match_open.nili:1:20: error: expected '{' after match value
+ 1 | func f() { match x ; }
+   |                    ^
+exit 1
+== tests/parse/module_name.nili
+tests/parse/module_name.nili:1:8: error: expected module name
+ 1 | import 1;
+   |        ^
+exit 1
+== tests/parse/packed_brace.nili
+tests/parse/packed_brace.nili:1:17: error: expected '{' after struct name
+ 1 | struct A packed x
+   |                 ^
+exit 1
+== tests/parse/param_colon.nili
+tests/parse/param_colon.nili:1:10: error: expected ':' after parameter name
+ 1 | func f(a int) {}
+   |          ^
+exit 1
+== tests/parse/param_name.nili
+tests/parse/param_name.nili:1:8: error: expected parameter name
+ 1 | func f(1) {}
+   |        ^
+exit 1
+== tests/parse/params_close.nili
+tests/parse/params_close.nili:1:15: error: expected ')' after parameters
+ 1 | func f(a: int {}
+   |               ^
+exit 1
+== tests/parse/paren_close.nili
+tests/parse/paren_close.nili:1:11: error: expected ')' after expression
+ 1 | x = (1 + 2;
+   |           ^
+exit 1
+== tests/parse/pattern.nili
+func f()
+  block
+    block
+      if
+        binary EQUAL_EQUAL
+          ident x
+          literal 1
+        block
+exit 0
+== tests/parse/pattern_module_variant.nili
+tests/parse/pattern_module_variant.nili:1:26: error: expected variant name
+ 1 | func f() { match x { m.E.1 => {} } }
+   |                          ^
+exit 1
+== tests/parse/pattern_variant.nili
+tests/parse/pattern_variant.nili:1:24: error: expected variant name
+ 1 | func f() { match x { E.1 => {} } }
+   |                        ^
+exit 1
+== tests/parse/pub_only.nili
+tests/parse/pub_only.nili:2:1: error: only functions, structs, enums, traits, types and variables can be pub
+ 2 | pub impl P {}
+   | ^
+exit 1
+== tests/parse/repeat_close.nili
+tests/parse/repeat_close.nili:1:10: error: expected ']' after repeat count
+ 1 | x = [0; 3;
+   |          ^
+exit 1
+== tests/parse/repeat_count.nili
+tests/parse/repeat_count.nili:1:9: error: expected repeat count
+ 1 | x = [0; n];
+   |         ^
+exit 1
+== tests/parse/return_semicolon.nili
+tests/parse/return_semicolon.nili:1:21: error: expected ';' after return
+ 1 | func f() { return 1 }
+   |                     ^
+exit 1
+== tests/parse/self_comma.nili
+tests/parse/self_comma.nili:1:22: error: expected ',' or ')' after self
+ 1 | impl P { func f(self x: int) {} }
+   |                      ^
+exit 1
+== tests/parse/size_of_close.nili
+tests/parse/size_of_close.nili:1:16: error: expected ')' after the type
+ 1 | x = size_of(int;
+   |                ^
+exit 1
+== tests/parse/slice_close.nili
+tests/parse/slice_close.nili:1:22: error: expected ']' after slice range
+ 1 | func f() { x = a[1..2; }
+   |                      ^
+exit 1
+== tests/parse/struct_close.nili
+tests/parse/struct_close.nili:1:19: error: expected '}' after struct fields
+ 1 | struct P { a: int b: int }
+   |                   ^
+exit 1
+== tests/parse/struct_field_name.nili
+tests/parse/struct_field_name.nili:1:12: error: expected field name
+ 1 | struct P { 1 }
+   |            ^
+exit 1
+== tests/parse/struct_in_header.nili
+tests/parse/struct_in_header.nili:1:27: error: expected type name
+ 1 | func f() { if p == P { a: 1 } { } }
+   |                           ^
+exit 1
+== tests/parse/struct_name.nili
+tests/parse/struct_name.nili:1:8: error: expected struct name
+ 1 | struct 1 {}
+   |        ^
+exit 1
+== tests/parse/struct_open.nili
+tests/parse/struct_open.nili:1:10: error: expected '{' after struct name
+ 1 | struct P ( }
+   |          ^
+exit 1
+== tests/parse/type_after_dot.nili
+tests/parse/type_after_dot.nili:1:6: error: expected type name after '.'
+ 1 | x: a.1 = 1;
+   |      ^
+exit 1
+== tests/parse/type_args.nili
+tests/parse/type_args.nili:1:12: error: expected ']' after type arguments
+ 1 | x: Vec[int = 1;
+   |            ^
+exit 1
+== tests/parse/type_name.nili
+tests/parse/type_name.nili:1:4: error: expected type name
+ 1 | x: 5 = 1;
+   |    ^
+exit 1
+== tests/parse/type_param_name.nili
+tests/parse/type_param_name.nili:1:8: error: expected type parameter name
+ 1 | func f[1]() {}
+   |        ^
+exit 1
+== tests/parse/type_params_close.nili
+tests/parse/type_params_close.nili:1:9: error: expected ']' after type parameters
+ 1 | func f[T() {}
+   |         ^
+exit 1
+== tests/parse/var_equal.nili
+tests/parse/var_equal.nili:1:7: error: expected '=' in variable declaration
+ 1 | x: int;
+   |       ^
+exit 1
+== tests/parse/var_name.nili
+tests/parse/var_name.nili:1:5: error: expected variable name
+ 1 | mut 5 = 1;
+   |     ^
+exit 1
+== tests/parse/var_semicolon.nili
+tests/parse/var_semicolon.nili:2:1: error: expected ';' after variable declaration
+ 2 | 
+   | ^
+exit 1
+== tests/parse/variant_name.nili
+tests/parse/variant_name.nili:1:10: error: expected variant name
+ 1 | enum E { 1 }
+   |          ^
+exit 1
+== tests/parse/variant_types.nili
+tests/parse/variant_types.nili:1:16: error: expected ')' after variant types
+ 1 | enum E { A(int }
+   |                ^
+exit 1
+== tests/parse/while_open.nili
+tests/parse/while_open.nili:1:20: error: expected '{' after while condition
+ 1 | func f() { while x ; }
+   |                    ^
+exit 1

@@ -1,4 +1,3 @@
-// nili only
 func f(v: &mut Vec[int], change: &func(int) -> Option[int]) -> Option[int] {
     undo {
         v.push(1);

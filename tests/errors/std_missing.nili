@@ -1,4 +1,4 @@
-// nili only: std only has the modules that come with the compiler
+// std only has the modules that come with the compiler
 import std.nope;
 
 func main() {

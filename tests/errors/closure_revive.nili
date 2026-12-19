@@ -1,4 +1,3 @@
-// nili only
 func go(f: &func()) {
     f();
 }

@@ -1,4 +1,4 @@
-// nili only: assembly for the whole program, and globals it defines. its asm is x86_64
+// assembly for the whole program, and globals it defines. its asm is x86_64
 ikwid {
     asm(".globl add_two");
     asm("add_two:\n lea 2(%rdi), %rax\n ret");

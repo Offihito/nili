@@ -1,4 +1,4 @@
-// nili only: a byte over \x7f is not text on its own
+// a byte over \x7f is not text on its own
 func main() {
     s = "\x80";
 }

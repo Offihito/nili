@@ -1,4 +1,4 @@
-// nili only: the fixed parameters still need their arguments
+// the fixed parameters still need their arguments
 func f(a: int, b: int, xs: ...int) {
 }
 

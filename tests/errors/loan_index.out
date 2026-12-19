@@ -1,5 +1,5 @@
-tests/errors/loan_index.nili:9:21: error: cannot change 'v' here, something before this still looks into it
- 9 |     print(v[0][grow(&mut v)]);
+tests/errors/loan_index.nili:8:21: error: cannot change 'v' here, something before this still looks into it
+ 8 |     print(v[0][grow(&mut v)]);
    |                     ^
    = help: work out the part that changes 'v' first and keep it in a variable
 exit 1

@@ -64,22 +64,20 @@ You need clang and LLVM 23: from your package manager on Linux, `brew install ll
 CLANG64 shell.
 
 ```
-make            # build/nili, built from the nili sources by the c seed build/nili-boot
-make test       # unit tests, run tests, the seed checked against nili, and nili building itself
+make            # build/nili
+make test       # what the compiler says about small files, programs that run, the book, and nili building itself
 ```
 
-On macOS, pass Homebrew's tools: `make CC=$(brew --prefix llvm)/bin/clang LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config`.
+The compiler is written in Nili, so it takes a Nili to build it. The first `make` downloads a released one, which
+[boot.sh](boot.sh) names together with its checksum. To use your own, pass `make NILI=/path/to/nili`.
+
+On macOS, pass Homebrew's llvm-config: `make LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config`.
+
+There is no release for other systems, like Linux on ARM. The v0.3.0 tag is the last one with a compiler in C next
+to the Nili one, and it needs only clang and LLVM: build Nili there once, then build newer ones with it.
 
 ## Status
 
-The compiler is written in Nili and builds itself. `make` first builds the C compiler, `build/nili-boot`, which
-is only the seed that builds `build/nili` from the Nili sources. The two sit next to each other, like
-`src/lexer/lexer.c` and `src/lexer/lexer.nili`, and `make test` checks that they agree on every file in the
-repository, so the seed can always build the next Nili.
-
-| stage | Nili version |
-|---|---|
-| lexer, parser, checker, ir (`-t`, `-p`, `-c`, `-i`) | done, identical output |
-| code generation through the LLVM C API (`-l`) | done, identical output |
-| `build`: object files, linking, `--freestanding` | done, same objects, every run test passes |
-| bootstrap, the compiler builds itself | done, stage1, stage2 and stage3 are the same program |
+The compiler is written in Nili and builds itself: a released Nili builds a first compiler from the sources, and
+that one builds `build/nili`. `make test` checks that `build/nili` builds exactly the same program again. LLVM makes
+the machine code, and what is left in C is `runtime/runtime.c`, the part of every program that talks to the system.

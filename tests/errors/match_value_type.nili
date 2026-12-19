@@ -1,4 +1,4 @@
-// nili only: a match on values
+// a match on values
 func main() {
     x = 3;
     match x {

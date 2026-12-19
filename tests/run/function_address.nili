@@ -1,4 +1,4 @@
-// nili only: uint(f) is where f starts, for a function of another module too
+// uint(f) is where f starts, for a function of another module too
 import lib.util;
 
 func local() -> int {

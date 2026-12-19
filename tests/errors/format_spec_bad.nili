@@ -1,4 +1,4 @@
-// nili only: a spec has its own small grammar
+// a spec has its own small grammar
 func main() {
     n = 3;
     s = f"{n:5q}";

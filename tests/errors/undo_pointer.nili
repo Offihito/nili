@@ -1,4 +1,3 @@
-// nili only
 struct Buffer { at: *u8, size: int }
 impl Buffer {
     func shrink(mut self) -> Option[int] {

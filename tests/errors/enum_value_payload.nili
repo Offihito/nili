@@ -1,4 +1,4 @@
-// nili only: numbers go on enums whose variants hold nothing
+// numbers go on enums whose variants hold nothing
 enum Shape {
     Circle(int) = 1,
 }

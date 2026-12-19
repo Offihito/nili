@@ -1,4 +1,4 @@
-// nili only: closures use the variables around them and are lent as &func, plain functions go there too
+// closures use the variables around them and are lent as &func, plain functions go there too
 func apply(xs: &Vec[int], f: &func(int) -> int) -> Vec[int] {
     mut out: Vec[int] = Vec.new();
     for x in xs {

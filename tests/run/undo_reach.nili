@@ -1,4 +1,4 @@
-// nili only: what an undo has to find on its own: globals far down the calls, closures, defers, references that
+// what an undo has to find on its own: globals far down the calls, closures, defers, references that
 // point into each other, boxes, maps, enums and undos in undos
 mut COUNT = 0;
 mut NAMES: Vec[String] = Vec.new();

@@ -1,0 +1,1 @@
+func f() { for j in 1..=2 { } }

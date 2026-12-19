@@ -1,0 +1,1 @@
+func f(a: &int, b: &String) -> bool { return a + 1 == 2 && b == "x"; }

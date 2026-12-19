@@ -1,4 +1,4 @@
-// nili only: ...T takes the rest of the arguments, and an array goes where a slice is wanted
+// T takes the rest of the arguments, and an array goes where a slice is wanted
 func sum(xs: ...int) -> int {
     mut s = 0;
     for x in xs {

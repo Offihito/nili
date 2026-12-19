@@ -1,4 +1,4 @@
-// what differs between linux, macos and windows for the compiler, like src/platform.c.
+// what differs between linux, macos and windows for the compiler.
 // nili has no #ifdef, so only c functions every one of them has are used and the os is asked for when it runs
 extern func getenv(name: str) -> *u8;
 extern func fopen(path: str, mode: str) -> *u8;

@@ -1,4 +1,4 @@
-// nili only: c or assembly may change an extern variable behind nili's back
+// c or assembly may change an extern variable behind nili's back
 extern mut ticks: u64 = 0;
 
 func main() {

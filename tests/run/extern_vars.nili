@@ -1,4 +1,4 @@
-// nili only: an extern mut global is the c symbol of the same name, never folded, since others may change it
+// an extern mut global is the c symbol of the same name, never folded, since others may change it
 extern mut counter: int = 5;
 extern mut flags: [u8; 4] = [1, 2, 3, 4];
 

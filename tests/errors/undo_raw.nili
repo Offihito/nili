@@ -1,4 +1,3 @@
-// nili only
 ikwid func f(p: *int) -> Option[int] {
     undo {
         p.write(3);

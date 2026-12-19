@@ -1,2 +1,2 @@
-// nili only: arrays compare with == now
+// arrays compare with == now
 x = [1]; y = x == x;

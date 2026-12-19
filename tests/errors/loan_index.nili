@@ -1,4 +1,3 @@
-// nili only
 func grow(v: &mut Vec[Vec[int]]) -> int {
     v.push(Vec.new());
     return 0;

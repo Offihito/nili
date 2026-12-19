@@ -1,4 +1,4 @@
-// nili only: Color(n) turns a number into an enum and stops on one it doesn't have
+// Color(n) turns a number into an enum and stops on one it doesn't have
 enum Color { Red, Green, Blue }
 enum Level { Low = 10, Mid = 20, High = 15 }
 func main() {
