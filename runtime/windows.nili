@@ -1,0 +1,106 @@
+
+extern func _wfopen(path: *u16, mode: *u16) -> *u8;
+extern func _errno() -> *i32;
+extern func __acrt_iob_func(which: u32) -> *u8;
+extern func _setmode(fd: i32, mode: i32) -> i32;
+extern func SetConsoleOutputCP(page: u32) -> i32;
+extern func SetConsoleCP(page: u32) -> i32;
+extern func GetCommandLineW() -> *u16;
+extern func CommandLineToArgvW(line: *u16, count: *i32) -> *uint;
+extern func LocalFree(memory: *uint) -> *u8;
+extern func GetSystemTimeAsFileTime(out: *u64);
+extern func MultiByteToWideChar(page: u32, flags: u32, text: *u8, size: i32, out: *u16, room: i32) -> i32;
+extern func WideCharToMultiByte(page: u32, flags: u32, wide: *u16, size: i32, out: *u8, room: i32, missing: *u8,
+                                used_missing: *i32) -> i32;
+
+UTF8: u32 = 65001;
+
+ikwid func standard_output() -> *u8 {
+    return __acrt_iob_func(1);
+}
+
+ikwid func standard_error() -> *u8 {
+    return __acrt_iob_func(2);
+}
+
+ikwid func last_error() -> i32 {
+    return _errno().read();
+}
+
+// windows hands programs text in its own code page, nili wants utf-8 everywhere
+ikwid func utf8_from_wide(wide: *u16) -> *u8 {
+    size = WideCharToMultiByte(UTF8, 0, wide, -1, ptr_from(0), 0, ptr_from(0), ptr_from(0));
+    if size <= 0 {
+        return ptr_from(0);
+    }
+    text = malloc(uint(size));
+    if !is_null(text) {
+        WideCharToMultiByte(UTF8, 0, wide, -1, text, size, ptr_from(0), ptr_from(0));
+    }
+    return text;
+}
+
+ikwid func wide_from_utf8(text: *u8) -> *u16 {
+    size = MultiByteToWideChar(UTF8, 0, text, -1, ptr_from(0), 0);
+    if size <= 0 {
+        return ptr_from(0);
+    }
+    wide: *u16 = ptr_from(uint(malloc(uint(size) * 2)));
+    if !is_null(wide) {
+        MultiByteToWideChar(UTF8, 0, text, -1, wide, size);
+    }
+    return wide;
+}
+
+ikwid func open_file(path: *u8, mode: *u8) -> *u8 {
+    wide_path = wide_from_utf8(path);
+    wide_mode = wide_from_utf8(mode);
+    mut file: *u8 = ptr_from(0);
+    if is_null(wide_path) || is_null(wide_mode) {
+        // out of memory
+        _errno().write(12);
+    } else {
+        file = _wfopen(wide_path, wide_mode);
+    }
+    free(ptr_from(uint(wide_path)));
+    free(ptr_from(uint(wide_mode)));
+    return file;
+}
+
+// the arguments again as utf-8, and stdio that keeps every byte like on linux
+ikwid func platform_args(given: Args) -> Args {
+    for fd in 0..3 {
+        _setmode(i32(fd), 0x8000);
+    }
+    SetConsoleOutputCP(UTF8);
+    SetConsoleCP(UTF8);
+
+    mut count: i32 = 0;
+    wide = CommandLineToArgvW(GetCommandLineW(), ptr_to(count));
+    if is_null(wide) {
+        return given;
+    }
+    values: *uint = ptr_from(uint(malloc(uint(count) * 8 + 8)));
+    mut ok = !is_null(values);
+    mut i = 0;
+    while ok && i < int(count) {
+        text = utf8_from_wide(ptr_from(wide.offset(i).read()));
+        values.offset(i).write(uint(text));
+        ok = !is_null(text);
+        i += 1;
+    }
+    LocalFree(wide);
+    if !ok {
+        return given;
+    }
+    return Args { count: count, values: values };
+}
+
+// milliseconds since 1970, windows counts 100 nanoseconds from 1601
+extern func nili_now_ms() -> int {
+    mut now: u64 = 0;
+    ikwid {
+        GetSystemTimeAsFileTime(ptr_to(now));
+    }
+    return (int(now) - 116444736000000000) / 10000;
+}

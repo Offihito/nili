@@ -80,4 +80,4 @@ to the Nili one, and it needs only clang and LLVM: build Nili there once, then b
 
 The compiler is written in Nili and builds itself: a released Nili builds a first compiler from the sources, and
 that one builds `build/nili`. `make test` checks that `build/nili` builds exactly the same program again. LLVM makes
-the machine code, and what is left in C is `runtime/runtime.c`, the part of every program that talks to the system.
+the machine code, and the runtime that goes into every program is Nili too, on top of the C library of the system.

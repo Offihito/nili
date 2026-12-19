@@ -6767,7 +6767,7 @@ impl Sema {
         self.symbols[id].self_mutable = has_self == 2;
     }
 
-    // String and its methods live in the c runtime, they only borrow the strings they are given
+    // String and its methods live in the runtime, they only borrow the strings they are given
     func add_string(mut self) {
         mut string = symbol(self.add_tok(token.Kind.Identifier, "String", 0, 0), type.STRING);
         string.is_type = true;
@@ -6802,7 +6802,7 @@ impl Sema {
         self.add_string_method("words", 1, &none, pieces);
     }
 
-    // input, files and arguments, all in the c runtime
+    // input, files and arguments, all in the runtime
     func add_io(mut self) {
         none: Vec[int] = Vec.new();
         mut text: Vec[int] = Vec.new();

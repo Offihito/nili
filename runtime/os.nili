@@ -1,0 +1,227 @@
+
+// after core.nili in a program that has an os: panics, files, input and arguments on top of libc. linux.nili,
+// macos.nili or windows.nili comes last with what differs between them
+extern func fflush(file: *u8) -> i32;
+extern func fwrite(data: *u8, size: uint, count: uint, file: *u8) -> uint;
+extern func fread(data: *u8, size: uint, count: uint, file: *u8) -> uint;
+extern func ferror(file: *u8) -> i32;
+extern func fclose(file: *u8) -> i32;
+extern func getchar() -> i32;
+extern func strerror(code: i32) -> *u8;
+extern func exit(code: i32);
+
+// Option and Result in memory are the tag, then every variant's values one after another. None and Ok are 0
+struct OptionText { tag: int, value: Text }
+struct ResultText { tag: int, ok: Text, err: Text }
+struct ResultInt { tag: int, ok: int, err: Text }
+
+ikwid func c_length(text: *u8) -> int {
+    mut count = 0;
+    while byte_at(text, count) != 0 {
+        count += 1;
+    }
+    return count;
+}
+
+ikwid func say(text: str) {
+    fwrite(text.as_ptr(), 1, uint(len(text)), standard_error());
+}
+
+ikwid func say_number(value: u64, is_signed: bool) {
+    mut magnitude = value;
+    if is_signed && value >> 63 != 0 {
+        say("-");
+        magnitude = wrapping_sub(u64(0), value);
+    }
+    mut buffer: [u8; 24] = [0; 24];
+    end = ptr_to(buffer[0]).offset(24);
+    count = digits_of(magnitude, end);
+    fwrite(end.offset(0 - count), 1, uint(count), standard_error());
+}
+
+ikwid func panic_start(file: *u8, line: u32, column: u32) {
+    fflush(standard_output());
+    say("panic at ");
+    fwrite(file, 1, uint(c_length(file)), standard_error());
+    say(":");
+    say_number(u64(line), false);
+    say(":");
+    say_number(u64(column), false);
+    say(": ");
+}
+
+extern func nili_panic(file: *u8, line: u32, column: u32, message: *u8, length: int) {
+    ikwid {
+        panic_start(file, line, column);
+        fwrite(message, 1, uint(length), standard_error());
+        say("\n");
+        exit(101);
+    }
+}
+
+extern func nili_panic_index(file: *u8, line: u32, column: u32, index: u64, is_signed: i32, length: u64) {
+    ikwid {
+        panic_start(file, line, column);
+        say("index ");
+        say_number(index, is_signed != 0);
+        say(" out of bounds for length ");
+        say_number(length, false);
+        say("\n");
+        exit(101);
+    }
+}
+
+extern func nili_panic_slice(file: *u8, line: u32, column: u32, start: u64, start_signed: i32, end: u64,
+                             end_signed: i32, length: u64) {
+    ikwid {
+        panic_start(file, line, column);
+        say("slice ");
+        say_number(start, start_signed != 0);
+        say("..");
+        say_number(end, end_signed != 0);
+        say(" out of bounds for length ");
+        say_number(length, false);
+        say("\n");
+        exit(101);
+    }
+}
+
+// for std.os, which gives it a nul ended text
+extern func nili_eprint(text: *u8) {
+    ikwid {
+        fflush(standard_output());
+        fwrite(text, 1, uint(c_length(text)), standard_error());
+        say("\n");
+        fflush(standard_error());
+    }
+}
+
+mut arg_count: i32 = 0;
+mut arg_values: *uint = ptr_from(0);
+
+// the c main hands these over before anything else runs
+extern func nili_set_args(count: i32, values: *uint) {
+    ikwid {
+        args = platform_args(Args { count: count, values: values });
+        arg_count = args.count;
+        arg_values = args.values;
+    }
+}
+
+struct Args { count: i32, values: *uint }
+
+extern func nili_arg_count(file: *u8, line: u32, column: u32) -> int {
+    return int(arg_count);
+}
+
+// arg(0) is the program itself, like in c
+extern func nili_arg(file: *u8, line: u32, column: u32, out: *Text, index: int) {
+    ikwid {
+        if index < 0 || index >= int(arg_count) {
+            nili_panic_index(file, line, column, u64(index), 1, u64(arg_count));
+        }
+        nili_string_from_c(file, line, column, out, ptr_from(arg_values.offset(index).read()));
+    }
+}
+
+// None at the end of input. the newline is dropped, a \r before it too
+extern func nili_read_line(file: *u8, line: u32, column: u32, out: *OptionText) {
+    ikwid {
+        text: *Text = ptr_from(uint(out) + 8);
+        out.tag.write(0);
+        empty(text);
+        fflush(standard_output());
+
+        mut c = getchar();
+        if c < 0 {
+            return;
+        }
+        out.tag.write(1);
+        while c >= 0 && c != 10 {
+            push_byte(file, line, column, text, u8(c));
+            c = getchar();
+        }
+        last = text.len.read() - 1;
+        if last >= 0 && byte_at(text.ptr.read(), last) == 13 {
+            text.len.write(last);
+        }
+    }
+}
+
+// "cannot <what> <path>: <reason>" as an owned String
+ikwid func io_error(file: *u8, line: u32, column: u32, out: *Text, what: str, path: *u8) {
+    reason = strerror(last_error());
+    empty(out);
+    push_text(file, line, column, out, "cannot ");
+    push_text(file, line, column, out, what);
+    push_text(file, line, column, out, " ");
+    nili_string_push(file, line, column, out, path, c_length(path));
+    push_text(file, line, column, out, ": ");
+    nili_string_push(file, line, column, out, reason, c_length(reason));
+}
+
+extern func nili_read_file(file: *u8, line: u32, column: u32, out: *ResultText, path_bytes: *u8, path_count: int) {
+    ikwid {
+        ok: *Text = ptr_from(uint(out) + 8);
+        err: *Text = ptr_from(uint(out) + 32);
+        out.tag.write(0);
+        empty(ok);
+        empty(err);
+        path = nili_c_text(file, line, column, path_bytes, path_count);
+        f = open_file(path, "rb\0".as_ptr());
+        if is_null(f) {
+            out.tag.write(1);
+            io_error(file, line, column, err, "open", path);
+            free(path);
+            return;
+        }
+
+        // straight into the room the text has left, which doubles as it grows
+        mut got: uint = 1;
+        while got > 0 {
+            reserve(file, line, column, ok, 4096);
+            length = ok.len.read();
+            got = fread(ok.ptr.read().offset(length), 1, uint(ok.cap.read() - length), f);
+            ok.len.write(length + int(got));
+        }
+        if ferror(f) != 0 {
+            out.tag.write(1);
+            io_error(file, line, column, err, "read", path);
+            free(ok.ptr.read());
+            empty(ok);
+        }
+        fclose(f);
+        free(path);
+    }
+}
+
+// Ok holds how many bytes were written
+extern func nili_write_file(file: *u8, line: u32, column: u32, out: *ResultInt, path_bytes: *u8, path_count: int,
+                            bytes: *u8, count: int) {
+    ikwid {
+        err: *Text = ptr_from(uint(out) + 16);
+        out.tag.write(0);
+        out.ok.write(count);
+        empty(err);
+        path = nili_c_text(file, line, column, path_bytes, path_count);
+        f = open_file(path, "wb\0".as_ptr());
+        mut what = "";
+        if is_null(f) {
+            what = "open";
+        } else {
+            if fwrite(bytes, 1, uint(count), f) != uint(count) {
+                what = "write";
+            }
+            // fclose flushes, so a full disk can show up only here
+            if fclose(f) != 0 {
+                what = "write";
+            }
+        }
+        if what != "" {
+            out.tag.write(1);
+            out.ok.write(0);
+            io_error(file, line, column, err, what, path);
+        }
+        free(path);
+    }
+}

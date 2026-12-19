@@ -49,7 +49,7 @@ if [ -n "$runs" ]; then
     fi
 fi
 
-# float text has to come out exactly like the hosted runtime's printf and strtod
+# float text has to come out exactly like printf and strtod of the c library
 "$nili" build $dir/floats.nili -o "$tmp/floats.o" --freestanding || exit 1
 if [ -n "$runs" ]; then
     cc $dir/floats.c $dir/softfloat.c "$tmp/floats.o" -lm -o "$tmp/floats" || exit 1

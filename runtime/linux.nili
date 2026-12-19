@@ -1,0 +1,39 @@
+
+extern func fopen(path: *u8, mode: *u8) -> *u8;
+extern func __errno_location() -> *i32;
+extern func clock_gettime(clock: i32, out: *Time) -> i32;
+extern mut stdout: *u8;
+extern mut stderr: *u8;
+
+struct Time { seconds: int, nanoseconds: int }
+
+ikwid func standard_output() -> *u8 {
+    return stdout;
+}
+
+ikwid func standard_error() -> *u8 {
+    return stderr;
+}
+
+ikwid func last_error() -> i32 {
+    return __errno_location().read();
+}
+
+ikwid func open_file(path: *u8, mode: *u8) -> *u8 {
+    return fopen(path, mode);
+}
+
+ikwid func platform_args(given: Args) -> Args {
+    return given;
+}
+
+// milliseconds since 1970
+extern func nili_now_ms() -> int {
+    mut now = Time { seconds: 0, nanoseconds: 0 };
+    ikwid {
+        if clock_gettime(0, ptr_to(now)) != 0 {
+            return 0;
+        }
+    }
+    return now.seconds * 1000 + now.nanoseconds / 1000000;
+}

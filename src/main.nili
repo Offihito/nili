@@ -15,8 +15,8 @@ extern func write(fd: i32, data: *u8, size: u64) -> i64;
 extern func isatty(fd: i32) -> i32;
 extern func getenv(name: str) -> *u8;
 
-// the runtime of a freestanding build, in nili, loaded like one more file
-CORE_PATH = "<runtime core>";
+// the runtime, loaded like one more file
+RUNTIME_PATH = "<runtime>";
 // the link inputs after build, cc gets them as they are
 mut link_flags: Vec[String] = Vec.new();
 // build --freestanding writes the object itself and links nothing
@@ -239,7 +239,7 @@ impl Loader {
         }
 
         mut at = -1;
-        mut source: Result[String, String] = Ok(String.from(runtime_text.CORE));
+        mut source: Result[String, String] = Ok(runtime_source());
         if is_std(path) {
             text = runtime_text.std_source(path.slice(4, len(path) - 5));
             if text == "" {
@@ -251,7 +251,7 @@ impl Loader {
             source = Ok(text);
         } else if path == overlay_path {
             source = Ok(overlay_text.clone());
-        } else if path != CORE_PATH {
+        } else if path != RUNTIME_PATH {
             source = read_file(path);
         }
         match source {
@@ -304,6 +304,25 @@ impl Loader {
     }
 }
 
+// core.nili and what goes under it: the panics of a freestanding build, or the os
+func runtime_source() -> String {
+    mut text = runtime_text.runtime_source("core");
+    if freestanding {
+        text.push(runtime_text.runtime_source("bare"));
+        return text;
+    }
+    text.push(runtime_text.runtime_source("os"));
+    triple = codegen.host_triple();
+    if triple.contains("windows") {
+        text.push(runtime_text.runtime_source("windows"));
+    } else if triple.contains("darwin") || triple.contains("macos") {
+        text.push(runtime_text.runtime_source("macos"));
+    } else {
+        text.push(runtime_text.runtime_source("linux"));
+    }
+    return text;
+}
+
 // the tree of the file and of everything it imports, or why there is none
 func load(path: str, builds: bool) -> Result[ast.Tree, int] {
     mut loader = Loader { root: dir_of(path), parser: parser.new(), states: Vec.new() };
@@ -316,8 +335,8 @@ func load(path: str, builds: bool) -> Result[ast.Tree, int] {
     if loader.load(main_path) < 0 {
         return Err(1);
     }
-    // String, Vec and the rest come from the core in a freestanding build
-    if freestanding && builds && loader.load(CORE_PATH) < 0 {
+    // a kernel has the runtime inside its one object, other programs link it
+    if freestanding && builds && loader.load(RUNTIME_PATH) < 0 {
         return Err(1);
     }
     return Ok(loader.parser.tree);
@@ -338,8 +357,7 @@ func print_tree(path: str) -> int {
     }
 }
 
-// -c checks the program and prints every error sema found, -i prints the ir of a program that passes
-// links the object and the runtime, which is compiled right there. the link inputs come last
+// links the object and the runtime. the link inputs come last
 func link_object(object_path: &String, runtime_path: &String, out_path: str) -> int {
     mut program = String.from(out_path);
     suffix = platform.exe_suffix();
@@ -380,15 +398,42 @@ func text_hash(text: str, seed: u64) -> u64 {
     return h;
 }
 
+// compiles the runtime into an object. it is always optimized, whatever the program asked for
+func build_runtime(path: &String) -> bool {
+    mut loader = Loader { root: String.new(), parser: parser.new(), states: Vec.new() };
+    if loader.load(RUNTIME_PATH) < 0 {
+        return false;
+    }
+    mut s = sema.new(loader.parser.tree);
+    if !s.check() {
+        for i in 0..len(s.errors) {
+            report(RUNTIME_PATH, s.tree.files[s.errors[i].module].source, s.errors[i].line, s.errors[i].column,
+                   s.errors[i].message, s.errors[i].help);
+        }
+        return false;
+    }
+    mut l = lower.new(s);
+    l.program();
+    mut g = codegen.new(l, RUNTIME_PATH, false);
+    g.is_runtime = true;
+    ok = g.object(path, "");
+    if !ok {
+        put(2, "error: the runtime does not build: ");
+        put(2, g.error);
+        put(2, "\n");
+    }
+    g.dispose();
+    return ok;
+}
+
 // the runtime compiled once per runtime text and compiler, kept in the user's cache so a build only links it.
-// empty when there is no cache, then the build compiles the runtime itself like before
+// empty when there is no cache, then the build compiles the runtime itself
 func cached_runtime() -> String {
     dir = platform.cache_dir();
     if dir == "" {
         return String.new();
     }
-    compiler = platform.link_command();
-    h = text_hash(compiler[0], text_hash(runtime_text.RUNTIME_C, 14695981039346656037));
+    h = text_hash(runtime_text.BUILD, text_hash(runtime_source(), 14695981039346656037));
     mut path = dir.clone();
     path.push("/nili-runtime-");
     path.push(platform.hex8(h >> 32));
@@ -402,79 +447,43 @@ func cached_runtime() -> String {
     if !platform.is_windows() && !platform.make_dir(&dir) {
         return String.new();
     }
-    source = temp_file(".c");
     partial = platform.create_new(&dir, ".o");
-    mut ok = source != "" && partial != "";
-    if ok {
-        match write_file(source, runtime_text.RUNTIME_C) {
-            Ok(n) => {}
-            Err(e) => {
-                ok = false;
-            }
-        }
+    if partial == "" {
+        return String.new();
     }
-    if ok {
-        mut argv: Vec[String] = Vec.new();
-        argv.push(compiler[0].clone());
-        argv.push(String.from("-O2"));
-        argv.push(String.from("-c"));
-        argv.push(source.clone());
-        argv.push(String.from("-o"));
-        argv.push(partial.clone());
-        ok = platform.run(&argv) == 0 && platform.move_file(&partial, &path);
-    }
-    if source != "" {
-        platform.delete(&source);
-    }
-    if !ok {
-        if partial != "" {
-            platform.delete(&partial);
-        }
+    if !build_runtime(&partial) || !platform.move_file(&partial, &path) {
+        platform.delete(&partial);
         return String.new();
     }
     return path;
 }
 
-// the object goes through cc with the runtime next to it, both only live in the temp dir until then
+// the object goes through cc with the runtime next to it, it only lives in the temp dir until then
 func build(g: &mut codegen.Codegen, out_path: str) -> int {
     object_path = temp_file(".o");
-    if object_path == "" || !g.object(object_path, "") {
-        if object_path != "" {
-            platform.delete(&object_path);
-        }
+    if object_path == "" {
         return 1;
     }
-    cached = cached_runtime();
-    if cached != "" {
-        status = link_object(&object_path, &cached, out_path);
-        platform.delete(&object_path);
-        return status;
-    }
-
-    runtime_path = temp_file(".c");
     mut status = 1;
-    if runtime_path == "" {
-        // nothing to do, temp_file already said what went wrong
-    } else {
-        match write_file(runtime_path, runtime_text.RUNTIME_C) {
-            Ok(n) => {
-                status = link_object(&object_path, &runtime_path, out_path);
-            }
-            Err(e) => {
-                put(2, e);
-                put(2, "\n");
+    if g.object(object_path, "") {
+        cached = cached_runtime();
+        if cached != "" {
+            status = link_object(&object_path, &cached, out_path);
+        } else {
+            runtime_path = temp_file(".o");
+            if runtime_path != "" {
+                if build_runtime(&runtime_path) {
+                    status = link_object(&object_path, &runtime_path, out_path);
+                }
+                platform.delete(&runtime_path);
             }
         }
     }
-    if object_path != "" {
-        platform.delete(&object_path);
-    }
-    if runtime_path != "" {
-        platform.delete(&runtime_path);
-    }
+    platform.delete(&object_path);
     return status;
 }
 
+// -c checks the program and prints every error sema found, -i prints the ir of a program that passes.
 // mode is c (check), i (ir), l (llvm ir) or b (build out_path)
 func check(path: str, mode: str, out_path: str) -> int {
     match load(path, mode == "b") {
@@ -830,7 +839,7 @@ func serve() -> int {
                         if d >= 0 {
                             f = file_of_tok(&s, d);
                         }
-                        if f >= 0 && f < len(s.tree.files) && !is_std(s.tree.files[f].path) && s.tree.files[f].path != CORE_PATH {
+                        if f >= 0 && f < len(s.tree.files) && !is_std(s.tree.files[f].path) && s.tree.files[f].path != RUNTIME_PATH {
                             mut target = uri.clone();
                             if f > 0 {
                                 target = lsp.path_uri(&s.tree.files[f].path);

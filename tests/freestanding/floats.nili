@@ -1,4 +1,4 @@
-// to_string and parse_float of the runtime core, floats.c checks them against the hosted runtime.
+// to_string, parse_float and f"{x:.2}" of the runtime, floats.c checks them against the c library.
 // a float goes by pointer, with soft floats c and nili would pass it in different registers
 
 extern func exit(code: i32);
@@ -30,5 +30,17 @@ extern func core_parse(text: *u8, out: *float) -> int {
                 return 0;
             }
         }
+    }
+}
+
+extern func core_fixed(value: *float, out: *u8) -> int {
+    ikwid {
+        x = value.read();
+        text = f"{x:.0}|{x:.2}|{x:.6}|{x:.30}|";
+        bytes = text.as_ptr();
+        for i in 0..len(text) {
+            out.offset(i).write(bytes.offset(i).read());
+        }
+        return len(text);
     }
 }

@@ -1,6 +1,7 @@
-// the runtime for freestanding builds. nili build --freestanding compiles it next to the kernel, so String, Vec,
-// Map, to_string and parse_int and parse_float work there too. the functions have the c names and types of the
-// ones in runtime.c and do the same, on top of only malloc, realloc, free, memcpy, memmove, memset and memcmp
+// the part of the runtime that needs no os: String, Vec, Map and numbers as text. every program gets it, with
+// os.nili after it, or bare.nili in a freestanding build. the compiler calls these functions by their c names.
+// it stands on malloc, realloc, free, memcpy, memmove, memset and memcmp. every function that can fail takes the
+// place of the call first, and text it only reads comes as ptr and len
 
 // String and Vec in memory
 struct Text { ptr: *u8, len: int, cap: int }
@@ -14,11 +15,6 @@ extern func memcpy(to: *u8, bytes: *u8, size: uint) -> *u8;
 extern func memmove(to: *u8, bytes: *u8, size: uint) -> *u8;
 extern func memset(to: *u8, value: i32, size: uint) -> *u8;
 extern func memcmp(a: *u8, b: *u8, size: uint) -> i32;
-extern func nili_panic(file: *u8, line: u32, column: u32, message: *u8, length: int);
-extern func nili_panic_index(file: *u8, line: u32, column: u32, index: u64, is_signed: i32, length: u64);
-extern func nili_panic_slice(file: *u8, line: u32, column: u32, start: u64, start_signed: i32, end: u64,
-                             end_signed: i32, length: u64);
-
 ikwid func out_of_memory(file: *u8, line: u32, column: u32) {
     message = "out of memory";
     nili_panic(file, line, column, message.as_ptr(), len(message));
@@ -154,15 +150,13 @@ extern func nili_string_push_char(file: *u8, line: u32, column: u32, s: *Text, c
 }
 
 ikwid func find(bytes: *u8, count: int, needle: *u8, needle_count: int) -> int {
+    mut first: u8 = 0;
+    if needle_count > 0 {
+        first = byte_at(needle, 0);
+    }
     mut i = 0;
     while i + needle_count <= count {
-        mut same = true;
-        mut k = 0;
-        while same && k < needle_count {
-            same = byte_at(bytes, i + k) == byte_at(needle, k);
-            k += 1;
-        }
-        if same {
+        if needle_count == 0 || (byte_at(bytes, i) == first && memcmp(bytes.offset(i), needle, uint(needle_count)) == 0) {
             return i;
         }
         i += 1;
@@ -242,63 +236,158 @@ extern func nili_parse_int(file: *u8, line: u32, column: u32, out: *OptionInt, b
     }
 }
 
-ikwid func push_unsigned(file: *u8, line: u32, column: u32, out: *Text, value: u64) {
-    mut digits: [u8; 20] = [0; 20];
-    mut count = 0;
+// the digits of value written backwards from end, two at a time, and how many there are
+ikwid func digits_of(value: u64, end: *u8) -> int {
+    pairs = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899".as_ptr();
     mut rest = value;
-    while count == 0 || rest > 0 {
-        digits[count] = u8(rest % 10) + 48;
-        rest = rest / 10;
-        count += 1;
+    mut at = 0;
+    while rest >= 100 {
+        pair = int(rest % 100) * 2;
+        rest = rest / 100;
+        at -= 2;
+        end.offset(at).write(byte_at(pairs, pair));
+        end.offset(at + 1).write(byte_at(pairs, pair + 1));
     }
-    while count > 0 {
-        count -= 1;
-        push_byte(file, line, column, out, digits[count]);
+    if rest >= 10 {
+        at -= 1;
+        end.offset(at).write(48 + u8(rest % 10));
+        rest = rest / 10;
+    }
+    at -= 1;
+    end.offset(at).write(48 + u8(rest));
+    return 0 - at;
+}
+
+ikwid func push_number(file: *u8, line: u32, column: u32, s: *Text, magnitude: u64, negative: bool) {
+    mut buffer: [u8; 24] = [0; 24];
+    end = ptr_to(buffer[0]).offset(24);
+    mut count = digits_of(magnitude, end);
+    if negative {
+        count += 1;
+        end.offset(0 - count).write(45);
+    }
+    nili_string_push(file, line, column, s, end.offset(0 - count), count);
+}
+
+// a number written straight onto the end of s, for s.push(to_string(n)) and f strings
+extern func nili_string_push_int(file: *u8, line: u32, column: u32, s: *Text, value: int) {
+    ikwid {
+        // the size of the smallest int has no positive int, so it is taken as unsigned
+        mut magnitude = u64(value);
+        if value < 0 {
+            magnitude = wrapping_sub(u64(0), magnitude);
+        }
+        push_number(file, line, column, s, magnitude, value < 0);
+    }
+}
+
+extern func nili_string_push_uint(file: *u8, line: u32, column: u32, s: *Text, value: u64) {
+    ikwid {
+        push_number(file, line, column, s, value, false);
     }
 }
 
 extern func nili_to_string_int(file: *u8, line: u32, column: u32, out: *Text, value: int) {
     ikwid {
         empty(out);
-        mut magnitude = u64(value);
-        if value < 0 {
-            push_byte(file, line, column, out, 45);
-            magnitude = wrapping_sub(u64(0), magnitude);
-        }
-        push_unsigned(file, line, column, out, magnitude);
-    }
-}
-
-// a number written straight onto the end of s, for s.push(to_string(n)) and f strings
-extern func nili_string_push_int(file: *u8, line: u32, column: u32, s: *Text, value: int) {
-    ikwid {
-        mut magnitude = u64(value);
-        if value < 0 {
-            push_byte(file, line, column, s, 45);
-            magnitude = wrapping_sub(u64(0), magnitude);
-        }
-        push_unsigned(file, line, column, s, magnitude);
-    }
-}
-
-extern func nili_string_push_uint(file: *u8, line: u32, column: u32, s: *Text, value: u64) {
-    ikwid {
-        push_unsigned(file, line, column, s, value);
+        nili_string_push_int(file, line, column, out, value);
     }
 }
 
 extern func nili_to_string_uint(file: *u8, line: u32, column: u32, out: *Text, value: u64) {
     ikwid {
         empty(out);
-        push_unsigned(file, line, column, out, value);
+        push_number(file, line, column, out, value, false);
     }
 }
 
 extern func nili_to_string_float(file: *u8, line: u32, column: u32, out: *Text, value: float) {
     ikwid {
-        empty(out);
-        reserve(file, line, column, out, 32);
-        out.len.write(nili_format_float(out.ptr.read(), value));
+        mut buffer: [u8; 32] = [0; 32];
+        at = ptr_to(buffer[0]);
+        nili_string_from(file, line, column, out, at, nili_format_float(at, value));
+    }
+}
+
+// f"{n:x}": digits in base 2, 8 or 16, a minus in front of a negative value
+ikwid func push_radix(file: *u8, line: u32, column: u32, out: *Text, value: u64, negative: bool, radix: int,
+                      upper: int) {
+    mut letters: u8 = 87;
+    if upper != 0 {
+        letters = 55;
+    }
+    mut buffer: [u8; 72] = [0; 72];
+    mut at = 72;
+    mut rest = value;
+    while at == 72 || rest > 0 {
+        digit = u8(rest % u64(radix));
+        rest = rest / u64(radix);
+        at -= 1;
+        if digit < 10 {
+            buffer[at] = 48 + digit;
+        } else {
+            buffer[at] = letters + digit;
+        }
+    }
+    if negative {
+        at -= 1;
+        buffer[at] = 45;
+    }
+    nili_string_from(file, line, column, out, ptr_to(buffer[0]).offset(at), 72 - at);
+}
+
+extern func nili_format_radix_int(file: *u8, line: u32, column: u32, out: *Text, value: int, radix: int, upper: int) {
+    ikwid {
+        mut magnitude = u64(value);
+        if value < 0 {
+            magnitude = wrapping_sub(u64(0), magnitude);
+        }
+        push_radix(file, line, column, out, magnitude, value < 0, radix, upper);
+    }
+}
+
+extern func nili_format_radix_uint(file: *u8, line: u32, column: u32, out: *Text, value: u64, radix: int, upper: int) {
+    ikwid {
+        push_radix(file, line, column, out, value, false, radix, upper);
+    }
+}
+
+// pushes text padded to width chars. align is 1 left, 2 right, 3 center. zero pads with 0 after the sign
+extern func nili_string_push_padded(file: *u8, line: u32, column: u32, s: *Text, bytes: *u8, count: int, width: int,
+                                    align: int, zero: int) {
+    ikwid {
+        mut chars = 0;
+        for i in 0..count {
+            if byte_at(bytes, i) & 0xc0 != 0x80 {
+                chars += 1;
+            }
+        }
+        mut pad = 0;
+        if width > chars {
+            pad = width - chars;
+        }
+        mut fill: u8 = 32;
+        mut before = 0;
+        mut sign = 0;
+        if zero != 0 {
+            fill = 48;
+            before = pad;
+            if count > 0 && (byte_at(bytes, 0) == 45 || byte_at(bytes, 0) == 43) {
+                sign = 1;
+            }
+        } else if align == 2 {
+            before = pad;
+        } else if align == 3 {
+            before = pad / 2;
+        }
+        nili_string_push(file, line, column, s, bytes, sign);
+        for i in 0..before {
+            push_byte(file, line, column, s, fill);
+        }
+        nili_string_push(file, line, column, s, bytes.offset(sign), count - sign);
+        for i in before..pad {
+            push_byte(file, line, column, s, fill);
+        }
     }
 }
 
@@ -350,7 +439,8 @@ ikwid func vec_reserve(file: *u8, line: u32, column: u32, v: *Text, size: int, e
     v.cap.write(cap);
 }
 
-// the items of a full vec moved to room for cap of them, see runtime.c
+// the items of a full vec moved to room for cap of them. push passes what
+// the vec holds instead of where it is, so a vec in a local stays in registers and only this call is out of line
 extern func nili_vec_grow(file: *u8, line: u32, column: u32, items: *u8, cap: int, size: int) -> *u8 {
     ikwid {
         if cap <= 0 || (size > 0 && cap > 9223372036854775807 / size) {
@@ -578,6 +668,29 @@ extern func nili_vec_remove(file: *u8, line: u32, column: u32, v: *Text, size: i
     }
 }
 
+// swaps two items in place, a byte at a time so any size works without a buffer
+extern func nili_vec_swap(file: *u8, line: u32, column: u32, v: *Text, size: int, i: u64, j: u64, is_signed: int) {
+    ikwid {
+        count = u64(v.len.read());
+        if i >= count {
+            nili_panic_index(file, line, column, i, i32(is_signed), count);
+        }
+        if j >= count {
+            nili_panic_index(file, line, column, j, i32(is_signed), count);
+        }
+        if i == j {
+            return;
+        }
+        a = v.ptr.read().offset(int(i) * size);
+        b = v.ptr.read().offset(int(j) * size);
+        for k in 0..size {
+            t = byte_at(a, k);
+            a.offset(k).write(byte_at(b, k));
+            b.offset(k).write(t);
+        }
+    }
+}
+
 // a new vec holding a copy of count items, for Vec.from and clone
 extern func nili_vec_copy(file: *u8, line: u32, column: u32, out: *Text, data: *u8, count: int, size: int) {
     ikwid {
@@ -593,20 +706,46 @@ extern func nili_vec_copy(file: *u8, line: u32, column: u32, out: *Text, data: *
 
 // Map is {entries, len, cap}. an entry is {int used, key, value} and size bytes long, the key always starts at
 // byte 8. kind 0 keys are compared as key_size bytes, kind 1 (String) and 2 (str) by their text
-func hash_bytes(data: *u8, count: int) -> u64 {
-    mut hash: u64 = 14695981039346656037;
-    for i in 0..count {
-        ikwid {
-            hash = hash ^ u64(byte_at(data, i));
+ikwid func word_at(at: *u8) -> int {
+    word: *int = ptr_from(uint(at));
+    return word.read();
+}
+
+// spreads every bit of x over all of them, the finalizer of murmur3's 64 bit hash
+func mix(value: u64) -> u64 {
+    mut x = value;
+    x = wrapping_mul(x ^ (x >> 33), 0xff51afd7ed558ccd);
+    x = wrapping_mul(x ^ (x >> 33), 0xc4ceb9fe1a85ec53);
+    return x ^ (x >> 33);
+}
+
+// eight bytes at a time, so an int key is one round
+ikwid func hash_bytes(data: *u8, count: int) -> u64 {
+    mut hash = 0x9e3779b97f4a7c15 ^ u64(count);
+    mut i = 0;
+    while i + 8 <= count {
+        hash = mix(hash ^ u64(word_at(data.offset(i))));
+        i += 8;
+    }
+    if i < count {
+        mut word: u64 = 0;
+        mut shift: u64 = 0;
+        while i < count {
+            word = word | (u64(byte_at(data, i)) << shift);
+            shift += 8;
+            i += 1;
         }
-        hash = wrapping_mul(hash, 1099511628211);
+        hash = mix(hash ^ word);
     }
     return hash;
 }
 
-ikwid func word_at(at: *u8) -> int {
-    word: *int = ptr_from(uint(at));
-    return word.read();
+// hash_bytes, with the one round of an 8 byte key small enough to go into its callers
+ikwid func key_hash(data: *u8, count: int) -> u64 {
+    if count == 8 {
+        return mix(0x9e3779b97f4a7c15 ^ 8 ^ u64(word_at(data)));
+    }
+    return hash_bytes(data, count);
 }
 
 struct Key { bytes: *u8, count: int }
@@ -618,29 +757,37 @@ ikwid func entry_key(entry: *u8, kind: int, key_size: int) -> Key {
     return Key { bytes: ptr_from(uint(word_at(entry.offset(8)))), count: word_at(entry.offset(16)) };
 }
 
-ikwid func same_bytes(a: *u8, b: *u8, count: int) -> bool {
-    for i in 0..count {
-        if byte_at(a, i) != byte_at(b, i) {
-            return false;
-        }
-    }
-    return true;
+// entry i of a table that was allocated, so the sum cannot overflow and is not checked
+ikwid func entry_at(entries: *u8, i: u64, size: int) -> *u8 {
+    return ptr_from(wrapping_add(uint(entries), wrapping_mul(i, u64(size))));
 }
 
 // the entry holding the key, or the empty one where it would go. cap is a power of two and never full
 ikwid func map_probe(m: *Text, size: int, kind: int, key_size: int, data: *u8, count: int, hash: u64) -> *u8 {
-    mask = u64(m.cap.read()) - 1;
+    mask = wrapping_sub(u64(m.cap.read()), 1);
+    entries = m.ptr.read();
     mut i = hash & mask;
+    // a fixed 8 byte key is compared as one word
+    if kind == 0 && key_size == 8 {
+        key = word_at(data);
+        while true {
+            entry = entry_at(entries, i, size);
+            if word_at(entry) == 0 || word_at(entry.offset(8)) == key {
+                return entry;
+            }
+            i = wrapping_add(i, 1) & mask;
+        }
+    }
     while true {
-        entry = m.ptr.read().offset(int(i) * size);
+        entry = entry_at(entries, i, size);
         if word_at(entry) == 0 {
             return entry;
         }
         other = entry_key(entry, kind, key_size);
-        if other.count == count && same_bytes(other.bytes, data, count) {
+        if other.count == count && memcmp(other.bytes, data, uint(count)) == 0 {
             return entry;
         }
-        i = (i + 1) & mask;
+        i = wrapping_add(i, 1) & mask;
     }
     return ptr_from(0);
 }
@@ -667,7 +814,7 @@ ikwid func map_grow(file: *u8, line: u32, column: u32, m: *Text, size: int, kind
         entry = old.offset(i * size);
         if word_at(entry) != 0 {
             key = entry_key(entry, kind, key_size);
-            memcpy(map_probe(m, size, kind, key_size, key.bytes, key.count, hash_bytes(key.bytes, key.count)), entry,
+            memcpy(map_probe(m, size, kind, key_size, key.bytes, key.count, key_hash(key.bytes, key.count)), entry,
                    uint(size));
         }
     }
@@ -683,7 +830,7 @@ extern func nili_map_slot(file: *u8, line: u32, column: u32, m: *Text, size: int
         if (m.len.read() + 1) * 4 > m.cap.read() * 3 {
             map_grow(file, line, column, m, size, kind, key_size);
         }
-        entry = map_probe(m, size, kind, key_size, data, count, hash_bytes(data, count));
+        entry = map_probe(m, size, kind, key_size, data, count, key_hash(data, count));
         used: *int = ptr_from(uint(entry));
         if used.read() == 0 {
             fresh.write(1);
@@ -701,7 +848,7 @@ extern func nili_map_find(m: *Text, size: int, kind: int, key_size: int, data: *
         if m.cap.read() == 0 {
             return ptr_from(0);
         }
-        entry = map_probe(m, size, kind, key_size, data, count, hash_bytes(data, count));
+        entry = map_probe(m, size, kind, key_size, data, count, key_hash(data, count));
         if word_at(entry) == 0 {
             return ptr_from(0);
         }
@@ -719,25 +866,25 @@ extern func nili_map_remove(m: *Text, size: int, kind: int, key_size: int, data:
 
         memcpy(out, entry, uint(size));
         entries = m.ptr.read();
-        mask = u64(m.cap.read()) - 1;
+        mask = wrapping_sub(u64(m.cap.read()), 1);
         mut hole = u64((uint(entry) - uint(entries)) / uint(size));
         mut i = (hole + 1) & mask;
-        while word_at(entries.offset(int(i) * size)) != 0 {
-            next = entries.offset(int(i) * size);
+        while word_at(entry_at(entries, i, size)) != 0 {
+            next = entry_at(entries, i, size);
             key = entry_key(next, kind, key_size);
-            home = hash_bytes(key.bytes, key.count) & mask;
+            home = key_hash(key.bytes, key.count) & mask;
             mut stays = hole < home || home <= i;
             if hole <= i {
                 stays = hole < home && home <= i;
             }
             if !stays {
-                memcpy(entries.offset(int(hole) * size), next, uint(size));
+                memcpy(entry_at(entries, hole, size), next, uint(size));
                 hole = i;
             }
-            i = (i + 1) & mask;
+            i = wrapping_add(i, 1) & mask;
         }
 
-        memset(entries.offset(int(hole) * size), 0, uint(size));
+        memset(entry_at(entries, hole, size), 0, uint(size));
         m.len.write(m.len.read() - 1);
         return 1;
     }
@@ -764,7 +911,196 @@ extern func nili_map_keys(file: *u8, line: u32, column: u32, out: *Text, m: *Tex
     }
 }
 
-// floats as text, done exactly with big numbers so they match the hosted runtime's printf and strtod
+// floats as text, rounded exactly like a correct printf and strtod. nearly all of them are settled with 128 bits, the
+// ones too close to the middle between two answers are done again with big numbers
+
+struct Wide { high: u64, low: u64 }
+
+func multiply(a: u64, b: u64) -> Wide {
+    low = (a & 0xffffffff) * (b & 0xffffffff);
+    one = (a >> 32) * (b & 0xffffffff) + (low >> 32);
+    two = (a & 0xffffffff) * (b >> 32) + (one & 0xffffffff);
+    return Wide { high: (a >> 32) * (b >> 32) + (one >> 32) + (two >> 32), low: wrapping_mul(a, b) };
+}
+
+// the top 128 bits of w * b
+func multiply_wide(w: Wide, b: u64) -> Wide {
+    top = multiply(w.high, b);
+    low = wrapping_add(top.low, multiply(w.low, b).high);
+    if low < top.low {
+        return Wide { high: top.high + 1, low: low };
+    }
+    return Wide { high: top.high, low: low };
+}
+
+// 10^(27 * (i - 13)) as 128 bits with the top one set, cut off below. times a power of five, which is kept with its
+// top bit set too, they give every power of ten a float needs
+POWER_HIGH: [u64; 26] = [
+    0x8049a4ac0c5811ae, 0xcf42894a5dce35ea, 0xa76c582338ed2621, 0x873e4f75e2224e68, 0xda7f5bf590966848,
+    0xb080392cc4349dec, 0x8e938662882af53e, 0xe65829b3046b0afa, 0xba121a4650e4ddeb, 0x964e858c91ba2655,
+    0xf2d56790ab41c2a2, 0xc428d05aa4751e4c, 0x9e74d1b791e07e48, 0x8000000000000000, 0xcecb8f27f4200f3a,
+    0xa70c3c40a64e6c51, 0x86f0ac99b4e8dafd, 0xda01ee641a708de9, 0xb01ae745b101e9e4, 0x8e41ade9fbebc27d,
+    0xe5d3ef282a242e81, 0xb9a74a0637ce2ee1, 0x95f83d0a1fb69cd9, 0xf24a01a73cf2dccf, 0xc3b8358109e84f07,
+    0x9e19db92b4e31ba9
+];
+POWER_LOW: [u64; 26] = [
+    0x205b896d777d6278, 0x52064cac828675b9, 0xaf2af2b80af6f24e, 0x5a7744a6e804a291, 0xaf39a475506a899e,
+    0xbd8d794d96aacfb3, 0x547eb47b7282ee9c, 0xcb4a5a3112a5112, 0x92f34d62616ce413, 0x3a6a07f8d510f86f,
+    0xfae27299423fb9c3, 0xaa97e14c3c26b886, 0x775ea264cf55347d, 0x0, 0x0,
+    0x999090b65f67d924, 0x69a028bb3ded71a3, 0xe80e6f4820cc9495, 0x5ec05dcff72e7f8f, 0x14588f13be847307,
+    0x8f1668c8a86da5fa, 0x6d953e2bd7173692, 0x4abdaf101564f98e, 0xbc633b39673c8cec, 0xa862f80ec4700c8,
+    0x6c07a2c26a8346d1
+];
+FIVES: [u64; 27] = [
+    0x8000000000000000, 0xa000000000000000, 0xc800000000000000, 0xfa00000000000000, 0x9c40000000000000,
+    0xc350000000000000, 0xf424000000000000, 0x9896800000000000, 0xbebc200000000000, 0xee6b280000000000,
+    0x9502f90000000000, 0xba43b74000000000, 0xe8d4a51000000000, 0x9184e72a00000000, 0xb5e620f480000000,
+    0xe35fa931a0000000, 0x8e1bc9bf04000000, 0xb1a2bc2ec5000000, 0xde0b6b3a76400000, 0x8ac7230489e80000,
+    0xad78ebc5ac620000, 0xd8d726b7177a8000, 0x878678326eac9000, 0xa968163f0a57b400, 0xd3c21bcecceda100,
+    0x84595161401484a0, 0xa56fa5b99019a5c8
+];
+
+// 10^power is this times 2^(log2_of_ten(power) - 127), or up to a few units of low more
+func power_of_ten(power: int) -> Wide {
+    at = power + 351;
+    i = at / 27;
+    p = multiply_wide(Wide { high: POWER_HIGH[i], low: POWER_LOW[i] }, FIVES[at % 27]);
+    if p.high >> 63 == 0 {
+        return Wide { high: (p.high << 1) | (p.low >> 63), low: p.low << 1 };
+    }
+    return p;
+}
+
+// 10^power rounded down to a power of two
+func log2_of_ten(power: int) -> int {
+    return (power * 217706) >> 16;
+}
+
+func float_from_bits(bits: u64) -> float {
+    mut held = bits;
+    ikwid {
+        at: *float = ptr_from(uint(ptr_to(held)));
+        return at.read();
+    }
+}
+
+func bits_of(value: float) -> u64 {
+    mut held = value;
+    ikwid {
+        at: *u64 = ptr_from(uint(ptr_to(held)));
+        return at.read();
+    }
+}
+
+// digits * 10^power for up to 19 digits. not ok when 128 bits cannot tell which float is the nearest
+func quick_float(digits: u64, power: int) -> Parsed {
+    unsure = Parsed { ok: false, erange: false, value: 0.0 };
+    // both are exact floats, so one operation rounds right
+    if digits <= 9007199254740992 && power >= -22 && power <= 22 {
+        mut scale = 1.0;
+        for i in 0..max(power, 0 - power) {
+            scale = scale * 10.0;
+        }
+        mut value = float(digits) * scale;
+        if power < 0 {
+            value = float(digits) / scale;
+        }
+        return Parsed { ok: true, erange: false, value: value };
+    }
+    if power < -342 || power > 308 {
+        return unsure;
+    }
+    mut m = digits;
+    mut e2 = log2_of_ten(power) + 12;
+    for step in [32, 16, 8, 4, 2, 1] {
+        if m >> u64(64 - step) == 0 {
+            m = m << u64(step);
+            e2 -= step;
+        }
+    }
+    mut w = multiply_wide(power_of_ten(power), m);
+    if w.high >> 63 == 0 {
+        w = Wide { high: (w.high << 1) | (w.low >> 63), low: w.low << 1 };
+        e2 -= 1;
+    }
+    rest = w.high & 2047;
+    if (rest == 1024 && w.low < 64) || (rest == 1023 && w.low > 0xffffffffffffffbf) {
+        return unsure;
+    }
+    mut q = w.high >> 11;
+    if rest >= 1024 {
+        q += 1;
+    }
+    if e2 < -1074 || e2 > 970 {
+        return unsure;
+    }
+    // a carry out of the 53 bits goes on into the exponent
+    return Parsed { ok: true, erange: false, value: float_from_bits((u64(e2 + 1074) << 52) + q) };
+}
+
+// the first 15, 16 or 17 digits of a float, whichever is the fewest that read back as it. ok is false when 128 bits
+// cannot tell
+struct Short { ok: bool, digits: u64, precision: int, exp: int }
+
+// the float is m * 2^e2 and m has 53 bits
+func quick_digits(m: u64, e2: int) -> Short {
+    unsure = Short { ok: false, digits: 0, precision: 0, exp: 0 };
+    // whole.part is the float times 10^(16 - x), with 17 digits before the point
+    mut x = ((e2 + 52) * 78913) >> 18;
+    mut power = power_of_ten(16 - x);
+    mut w = multiply_wide(power, m << 11);
+    mut s = 10 - log2_of_ten(16 - x) - e2;
+    if s < 3 || s > 60 {
+        return unsure;
+    }
+    if w.high >> u64(s) >= 100000000000000000 {
+        x += 1;
+        power = power_of_ten(16 - x);
+        w = multiply_wide(power, m << 11);
+        s = 10 - log2_of_ten(16 - x) - e2;
+        if s < 3 || s > 60 {
+            return unsure;
+        }
+    }
+    whole = w.high >> u64(s);
+    part = (w.high << u64(64 - s)) | (w.low >> u64(s));
+
+    // half the way to the next float, in 2^-56. below a power of two the floats are twice as close
+    up = int(power.high >> u64(s - 2));
+    mut down = up;
+    if m == 4503599627370496 {
+        down = up / 2;
+    }
+    mut unit: u64 = 100;
+    for precision in 15..17 {
+        rest = whole % unit;
+        half = unit / 2;
+        if (rest == half && part < 64) || (rest == half - 1 && part > 0xffffffffffffffbf) {
+            return unsure;
+        }
+        mut digits = whole / unit;
+        if rest >= half {
+            digits += 1;
+        }
+        distance = (int(digits * unit) - int(whole)) * 72057594037927936 - int(part >> 8);
+        mut room = up;
+        if distance < 0 {
+            room = down;
+        }
+        off = max(distance, 0 - distance);
+        if off + 64 < room {
+            return Short { ok: true, digits: digits, precision: precision, exp: x };
+        }
+        if off <= room + 64 {
+            return unsure;
+        }
+        unit = unit / 10;
+    }
+    if part > 0x7fffffffffffffbf && part < 0x8000000000000040 {
+        return unsure;
+    }
+    return Short { ok: true, digits: whole + (part >> 63), precision: 17, exp: x };
+}
 
 // an unsigned number of up to 4352 bits, 32 bit limbs with the lowest first
 struct Big { limbs: [u32; 136], count: int }
@@ -869,6 +1205,20 @@ impl Big {
             i -= 1;
         }
         self.trim();
+    }
+
+    // divides by 10^9 and gives what is left over
+    func cut_digits(mut self) -> u64 {
+        mut rest: u64 = 0;
+        mut i = self.count - 1;
+        while i >= 0 {
+            v = (rest << 32) | u64(self.limbs[i]);
+            self.limbs[i] = u32(v / 1000000000);
+            rest = v % 1000000000;
+            i -= 1;
+        }
+        self.trim();
+        return rest;
     }
 
     func shr1(mut self) {
@@ -1106,6 +1456,12 @@ ikwid func parse_float_text(bytes: *u8, count: int) -> Parsed {
         shift = 4;
     }
 
+    // the first digits fit a word, only longer numbers need a big one
+    mut small: u64 = 0;
+    mut fits = 19;
+    if base == 16 {
+        fits = 15;
+    }
     mut n = big(0);
     mut kept = 0;
     mut sticky = false;
@@ -1123,12 +1479,19 @@ ikwid func parse_float_text(bytes: *u8, count: int) -> Parsed {
                 break;
             }
             any = true;
-            if n.is_zero() && d == 0 {
+            if kept == 0 && d == 0 {
                 if seen_point {
                     scale -= 1;
                 }
             } else if kept < room {
-                n.mul_add(base, u32(d));
+                if kept < fits {
+                    small = small * u64(base) + u64(d);
+                } else {
+                    if kept == fits {
+                        n = big(small);
+                    }
+                    n.mul_add(base, u32(d));
+                }
                 kept += 1;
                 if seen_point {
                     scale -= 1;
@@ -1153,6 +1516,16 @@ ikwid func parse_float_text(bytes: *u8, count: int) -> Parsed {
     i = exponent.end;
     if i != count {
         return failed;
+    }
+    if kept <= fits {
+        if base == 10 && kept > 0 {
+            mut quick = quick_float(small, scale + exponent.value);
+            if quick.ok {
+                quick.value = signed(quick.value, negative);
+                return quick;
+            }
+        }
+        n = big(small);
     }
     // a digit 1 past the kept ones rounds the same way the dropped digits would
     if sticky {
@@ -1343,35 +1716,48 @@ extern func nili_format_float(buffer: *u8, value: float) -> int {
         if value != value {
             return write_word(buffer, false, "nan");
         }
-        negative = value < 0.0 || (value == 0.0 && 1.0 / value < 0.0);
-        mut v = value;
-        if negative {
-            v = -v;
-        }
+        bits = bits_of(value);
+        negative = bits >> 63 != 0;
+        biased = int((bits >> 52) & 2047);
         mut length = 0;
-        if v > 1.7976931348623157e308 {
+        if biased == 2047 {
             return write_word(buffer, negative, "inf");
-        } else if v == 0.0 {
+        } else if bits << 1 == 0 {
             length = write_word(buffer, negative, "0");
         } else {
-            // v is m * 2^e2 with m a whole number of 53 bits
-            mut scaled = v;
-            mut e2 = 0;
-            while scaled >= 9007199254740992.0 {
-                scaled = scaled * 0.5;
-                e2 += 1;
+            mut m = bits & 0xfffffffffffff;
+            mut e2 = -1074;
+            mut short = Short { ok: false, digits: 0, precision: 0, exp: 0 };
+            if biased > 0 {
+                m = m | 0x10000000000000;
+                e2 = biased - 1075;
             }
-            while scaled < 4503599627370496.0 {
-                scaled = scaled * 2.0;
-                e2 -= 1;
+            if biased > 1 {
+                short = quick_digits(m, e2);
             }
-            m = u64(scaled);
-            for precision in 15..18 {
-                ds = decimal_digits(m, e2, precision);
-                length = write_g(buffer, negative, &ds, precision);
-                parsed = parse_float_text(buffer, length);
-                if parsed.ok && parsed.value == value {
-                    break;
+            if short.ok {
+                mut ds = Digits { d: [0; 20], exp: short.exp };
+                mut rest = short.digits;
+                mut i = short.precision - 1;
+                while i >= 0 {
+                    ds.d[i] = u8(rest % 10);
+                    rest = rest / 10;
+                    i -= 1;
+                }
+                // rounding up went from 99..9 to 100..0
+                if rest > 0 {
+                    ds.d[0] = 1;
+                    ds.exp += 1;
+                }
+                length = write_g(buffer, negative, &ds, short.precision);
+            } else {
+                for precision in 15..18 {
+                    ds = decimal_digits(m, e2, precision);
+                    length = write_g(buffer, negative, &ds, precision);
+                    parsed = parse_float_text(buffer, length);
+                    if parsed.ok && parsed.value == value {
+                        break;
+                    }
                 }
             }
         }
@@ -1384,5 +1770,114 @@ extern func nili_format_float(buffer: *u8, value: float) -> int {
         }
         length = put(buffer, length, 46);
         return put(buffer, length, 48);
+    }
+}
+
+// f"{x:.2}": a fixed number of digits after the point, rounded half to even from the exact value
+extern func nili_format_fixed(file: *u8, line: u32, column: u32, out: *Text, value: float, precision: int) {
+    ikwid {
+        empty(out);
+        bits = bits_of(value);
+        biased = int((bits >> 52) & 2047);
+        if value != value {
+            push_text(file, line, column, out, "nan");
+            return;
+        }
+        if bits >> 63 != 0 {
+            push_byte(file, line, column, out, 45);
+        }
+        if biased == 2047 {
+            push_text(file, line, column, out, "inf");
+            return;
+        }
+        mut m = bits & 0xfffffffffffff;
+        mut e2 = -1074;
+        if biased > 0 {
+            m = m | 0x10000000000000;
+            e2 = biased - 1075;
+        }
+
+        // the part after the point is left / 2^(32 * words)
+        start = out.len.read();
+        mut left = big(0);
+        mut words = 0;
+        if e2 >= 0 {
+            mut whole = big(m);
+            whole.shl(e2);
+            mut groups: [u64; 40] = [0; 40];
+            mut count = 0;
+            while count == 0 || !whole.is_zero() {
+                groups[count] = whole.cut_digits();
+                count += 1;
+            }
+            while count > 0 {
+                count -= 1;
+                if out.len.read() == start {
+                    push_number(file, line, column, out, groups[count], false);
+                } else {
+                    mut digits: [u8; 9] = [48; 9];
+                    digits_of(groups[count], ptr_to(digits[0]).offset(9));
+                    nili_string_push(file, line, column, out, ptr_to(digits[0]), 9);
+                }
+            }
+        } else {
+            mut whole: u64 = 0;
+            mut rest = m;
+            if e2 > -64 {
+                whole = m >> u64(0 - e2);
+                rest = m - (whole << u64(0 - e2));
+            }
+            push_number(file, line, column, out, whole, false);
+            words = (31 - e2) / 32;
+            left = big(rest);
+            left.shl(words * 32 + e2);
+        }
+
+        if precision > 0 {
+            push_byte(file, line, column, out, 46);
+        }
+        for i in 0..precision {
+            mut digit: u8 = 48;
+            if !left.is_zero() {
+                left.mul_add(10, 0);
+                if left.count > words {
+                    digit += u8(left.limbs[words]);
+                    left.limbs[words] = 0;
+                    left.trim();
+                }
+            }
+            push_byte(file, line, column, out, digit);
+        }
+
+        if left.is_zero() {
+            return;
+        }
+        left.mul_add(2, 0);
+        if left.count <= words {
+            return;
+        }
+        left.limbs[words] = 0;
+        left.trim();
+        text = out.ptr.read();
+        mut i = out.len.read() - 1;
+        if left.is_zero() && byte_at(text, i) % 2 == 0 {
+            return;
+        }
+        while i >= start {
+            c = byte_at(text, i);
+            if c != 46 && c != 57 {
+                text.offset(i).write(c + 1);
+                return;
+            }
+            if c == 57 {
+                text.offset(i).write(48);
+            }
+            i -= 1;
+        }
+        // all nines, so the number gets one digit longer
+        push_byte(file, line, column, out, 48);
+        grown = out.ptr.read().offset(start);
+        memmove(grown.offset(1), grown, uint(out.len.read() - start - 1));
+        grown.write(49);
     }
 }

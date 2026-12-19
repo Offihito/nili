@@ -105,6 +105,8 @@ pub struct Codegen {
     source: String,
     // no libc, no runtime and no c main: an object for a kernel to link
     freestanding: bool,
+    // the module is the runtime itself, which has no main
+    is_runtime: bool,
     // 0 to 3 like cc's -O. a kernel always gets 2, its globals only get their values when the optimizer folds them
     level: int,
     // the first error, and where it is when line > 0
@@ -313,12 +315,23 @@ ikwid func null_ptr() -> *u8 {
     return ptr_from(0);
 }
 
+// what llvm calls this machine, like x86_64-pc-linux-gnu
+pub func host_triple() -> String {
+    ikwid {
+        raw = llvm.LLVMGetDefaultTargetTriple();
+        triple = from_c(raw);
+        llvm.LLVMDisposeMessage(raw);
+        return triple;
+    }
+}
+
 pub func new(l: lower.Lowerer, source: str, freestanding: bool) -> Codegen {
     nothing = null_ptr();
     mut g = Codegen {
         l: l,
         source: String.from(source),
         freestanding: freestanding,
+        is_runtime: false,
         level: 2,
         error: String.new(),
         error_line: 0,
@@ -1697,7 +1710,7 @@ impl Codegen {
         }
     }
 
-    // a c runtime function, declared the first time it is used with the types of its arguments
+    // a runtime function, declared the first time it is used with the types of its arguments
     func call_runtime(mut self, name: str, result: *u8, args: &Vec[*u8]) -> *u8 {
         ikwid {
             mut types: Vec[*u8] = Vec.new();
@@ -3064,6 +3077,8 @@ impl Codegen {
                     return false;
                 }
                 self.add_init();
+            } else if self.is_runtime {
+                self.add_init();
             } else if !self.emit_entry() {
                 return false;
             }
@@ -3150,7 +3165,7 @@ impl Codegen {
         return true;
     }
 
-    // the c runtime never throws and never keeps a pointer it is given, so a Vec or String whose address goes
+    // the runtime never throws and never keeps a pointer it is given, so a Vec or String whose address goes
     // to it can stay in registers around the call. nili_set_args keeps argv, the one that does.
     // the panics are cold so the checks that lead to them are laid out off the hot path
     func runtime_attributes(mut self) {
@@ -3224,10 +3239,7 @@ impl Codegen {
                 return false;
             }
             init_targets();
-            raw = llvm.LLVMGetDefaultTargetTriple();
-            mut triple = from_c(raw);
-            llvm.LLVMDisposeMessage(raw);
-
+            mut triple = host_triple();
             mut features = "";
             if self.freestanding {
                 mut bare = String.new();

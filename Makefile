@@ -28,9 +28,10 @@ WIN_RES = $(if $(WINDOWS),build/nili.res.o)
 NILI = build/boot/nili$(EXE)
 STAGE1 = build/nili-stage1$(EXE)
 TARGET = build/nili$(EXE)
-# the runtime nili writes next to each program it builds, and the core of a freestanding build, as nili strings
+# the runtime nili puts into each program and std, as nili strings
 RUNTIME_TEXT = src/codegen/runtime_text.nili
-NILI_SRC = $(shell find src -name '*.nili') $(RUNTIME_TEXT)
+COMPILER_SRC = $(sort $(filter-out $(RUNTIME_TEXT),$(shell find src -name '*.nili')))
+NILI_SRC = $(COMPILER_SRC) $(RUNTIME_TEXT)
 # nili drives llvm through its c api
 NILI_LIBS = $(LLVM_LIBS) $(WIN_RES)
 
@@ -51,16 +52,14 @@ build/nili.res.o: win/nili.rc win/nili.manifest
 	$(WINDRES) --include-dir win win/nili.rc -O coff -o build/nili.res.o
 
 STD_SRC = $(sort $(wildcard std/*.nili))
+RUNTIME_SRC = $(sort $(wildcard runtime/*.nili))
 
-$(RUNTIME_TEXT): runtime/runtime.c runtime/core.nili runtime/std_text.sh $(STD_SRC)
+# BUILD tells compilers apart, so one never links a runtime another one left in the cache
+$(RUNTIME_TEXT): $(COMPILER_SRC) $(RUNTIME_SRC) $(STD_SRC) runtime/text.sh
 	{ echo '// made by make from runtime/ and std/, edit those instead'; \
-	  printf 'pub RUNTIME_C = "'; \
-	  awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $$0 }' runtime/runtime.c; \
-	  echo '";'; \
-	  printf 'pub CORE = "'; \
-	  awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $$0 }' runtime/core.nili; \
-	  echo '";'; \
-	  sh runtime/std_text.sh $(STD_SRC); } > $(RUNTIME_TEXT)
+	  echo "pub BUILD = \"$$(cat $(COMPILER_SRC) | cksum)\";"; \
+	  sh runtime/text.sh runtime_source $(RUNTIME_SRC); \
+	  sh runtime/text.sh std_source $(STD_SRC); } > $(RUNTIME_TEXT)
 
 test: $(TARGET)
 	sh tests/golden.sh $(TARGET)

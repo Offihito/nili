@@ -1,5 +1,5 @@
 // float literals read like strtod reads them, and floats written like printf's %.17g, which is how -i shows
-// float constants. both are worked out exactly with big numbers, the same way runtime/core.nili does for kernels
+// float constants. both are worked out exactly with big numbers, like the slow path of runtime/core.nili
 
 // an unsigned number of up to 4352 bits, 32 bit limbs with the lowest first
 struct Big { limbs: [u32; 136], count: int }

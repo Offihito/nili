@@ -1,10 +1,42 @@
-// compares the runtime core's float text with the hosted runtime's, which uses printf and strtod
-#include "../../runtime/runtime.c"
-
+// compares the runtime's float text with what printf and strtod of the c library give
+#include <errno.h>
+#include <float.h>
 #include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 int64_t core_format(const double *value, char *out);
 int64_t core_parse(const char *text, double *out);
+int64_t core_fixed(const double *value, char *out);
+
+// the shortest of 15, 16 and 17 digits that reads back as the same double, with .0 on whole numbers
+static int64_t c_format(char *buffer, double value) {
+    if (isnan(value))
+        return sprintf(buffer, "nan");
+    int length = 0;
+    for (int digits = 15; digits <= 17; digits++) {
+        length = snprintf(buffer, 32, "%.*g", digits, value);
+        if (strtod(buffer, NULL) == value)
+            break;
+    }
+    if (!strpbrk(buffer, ".eni"))
+        length += sprintf(buffer + length, ".0");
+    return length;
+}
+
+// the whole text has to be the number. arm sees a number that rounds up to the smallest normal float as too small,
+// x86 does not, nili goes with x86
+static int64_t c_parse(const char *text, double *out) {
+    if (*text == '\0' || *text == ' ' || *text == '\t' || *text == '\n')
+        return 0;
+    char *end;
+    errno = 0;
+    *out = strtod(text, &end);
+    return *end == '\0' && (errno == 0 || fabs(*out) == DBL_MIN);
+}
 
 static uint64_t state = 88172645463325252u;
 static int failures;
@@ -25,23 +57,33 @@ static double from_bits(uint64_t bits) {
 static void check_format(double value) {
     char want[64] = {0};
     char got[64] = {0};
-    int64_t want_length = nili_format_float(want, value);
+    int64_t want_length = c_format(want, value);
     int64_t got_length = core_format(&value, got);
     if (want_length != got_length || memcmp(want, got, (size_t)want_length) != 0) {
         if (failures++ < 10)
             printf("format %a: want %s got %.*s\n", value, want, (int)got_length, got);
     }
+
+    // f"{x:.0}", .2, .6 and .30 with a | after each
+    char want_fixed[2000];
+    char got_fixed[2000] = {0};
+    if (isnan(value))
+        return;
+    snprintf(want_fixed, sizeof(want_fixed), "%.0f|%.2f|%.6f|%.30f|", value, value, value, value);
+    core_fixed(&value, got_fixed);
+    if (strcmp(want_fixed, got_fixed) != 0 && failures++ < 10)
+        printf("fixed %a: want %s got %s\n", value, want_fixed, got_fixed);
 }
 
 static void check_parse(const char *text) {
-    NiliOptionFloat want;
-    nili_parse_float("", 0, 0, &want, text, (int64_t)strlen(text));
+    double want = 0;
+    int64_t want_tag = c_parse(text, &want);
     double got = 0;
     int64_t got_tag = core_parse(text, &got);
-    bool same = want.tag == got_tag &&
-                (!got_tag || (isnan(got) ? isnan(want.value) : memcmp(&got, &want.value, sizeof(got)) == 0));
+    bool same = want_tag == got_tag &&
+                (!got_tag || (isnan(got) ? isnan(want) : memcmp(&got, &want, sizeof(got)) == 0));
     if (!same && failures++ < 10)
-        printf("parse '%.80s': want %d %a got %d %a\n", text, (int)want.tag, want.value, (int)got_tag, got);
+        printf("parse '%.80s': want %d %a got %d %a\n", text, (int)want_tag, want, (int)got_tag, got);
 }
 
 static void check_value(double value) {
@@ -69,7 +111,9 @@ static void check_value(double value) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    // floats 1000000 checks that many random ones
+    int rounds = argc > 1 ? atoi(argv[1]) : 4000;
     const char *texts[] = {
         "", " 1", "\t1", "\n1", "\r1", "\v 1", "\f-2", "1 ", "+", "-", ".", "+.", "e1", "1e", "1e+", "1e-x", "1.e5",
         ".5", "5.", "-.5e-1", "0x", "0X", "0x.", "0x.p1", "0x1p", "0x1p+", "0x1.8p1", "0x.8p1", "-0x1P-1074",
@@ -104,10 +148,10 @@ int main(void) {
     for (size_t i = 0; i < sizeof(specials) / sizeof(specials[0]); i++)
         check_value(specials[i]);
 
-    for (int i = 0; i < 4000; i++)
+    for (int i = 0; i < rounds; i++)
         check_value(from_bits(next()));
     // numbers people write, with few digits and all kinds of exponents
-    for (int i = 0; i < 4000; i++) {
+    for (int i = 0; i < rounds; i++) {
         char text[64];
         snprintf(text, sizeof(text), "%llue%d", (unsigned long long)(next() % 100000000000000000u),
                  (int)(next() % 700) - 350);
@@ -115,6 +159,13 @@ int main(void) {
         double value;
         if (core_parse(text, &value))
             check_value(value);
+    }
+    // a few digits after the point, what programs print most
+    for (int i = 0; i < rounds; i++) {
+        double scales[] = {1, 10, 100, 1000, 1e5, 1e8};
+        check_value((double)(int64_t)(next() % 2000000000) / scales[next() % 6]);
+        check_format((double)(next() >> (next() % 64)));
+        check_format(ldexp(1, (int)(next() % 2098) - 1074));
     }
     // subnormals
     for (int i = 0; i < 1000; i++)

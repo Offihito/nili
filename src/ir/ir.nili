@@ -79,7 +79,7 @@ pub struct SlotRef {
 pub enum Builtin {
     Print,
     Panic,
-    // a function from the c runtime, named by runtime
+    // a function from the runtime, named by runtime
     Runtime,
 }
 
