@@ -58,12 +58,6 @@ ikwid func push_text(file: *u8, line: u32, column: u32, s: *Text, text: str) {
     nili_string_push(file, line, column, s, text.as_ptr(), len(text));
 }
 
-extern func nili_string_new(file: *u8, line: u32, column: u32, out: *Text) {
-    ikwid {
-        empty(out);
-    }
-}
-
 extern func nili_string_push(file: *u8, line: u32, column: u32, s: *Text, bytes: *u8, count: int) {
     ikwid {
         if count == 0 {

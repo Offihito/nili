@@ -138,7 +138,6 @@ func compound_op(op: token.Kind) -> ir.Op {
 
 // String's methods are c functions named after them
 func string_function(name: str) -> str {
-    if name == "new" { return "nili_string_new"; }
     if name == "from" { return "nili_string_from"; }
     if name == "push" { return "nili_string_push"; }
     if name == "push_char" { return "nili_string_push_char"; }
@@ -1350,6 +1349,9 @@ impl Lowerer {
         mut f = -1;
         if is_runtime {
             name = self.field_name(callee);
+            if self.named(name, "new") {
+                return ir.zero(type.STRING);
+            }
             instr.is_builtin = true;
             instr.builtin = ir.Builtin.Runtime;
             instr.runtime = string_function(self.s.tree.toks[name].text);
@@ -1707,12 +1709,10 @@ impl Lowerer {
         self.runtime(e, name, &args, type.VOID);
     }
 
-// f"...": a new String with each part pushed on, a value through to_string first
+    // f"...": a new String with each part pushed on, a value through to_string first
     func lower_format(mut self, e: int, start: int, count: int) -> ir.Operand {
         out = self.hidden_slot(type.STRING);
-        none: Vec[ir.Operand] = Vec.new();
-        made = self.runtime(e, "nili_string_new", &none, type.STRING);
-        self.store(out, made);
+        self.store(out, ir.zero(type.STRING));
         for i in 0..count {
             mut part = self.s.tree.lists[start + i];
             mut has_spec = false;

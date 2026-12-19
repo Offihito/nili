@@ -17,12 +17,16 @@ ikwid func panic(message: str) {
     exit(3);
 }
 
+// globals that own memory start empty, with nothing to run first
+mut last_line: String = String.new();
+
 struct Point { x: int, y: int }
 
 func line(out: String, more: String) -> String {
     mut grown = out;
     grown.push(more);
     grown.push("\n");
+    last_line = grown.clone();
     return grown;
 }
 
