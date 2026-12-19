@@ -120,8 +120,6 @@ pub struct Codegen {
     module: *u8,
     builder: *u8,
     str_type: *u8,
-    printf_type: *u8,
-    printf_func: *u8,
     memcmp_type: *u8,
     memcmp_func: *u8,
     panic_type: *u8,
@@ -133,8 +131,6 @@ pub struct Codegen {
     slice_type: *u8,
     string_type: *u8,
     vec_type: *u8,
-    format_float_type: *u8,
-    format_float_func: *u8,
     malloc_type: *u8,
     malloc_func: *u8,
     free_type: *u8,
@@ -342,8 +338,6 @@ pub func new(l: lower.Lowerer, source: str, freestanding: bool) -> Codegen {
         module: nothing,
         builder: nothing,
         str_type: nothing,
-        printf_type: nothing,
-        printf_func: nothing,
         memcmp_type: nothing,
         memcmp_func: nothing,
         panic_type: nothing,
@@ -355,8 +349,6 @@ pub func new(l: lower.Lowerer, source: str, freestanding: bool) -> Codegen {
         slice_type: nothing,
         string_type: nothing,
         vec_type: nothing,
-        format_float_type: nothing,
-        format_float_func: nothing,
         malloc_type: nothing,
         malloc_func: nothing,
         free_type: nothing,
@@ -576,7 +568,7 @@ impl Codegen {
         }
     }
 
-    // c strings for printf, they need the trailing zero
+    // c strings, they need the trailing zero
     func const_cstr(mut self, text: str) -> *u8 {
         ikwid {
             bytes = text.bytes();
@@ -859,50 +851,6 @@ impl Codegen {
             return slot;
         }
     }
-
-    // writes the utf-8 bytes of a char into a 4 byte buffer and returns the byte count
-    func emit_utf8(mut self, value: *u8, buffer: *u8) -> *u8 {
-        ikwid {
-            bu = self.builder;
-            t32 = self.i32_type();
-            t8 = llvm.LLVMInt8TypeInContext(self.context);
-            uge = i32(llvm.INT_UGE);
-            eq = i32(llvm.INT_EQ);
-
-            extra2 = llvm.LLVMBuildZExt(bu, llvm.LLVMBuildICmp(bu, uge, value, self.i32_const(128), ""), t32, "");
-            extra3 = llvm.LLVMBuildZExt(bu, llvm.LLVMBuildICmp(bu, uge, value, self.i32_const(2048), ""), t32, "");
-            extra4 = llvm.LLVMBuildZExt(bu, llvm.LLVMBuildICmp(bu, uge, value, self.i32_const(65536), ""), t32, "");
-            length = llvm.LLVMBuildAdd(bu, self.i32_const(1),
-                llvm.LLVMBuildAdd(bu, extra2, llvm.LLVMBuildAdd(bu, extra3, extra4, ""), ""), "");
-
-            // byte 0 is a length prefix plus the highest bits
-            prefix = llvm.LLVMBuildSelect(bu, llvm.LLVMBuildICmp(bu, eq, length, self.i32_const(1), ""), self.i32_const(0),
-                llvm.LLVMBuildSelect(bu, llvm.LLVMBuildICmp(bu, eq, length, self.i32_const(2), ""), self.i32_const(192),
-                llvm.LLVMBuildSelect(bu, llvm.LLVMBuildICmp(bu, eq, length, self.i32_const(3), ""), self.i32_const(224),
-                                     self.i32_const(240), ""), ""), "");
-            shift0 = llvm.LLVMBuildMul(bu, llvm.LLVMBuildSub(bu, length, self.i32_const(1), ""), self.i32_const(6), "");
-            mut bytes: Vec[*u8] = Vec.new();
-            bytes.push(llvm.LLVMBuildOr(bu, prefix, llvm.LLVMBuildLShr(bu, value, shift0, ""), ""));
-
-            // the other bytes carry six bits each, bytes past the length are never printed
-            for k in 1..4 {
-                left = llvm.LLVMBuildSub(bu, length, self.i32_const(1 + k), "");
-                positive = llvm.LLVMBuildICmp(bu, i32(llvm.INT_SGT), left, self.i32_const(0), "");
-                shift = llvm.LLVMBuildSelect(bu, positive, llvm.LLVMBuildMul(bu, left, self.i32_const(6), ""),
-                                             self.i32_const(0), "");
-                bits = llvm.LLVMBuildAnd(bu, llvm.LLVMBuildLShr(bu, value, shift, ""), self.i32_const(63), "");
-                bytes.push(llvm.LLVMBuildOr(bu, bits, self.i32_const(128), ""));
-            }
-
-            for k in 0..4 {
-                index = one(self.i64_const(k));
-                at = llvm.LLVMBuildGEP2(bu, t8, buffer, index.as_ptr(), 1, "");
-                llvm.LLVMBuildStore(bu, llvm.LLVMBuildTrunc(bu, bytes[k], t8, ""), at);
-            }
-            return length;
-        }
-    }
-
     func emit_panic(mut self, at: ir.Instr, message: *u8, length: *u8) {
         ikwid {
             mut args = three(self.source_name, self.i32_const(at.line), self.i32_const(at.column));
@@ -2230,7 +2178,7 @@ impl Codegen {
         }
     }
 
-    // print writes its arguments separated by spaces and ends the line, like one printf call.
+    // print writes its arguments separated by spaces and ends the line.
     // a freestanding build has the runtime core and nothing that needs an os
     func needs_os(mut self, at: ir.Instr, what: str) -> bool {
         self.place_error(at);
@@ -2245,63 +2193,42 @@ impl Codegen {
                 return self.needs_os(at, "print");
             }
             bu = self.builder;
-            mut args: Vec[*u8] = Vec.new();
-            args.push(self.nothing);
-            mut format = String.new();
-
             for i in 0..at.arg_count {
                 o = self.l.m.args[at.args + i];
                 mut value = self.operand(o);
                 if i > 0 {
-                    format.push(" ");
+                    self.print_bytes(" ");
                 }
 
                 // sized numbers print through their 64 bit kin
-                mut t = o.ty;
-                if type.is_float(t) && t != type.FLOAT {
-                    value = llvm.LLVMBuildFPExt(bu, value, self.llvm_type(type.FLOAT), "");
-                    t = type.FLOAT;
-                } else if type.is_integer(t) && type.bits(t) < 64 {
-                    mut signed = 0;
-                    if type.is_signed(t) {
-                        signed = 1;
+                t = o.ty;
+                if type.is_float(t) {
+                    if t != type.FLOAT {
+                        value = llvm.LLVMBuildFPExt(bu, value, self.llvm_type(type.FLOAT), "");
                     }
-                    value = llvm.LLVMBuildIntCast2(bu, value, self.llvm_type(type.INT), i32(signed), "");
+                    self.call_print("nili_print_float", one(value));
+                } else if type.is_integer(t) {
+                    if type.bits(t) < 64 {
+                        mut signed = 0;
+                        if type.is_signed(t) {
+                            signed = 1;
+                        }
+                        value = llvm.LLVMBuildIntCast2(bu, value, self.llvm_type(type.INT), i32(signed), "");
+                    }
                     if type.is_signed(t) {
-                        t = type.INT;
+                        self.call_print("nili_print_int", one(value));
                     } else {
-                        t = type.UINT;
+                        self.call_print("nili_print_uint", one(value));
                     }
-                }
-
-                if t == type.INT {
-                    format.push("%lld");
-                    args.push(value);
-                } else if t == type.UINT {
-                    format.push("%llu");
-                    args.push(value);
-                } else if t == type.FLOAT {
-                    format.push("%.*s");
-                    buffer = self.entry_alloca(llvm.LLVMArrayType2(llvm.LLVMInt8TypeInContext(self.context), 32));
-                    format_args = two(buffer, value);
-                    length = llvm.LLVMBuildCall2(bu, self.format_float_type, self.format_float_func,
-                                                 format_args.as_ptr(), 2, "");
-                    args.push(llvm.LLVMBuildTrunc(bu, length, self.i32_type(), ""));
-                    args.push(buffer);
                 } else if t == type.BOOL {
-                    format.push("%s");
-                    args.push(llvm.LLVMBuildSelect(bu, value, self.const_cstr("true"), self.const_cstr("false"), ""));
+                    text = llvm.LLVMBuildSelect(bu, value, self.const_cstr("true"), self.const_cstr("false"), "");
+                    length = llvm.LLVMBuildSelect(bu, value, self.i64_const(4), self.i64_const(5), "");
+                    self.call_print("nili_print_text", two(text, length));
                 } else if t == type.STR || t == type.STRING {
-                    // shortcut: %.*s takes an int length, strings over 2gb get cut
-                    format.push("%.*s");
-                    length = llvm.LLVMBuildExtractValue(bu, value, 1, "");
-                    args.push(llvm.LLVMBuildTrunc(bu, length, self.i32_type(), ""));
-                    args.push(llvm.LLVMBuildExtractValue(bu, value, 0, ""));
+                    self.call_print("nili_print_text", two(llvm.LLVMBuildExtractValue(bu, value, 0, ""),
+                                                           llvm.LLVMBuildExtractValue(bu, value, 1, "")));
                 } else if t == type.CHAR {
-                    format.push("%.*s");
-                    buffer = self.entry_alloca(llvm.LLVMArrayType2(llvm.LLVMInt8TypeInContext(self.context), 4));
-                    args.push(self.emit_utf8(value, buffer));
-                    args.push(buffer);
+                    self.call_print("nili_print_char", one(value));
                 } else {
                     mut message = String.from("printing ");
                     message.push(self.l.s.types.name(o.ty));
@@ -2309,11 +2236,28 @@ impl Codegen {
                     return self.fail(message);
                 }
             }
-
-            format.push("\n");
-            args[0] = self.const_cstr(format);
-            llvm.LLVMBuildCall2(bu, self.printf_type, self.printf_func, args.as_ptr(), u32(len(args)), "");
+            none: Vec[*u8] = Vec.new();
+            self.call_print("nili_print_end", none);
             return true;
+        }
+    }
+
+    func print_bytes(mut self, text: str) {
+        self.call_print("nili_print_text", two(self.const_cstr(text), self.i64_const(len(text))));
+    }
+
+    func call_print(mut self, name: str, args: Vec[*u8]) {
+        ikwid {
+            mut types: Vec[*u8] = Vec.new();
+            for i in 0..len(args) {
+                types.push(llvm.LLVMTypeOf(args[i]));
+            }
+            ty = llvm.LLVMFunctionType(self.void_type(), types.as_ptr(), u32(len(args)), 0);
+            mut f = llvm.LLVMGetNamedFunction(self.module, name);
+            if is_null(f) {
+                f = llvm.LLVMAddFunction(self.module, name, ty);
+            }
+            llvm.LLVMBuildCall2(self.builder, ty, f, args.as_ptr(), u32(len(args)), "");
         }
     }
 
@@ -2964,7 +2908,7 @@ impl Codegen {
                 mut length: Vec[u64] = Vec.new();
                 length.push(0);
                 name = from_c(llvm.LLVMGetValueName2(f, length.as_ptr()));
-                runtime = (len(name) > 5 && name.slice(0, 5) == "nili_") || name == "printf";
+                runtime = (len(name) > 5 && name.slice(0, 5) == "nili_");
                 // only a guard, the calls that need an os were already reported where they are
                 if runtime && llvm.LLVMIsDeclaration(f) != 0 && !is_null(llvm.LLVMGetFirstUse(f)) {
                     mut message = String.from("this program needs ");
@@ -3010,17 +2954,9 @@ impl Codegen {
             self.string_type = self.named_struct("String", &string_fields);
             self.vec_type = self.named_struct("Vec", &string_fields);
 
-            printf_params = one(p);
-            self.printf_type = llvm.LLVMFunctionType(t32, printf_params.as_ptr(), 1, 1);
-            self.printf_func = llvm.LLVMAddFunction(self.module, "printf", self.printf_type);
-
             memcmp_params = three(p, p, t64);
             self.memcmp_type = llvm.LLVMFunctionType(t32, memcmp_params.as_ptr(), 3, 0);
             self.memcmp_func = llvm.LLVMAddFunction(self.module, "memcmp", self.memcmp_type);
-
-            format_params = two(p, llvm.LLVMDoubleTypeInContext(c));
-            self.format_float_type = llvm.LLVMFunctionType(t64, format_params.as_ptr(), 2, 0);
-            self.format_float_func = llvm.LLVMAddFunction(self.module, "nili_format_float", self.format_float_type);
 
             malloc_params = one(t64);
             self.malloc_type = llvm.LLVMFunctionType(p, malloc_params.as_ptr(), 1, 0);

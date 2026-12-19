@@ -86,6 +86,78 @@ extern func nili_panic_slice(file: *u8, line: u32, column: u32, start: u64, star
     }
 }
 
+// print puts a line together here and writes it out in one piece
+mut printed: [u8; 1024] = [0; 1024];
+mut printed_count: int = 0;
+
+extern func nili_print_text(bytes: *u8, count: int) {
+    ikwid {
+        if count > 1024 - printed_count {
+            fwrite(ptr_to(printed[0]), 1, uint(printed_count), standard_output());
+            printed_count = 0;
+            if count > 1024 {
+                fwrite(bytes, 1, uint(count), standard_output());
+                return;
+            }
+        }
+        if count > 0 {
+            memcpy(ptr_to(printed[0]).offset(printed_count), bytes, uint(count));
+            printed_count += count;
+        }
+    }
+}
+
+ikwid func print_number(magnitude: u64, negative: bool) {
+    mut buffer: [u8; 24] = [0; 24];
+    end = ptr_to(buffer[0]).offset(24);
+    mut count = digits_of(magnitude, end);
+    if negative {
+        count += 1;
+        end.offset(0 - count).write(45);
+    }
+    nili_print_text(end.offset(0 - count), count);
+}
+
+extern func nili_print_int(value: int) {
+    ikwid {
+        mut magnitude = u64(value);
+        if value < 0 {
+            magnitude = wrapping_sub(u64(0), magnitude);
+        }
+        print_number(magnitude, value < 0);
+    }
+}
+
+extern func nili_print_uint(value: u64) {
+    ikwid {
+        print_number(value, false);
+    }
+}
+
+extern func nili_print_float(value: float) {
+    ikwid {
+        mut buffer: [u8; 32] = [0; 32];
+        at = ptr_to(buffer[0]);
+        nili_print_text(at, nili_format_float(at, value));
+    }
+}
+
+extern func nili_print_char(value: u32) {
+    ikwid {
+        mut bytes: [u8; 4] = [0; 4];
+        at = ptr_to(bytes[0]);
+        nili_print_text(at, utf8_of(value, at));
+    }
+}
+
+extern func nili_print_end() {
+    ikwid {
+        nili_print_text("\n".as_ptr(), 1);
+        fwrite(ptr_to(printed[0]), 1, uint(printed_count), standard_output());
+        printed_count = 0;
+    }
+}
+
 // for std.os, which gives it a nul ended text
 extern func nili_eprint(text: *u8) {
     ikwid {

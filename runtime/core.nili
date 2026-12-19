@@ -129,23 +129,37 @@ extern func nili_string_clone(file: *u8, line: u32, column: u32, out: *Text, byt
     }
 }
 
+// c as utf-8 at out, which has room for 4 bytes, and how many it took
+ikwid func utf8_of(c: u32, out: *u8) -> int {
+    if c < 128 {
+        out.write(u8(c));
+        return 1;
+    }
+    mut count = 2;
+    mut first: u32 = 192;
+    if c >= 65536 {
+        count = 4;
+        first = 240;
+    } else if c >= 2048 {
+        count = 3;
+        first = 224;
+    }
+    mut rest = c;
+    mut i = count - 1;
+    while i > 0 {
+        out.offset(i).write(u8(128 | (rest & 63)));
+        rest = rest >> 6;
+        i -= 1;
+    }
+    out.write(u8(first | rest));
+    return count;
+}
+
 extern func nili_string_push_char(file: *u8, line: u32, column: u32, s: *Text, c: u32) {
     ikwid {
-        if c < 128 {
-            push_byte(file, line, column, s, u8(c));
-        } else if c < 2048 {
-            push_byte(file, line, column, s, u8(192 | (c >> 6)));
-            push_byte(file, line, column, s, u8(128 | (c & 63)));
-        } else if c < 65536 {
-            push_byte(file, line, column, s, u8(224 | (c >> 12)));
-            push_byte(file, line, column, s, u8(128 | ((c >> 6) & 63)));
-            push_byte(file, line, column, s, u8(128 | (c & 63)));
-        } else {
-            push_byte(file, line, column, s, u8(240 | (c >> 18)));
-            push_byte(file, line, column, s, u8(128 | ((c >> 12) & 63)));
-            push_byte(file, line, column, s, u8(128 | ((c >> 6) & 63)));
-            push_byte(file, line, column, s, u8(128 | (c & 63)));
-        }
+        mut bytes: [u8; 4] = [0; 4];
+        at = ptr_to(bytes[0]);
+        nili_string_push(file, line, column, s, at, utf8_of(c, at));
     }
 }
 
