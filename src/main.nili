@@ -1004,6 +1004,9 @@ func test_source(source: &String, names: &Vec[String]) -> String {
 // a line of output, each line of text after it indented
 func indented(text: &String) -> String {
     mut out = String.new();
+    if text.trim() == "" {
+        return out;
+    }
     for line in text.trim().split("\n") {
         out.push("    ");
         out.push(line);
