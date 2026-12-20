@@ -1,0 +1,97 @@
+// http and https through the curl program, which linux, macos and windows 10 and later all have. the url,
+// headers and body go to curl on its stdin, never on its command line, so other users can't see a key in them
+import std.os;
+
+pub struct Response {
+    status: int,
+    body: String,
+}
+
+pub func get(url: str, headers: &Vec[String]) -> Result[Response, String] {
+    return request("GET", url, headers, "");
+}
+
+pub func post(url: str, headers: &Vec[String], body: str) -> Result[Response, String] {
+    return request("POST", url, headers, body);
+}
+
+// any method. a header is "Name: value". Err is for when there was no answer at all, a 404 or 500 is a Response
+pub func request(method: str, url: str, headers: &Vec[String], body: str) -> Result[Response, String] {
+    mut config = String.from("url = ");
+    config.push(quoted(url));
+    config.push("\nrequest = ");
+    config.push(quoted(method));
+    config.push("\n");
+    for h in headers {
+        config.push("header = ");
+        config.push(quoted(h));
+        config.push("\n");
+    }
+    if body != "" {
+        // data-raw keeps a body that starts with @ as it is, data would read a file
+        config.push("data-raw = ");
+        config.push(quoted(body));
+        config.push("\n");
+    }
+    // the status comes last, on a line of its own
+    config.push("write-out = \"\\n%{http_code}\"\n");
+
+    mut args: Vec[String] = Vec.new();
+    args.push(String.from("--silent"));
+    args.push(String.from("--show-error"));
+    args.push(String.from("--location"));
+    args.push(String.from("--config"));
+    args.push(String.from("-"));
+    match os.run("curl", &args, config) {
+        Ok(done) => {
+            if done.code != 0 {
+                mut message = String.new();
+                if done.code == 127 || done.code == 9009 || done.err.contains("not recognized") {
+                    message = String.from("std.http needs the curl program, and it is not there: ");
+                }
+                message.push(done.err.trim());
+                return Err(message);
+            }
+            bytes = done.out.bytes();
+            mut end = len(bytes) - 1;
+            while end >= 0 && bytes[end] != u8('\n') {
+                end -= 1;
+            }
+            if end < 0 {
+                return Err(String.from("curl gave no status"));
+            }
+            match parse_int(done.out.slice(end + 1, len(bytes))) {
+                Some(status) => {
+                    return Ok(Response { status: status, body: done.out.slice(0, end) });
+                }
+                None => {
+                    return Err(String.from("curl gave no status"));
+                }
+            }
+        }
+        Err(e) => {
+            return Err(e);
+        }
+    }
+}
+
+// a value for curl's config, in double quotes with \ " and line ends escaped
+func quoted(text: str) -> String {
+    mut out = String.from("\"");
+    for c in text.chars() {
+        if c == '"' || c == '\\' {
+            out.push_char('\\');
+            out.push_char(c);
+        } else if c == '\n' {
+            out.push("\\n");
+        } else if c == '\r' {
+            out.push("\\r");
+        } else if c == '\t' {
+            out.push("\\t");
+        } else {
+            out.push_char(c);
+        }
+    }
+    out.push("\"");
+    return out;
+}
