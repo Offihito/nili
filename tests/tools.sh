@@ -1,0 +1,39 @@
+#!/bin/sh
+# what agents and scripts read: nili check --json, nili test and the nili mcp server. each case's output and exit
+# code is compared with tests/tools/<case>.want
+nili=$(cd "$(dirname "${1:-build/nili}")" && pwd)/$(basename "${1:-build/nili}")
+cd tests/tools || exit 1
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+
+case_() {
+    name=$1
+    shift
+    "$@" > "$tmp/$name" 2>&1
+    echo "exit $?" >> "$tmp/$name"
+    if ! diff "$name.want" "$tmp/$name" > "$tmp/diff"; then
+        echo "FAIL tools $name:"
+        cat "$tmp/diff"
+        failed=1
+    fi
+}
+
+mcp() {
+    printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nili_check","arguments":{"path":"bad.nili"}}}' \
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nili_run","arguments":{"path":"tests.nili","args":["x"]}}}' \
+        '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nili_test","arguments":{"path":"tests.nili"}}}' \
+        '{"jsonrpc":"2.0","id":5,"method":"nothing"}' | "$nili" mcp | sed 's/"version":"[0-9.]*"/"version":"x"/'
+}
+
+case_ check "$nili" check --json bad.nili
+case_ missing "$nili" check --json missing.nili
+case_ test "$nili" test tests.nili
+case_ test_json "$nili" test --json tests.nili
+case_ mcp mcp
+
+[ "$failed" = 0 ] && echo "tools tests passed"
+exit $failed

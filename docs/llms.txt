@@ -1,0 +1,268 @@
+# Nili, a guide for coding agents
+
+Nili is a small statically typed language that compiles to machine code through LLVM. It has no garbage collector
+and no lifetimes: owned values are freed when their variable goes away, and a reference only lives for the call it
+is passed to. This guide is what you need to write Nili that compiles on the first or second try. The full rules
+are in docs/language.md, and `nili docs` prints this file.
+
+## Work like this
+
+1. Write the code.
+2. Run `nili check --json file.nili`. It prints {"ok":..,"errors":[{"file","line","column","message","help"}]}.
+   Most errors have a help line that says what to change. Fix the first error first, then check again.
+3. Run it with `nili run file.nili args...`, or test it with `nili test file.nili`.
+4. `nili fmt file.nili` lays the file out the standard way.
+
+`nili mcp` is a Model Context Protocol server on stdin and stdout with the tools nili_check, nili_run,
+nili_test, nili_format and nili_docs. For Claude Code: `claude mcp add nili -- nili mcp`.
+
+## A whole program
+
+```nili
+import std.text;
+
+struct Item {
+    name: String,
+    price: int,
+}
+
+func total(items: &Vec[Item]) -> int {
+    mut sum = 0;
+    for item in items {
+        sum += item.price;
+    }
+    return sum;
+}
+
+func main() -> int {
+    mut items: Vec[Item] = Vec.new();
+    items.push(Item { name: String.from("tea"), price: 30 });
+    items.push(Item { name: String.from("cake"), price: 45 });
+    mut names: Vec[String] = Vec.new();
+    for item in items {
+        names.push(item.name.clone());
+    }
+    print(text.join(&names, ", "), "cost", total(&items));
+    return 0;
+}
+```
+
+It prints `tea, cake cost 75`. `main` returns nothing or an `int` exit code from 0 to 255.
+
+## Syntax in short
+
+- Every statement ends with `;`. Blocks always have braces, also a single statement after `if` or `=>`.
+- `x = 1;` declares an immutable variable. `mut x = 1;` declares one that can change, and then `x = 2;` assigns.
+  `x: u8 = 1;` gives the type. Assigning to a variable that is not `mut` is an error.
+- Functions: `func add(a: int, b: int) -> int { return a + b; }`. Parameters can't be assigned to.
+  Functions are found wherever they are in the file, order does not matter.
+- Comments are `//` only.
+- Numbers: `int uint float` are 64 bit, also `i8 i16 i32 u8 u16 u32 f32`. They never convert by themselves:
+  write `float(n)`, `int(x)`, `u8(c)`. Float to int saturates. Overflow and division by zero stop the program.
+- `bool` with `true false && || !`. `char` is one unicode code point, `'a'`, and `int(c)` is its code.
+- `if a { } else if b { } else { }`, `while c { }`, `for i in 0..n { }` (`..=` includes n), `break`,
+  `continue`, `do { } while c;`. `if c { a } else { b }` is also an expression.
+- `match x { 1 | 2 => { } 'a'..='z' => { } _ => { } }`. Every arm has braces. On an enum, cover every variant or
+  end with `_`. Patterns do not nest: `Some(Some(x))` is not allowed, match twice.
+- `if let Some(n) = parse_int(s) { } else { }` and `while let Some(x) = stack.pop() { }`.
+- f strings: `f"{name} is {age}"`, `{x:.2}`, `{n:5}`, `{n:05}`, `{s:<8}`, `{n:x}`. They make a `String`.
+- `defer close();` runs when the block ends.
+- There are no tuples, no classes, no exceptions, no null, no operator overloading, no `+` on text.
+
+## Text
+
+- `str` is a read only view, like a literal `"abc"`. `String` is owned and grows. A `String` goes where a
+  `str` parameter is wanted without anything written. A `str` becomes a `String` with `String.from(s)`.
+- Put text together with an f string or `mut s = String.new(); s.push("..."); s.push_char('x');`. `+` does not
+  work on text.
+- `len(s)` counts bytes, not chars. `s.chars()` is a `Vec[char]`, `s.bytes()` a `Vec[u8]`.
+- Methods: `push(s) push_char(c) contains(s) find(s) -> Option[int] slice(start, end) clone() starts_with(s)
+  ends_with(s) trim() split(sep) -> Vec[String] words() -> Vec[String] chars() bytes()`. `slice` takes byte
+  positions. There is no `to_upper`, `replace` or `len()` method: write those by hand, and use `len(s)`.
+- `to_string(x)` turns a number, bool or char into a `String`. `parse_int(s)` and `parse_float(s)` give an
+  `Option`.
+- Text compares with `==` and `<` in any mix of `str` and `String`.
+
+## Collections
+
+- `Vec[T]`: `v: Vec[int] = Vec.new();` or `Vec.from([1, 2, 3])`. `push(x) pop() -> Option[T] insert(i, x)
+  remove(i) -> T clear() swap(i, j) contains(x)`. `len(v)`, `v[i]`, `v[i] = x`, `v[i].field += 1`.
+  `clone()` only when the items own nothing. A `Vec` can't be sliced, an array can: `a[1..3]`.
+- `Map[K, V]` with keys that are integers, `char`, `bool`, `str` or `String`: `insert(k, v) remove(k)
+  contains(k) keys() -> Vec[K] clear()`, `m[k]` (stops the program when k is missing), and `get(k) ->
+  Option[V]` only when the values own nothing. Loop with `for k in m.keys() { print(m[k]); }`.
+- `Box[T]` for recursive types: `box(x)`.
+- `Option[T]` is `Some(x)` or `None`, `Result[T, E]` is `Ok(x)` or `Err(e)`. Methods: `is_some is_none is_ok
+  is_err unwrap unwrap_or(x)`. `x?` returns `None` or the `Err` from the current function, which must return
+  the same kind.
+- An empty `Vec.new()`, `Map.new()` or `None` needs its type written somewhere: `v: Vec[String] = Vec.new();`.
+
+## Structs, enums, methods, traits
+
+```nili
+struct Point {
+    x: int,
+    y: int,
+}
+
+enum Shape {
+    Square(int),
+    Rect(int, int),
+    Nothing,
+}
+
+impl Point {
+    func origin() -> Point {
+        return Point { x: 0, y: 0 };
+    }
+
+    func sum(&self) -> int {
+        return self.x + self.y;
+    }
+
+    func move_by(mut self, dx: int) {
+        self.x += dx;
+    }
+}
+
+func area(s: &Shape) -> int {
+    match s {
+        Shape.Square(side) => {
+            return side * side;
+        }
+        Shape.Rect(w, h) => {
+            return w * h;
+        }
+        Shape.Nothing => {
+            return 0;
+        }
+    }
+}
+
+func main() {
+    mut p = Point.origin();
+    p.move_by(3);
+    print(p.sum(), area(&Shape.Rect(2, 5)));
+}
+```
+
+- A struct literal gives every field. `&self` reads, `mut self` changes the caller's variable (which must be
+  `mut`), `self` takes the value.
+- Generics: `struct Pair[A, B] { a: A, b: B }`, `func first[T](v: &Vec[T]) -> T`.
+- Traits: `trait Named { func name(&self) -> String; }`, `impl Named for Point { ... }`, and bounds
+  `func f[T: Named](x: &T)`. Built in: `Show` (`func show(&self) -> String`, used by print and f strings),
+  `Eq` (`==`), `Ord` (`func cmp(&self, other: &T) -> int`, for `<`), `Iter` (`func next(mut self) ->
+  Option[T]`, for `for`). `bool` has no `Ord`.
+- `print(a, b)` prints basic values with spaces between them. A struct needs `impl Show` to be printed. An
+  `Option` can't be printed, match it first.
+
+## Ownership, the part that is different
+
+- `String`, `Vec`, `Map`, `Box`, and structs and enums that hold one, own memory. Assigning, passing or returning
+  them moves them. A moved variable can't be used until it gets a new value. Numbers, bool, char, `str` and plain
+  structs are copied.
+- To keep using a value after giving it away, pass a copy: `f(name.clone())`, or lend it: `f(&name)`.
+- `&x` and `&mut x` only go straight into a call. A reference can't be stored in a variable, a field, a `Vec`
+  or an `Option`, and a function can't return one. Write `func f(v: &Vec[int])` and call `f(&v)`.
+- Nothing can be moved out of an index, a field of a non variable, or a box. `s = v[0];` is an error for a
+  `Vec[String]`: use `v[0].clone()`, `v.remove(0)` or `v.pop()`. A field of a call result can't be moved
+  either: `r = make(); x = r.field;`.
+- Something can't be moved inside a loop body unless it gets a new value in the same loop.
+- `for x in v` over a `Vec` of owned items lends each item to `x`; `v` can't change during the loop. Note what
+  to change and do it after, or loop with an index: `for i in 0..len(v) { v[i].count += 1; }`.
+- In one call, a variable is lent `&mut` once, or `&` many times, not both.
+- A closure that uses variables around it is only passed to a `&func(...)` parameter, it can't be stored.
+- Mutable trees and graphs are kept as items in a `Vec` with `int` positions instead of references.
+
+## Errors and panics
+
+- Fallible functions return `Result[T, String]` or `Option[T]`, and callers use `match`, `?` or `unwrap_or`.
+- `panic("why")` stops the program with exit code 101 and the place it happened, and so do overflow, an index
+  out of range, a missing map key, and `unwrap()` on `None` or `Err`.
+- `undo { ... }` takes back every change its block made when a `?` or returned `Err` leaves it.
+
+## Builtins
+
+`print(...)`, `panic(s)`, `len(x)`, `box(x)`, `abs min max`, `to_string(x)`, `parse_int(s)`, `parse_float(s)`,
+`read_line() -> Option[String]` (stdin without the newline, None at the end), `read_file(path) ->
+Result[String, String]`, `write_file(path, text) -> Result[int, String]`, `arg_count()`, `arg(i)` (`arg(0)` is
+the program), `wrapping_add wrapping_sub wrapping_mul`.
+
+## Standard library, `import std.name;` and call `name.function`
+
+- `std.vec`: `sort(&mut v)`, `sort_by(&mut v, less)`, `contains(&v, &x)`, `index_of`, `max_at`, `min_at`,
+  `reverse(&mut v)`, `map(&v, f) -> Vec[U]`, `retain(&mut v, keep)`, `find(&v, test) -> Option[int]`, `any`,
+  `all`, `count`, `fold(&v, start, step)`. The functions get `&T`:
+  `vec.sort_by(&mut people, func(a: &Person, b: &Person) -> bool { return a.age < b.age; });`
+- `std.text`: `join(&parts, sep)`, `repeat(s, n)`, `pad_left(s, width)`, `pad_right(s, width)`.
+- `std.math`: `PI TAU E sqrt cbrt pow exp ln log2 log10 sin cos tan asin acos atan atan2 floor ceil round trunc
+  fmod hypot is_nan radians degrees` on float, `gcd ipow` on int.
+- `std.random`: `r = random.new(seed)` or `random.from_time()`, `r.next() r.below(n) r.between(lo, hi)
+  r.fraction() r.coin()`. Not for secrets.
+- `std.os`: `eprint(s)`, `exit(code)`, `env(name) -> Option[String]`, `now_ms()`, `shell(command) -> int` (the
+  exit code), `is_windows()`, and `run(program, &args, input) -> Result[Output, String]` with `Output { code,
+  out, err }`. `run` passes each argument as it is, without a shell reading it.
+- `std.json`: `parse(text) -> Result[Json, String]`, `write(&v) -> String` (compact, keys sorted),
+  `quote(text)`, and reading by path: `text_at(&v, "choices.0.message")`, `number_at`, `int_at`, `bool_at`,
+  `count_at`, `keys_at`, `has`, `write_at`. `Json` is `Null | Bool(bool) | Number(float) | Text(String) |
+  List(Vec[Json]) | Object(Map[String, Json])`, so build one with `json.Json.Object(map)`.
+- `std.http`, through the curl program: `get(url, &headers)`, `post(url, &headers, body)`,
+  `request(method, url, &headers, body)`, each `-> Result[Response, String]` with `Response { status, body }`.
+  A header is `"Name: value"`. Headers and body never appear on a command line.
+
+```nili
+import std.json;
+
+func main() -> int {
+    match json.parse("{\"user\": {\"name\": \"Ada\", \"langs\": [\"nili\", \"c\"]}}") {
+        Ok(v) => {
+            name = json.text_at(&v, "user.name").unwrap_or(String.from("?"));
+            count = json.count_at(&v, "user.langs").unwrap_or(0);
+            print(f"{name} knows {count}");
+        }
+        Err(e) => {
+            print("bad json:", e);
+            return 1;
+        }
+    }
+    return 0;
+}
+```
+
+## Tests
+
+`nili test file.nili` builds the file and runs every `func test_name()` that starts a line, each in a program
+of its own, so a panic fails only that test. A `main` in the file is fine. `--json` gives the results as json.
+
+```nili
+func double(x: int) -> int {
+    return x * 2;
+}
+
+func test_double() {
+    if double(4) != 8 {
+        panic("double(4) is not 8");
+    }
+}
+```
+
+## Mistakes that come from other languages
+
+| written | in Nili |
+|---|---|
+| `v.len()`, `s.length()` | `len(v)`, `len(s)` |
+| `a + b` on text | `f"{a}{b}"` or `s.push(b)` |
+| `v.append(x)`, `m.put(k, v)` | `v.push(x)`, `m.insert(k, v)` |
+| `let x = 1`, `var`, `const` | `x = 1;`, `mut x = 1;` |
+| `x = 2` on an immutable x | declare it `mut x = 1;` |
+| `fn`, `def`, `function` | `func` |
+| `print(f"...")` with `{}` alone | name what goes in: `f"{x}"` |
+| `null`, `nil` | `Option[T]` with `None` |
+| `try`/`catch` | `Result` with `?` and `match` |
+| `x as float`, `1 + 2.5` | `float(x)`, `1.0 + 2.5` |
+| `s = v[0]` for owned items | `v[0].clone()` or `v.remove(0)` |
+| storing `&x` in a struct | store an index into a `Vec`, or own the value |
+| `match x { 1 => a(), }` | `match x { 1 => { a(); } }` |
+| `Some(Some(x))` as a pattern | match one level at a time |
+| `for (i, x) in ...` | `for i in 0..len(v) { x = v[i]; }` for copied items |
+| `print(option)` | match it, or `unwrap_or(...)` first |

@@ -151,6 +151,18 @@ func report(path: str, source: str, line: int, column: int, message: str, help: 
     put(2, out);
 }
 
+// an error with no place in a file, like one that can't be read: printed, or kept like report keeps one
+func complain(path: str, message: str) {
+    if collecting {
+        collected.push(Diag { path: String.from(path), line: 0, column: 0, message: String.from(message),
+                              help: String.new() });
+        return;
+    }
+    mut out = String.from(message);
+    out.push("\n");
+    put(2, out);
+}
+
 // -t prints every token: line:column, the kind padded to 16, the text
 func tokenize(source: str) -> int {
     mut lex = lexer.new(source);
@@ -231,8 +243,8 @@ impl Loader {
             if self.parser.tree.files[i].path == path {
                 if self.states[i] == 1 {
                     mut message = String.from(path);
-                    message.push(": import cycle\n");
-                    put(2, message);
+                    message.push(": import cycle");
+                    complain(path, message);
                     return -1;
                 }
                 return i;
@@ -245,8 +257,8 @@ impl Loader {
             text = runtime_text.std_source(path.slice(4, len(path) - 5));
             if text == "" {
                 mut message = String.from(path);
-                message.push(": no such module in std\n");
-                put(2, message);
+                message.push(": no such module in std");
+                complain(path, message);
                 return -1;
             }
             source = Ok(text);
@@ -260,8 +272,7 @@ impl Loader {
                 at = self.parser.add_file(path, source);
             }
             Err(e) => {
-                put(2, e);
-                put(2, "\n");
+                complain(path, e);
                 return -1;
             }
         }
@@ -883,6 +894,413 @@ func serve() -> int {
 }
 
 
+// ---- nili check --json, nili test, nili mcp and nili docs: for scripts and coding agents
+
+struct Report {
+    status: int,
+    text: String,
+}
+
+// the errors kept in collected, as a json list
+func errors_json() -> String {
+    mut out = String.from("[");
+    for i in 0..len(collected) {
+        if i > 0 {
+            out.push(",");
+        }
+        out.push("{\"file\":");
+        out.push(lsp.quote(&collected[i].path));
+        out.push(",\"line\":");
+        out.push(to_string(collected[i].line));
+        out.push(",\"column\":");
+        out.push(to_string(collected[i].column));
+        out.push(",\"message\":");
+        out.push(lsp.quote(&collected[i].message));
+        out.push(",\"help\":");
+        out.push(lsp.quote(&collected[i].help));
+        out.push("}");
+    }
+    out.push("]");
+    return out;
+}
+
+func json_bool(b: bool) -> str {
+    if b {
+        return "true";
+    }
+    return "false";
+}
+
+// a build or a check with its errors kept instead of printed
+func check_kept(path: str, mode: str, out_path: str) -> int {
+    collected = Vec.new();
+    collecting = true;
+    status = check(path, mode, out_path);
+    collecting = false;
+    return status;
+}
+
+// nili check --json: {"ok":false,"errors":[{"file":..,"line":..,"column":..,"message":..,"help":..}]}
+func check_json(path: str) -> Report {
+    status = check_kept(path, "c", "");
+    mut text = String.from("{\"ok\":");
+    text.push(json_bool(status == 0));
+    text.push(",\"errors\":");
+    text.push(errors_json());
+    text.push("}");
+    return Report { status: status, text: text };
+}
+
+// the tests of a file: every func test_name() that starts a line.
+// shortcut: found in the text rather than the tree, which is right as long as nili only has line comments
+func test_names(source: &String) -> Vec[String] {
+    mut names: Vec[String] = Vec.new();
+    for line in source.split("\n") {
+        if line.starts_with("func test_") {
+            match line.find("(") {
+                Some(at) => {
+                    if at + 1 < len(line) && line.slice(at, at + 2) == "()" {
+                        names.push(line.slice(5, at));
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    return names;
+}
+
+// the file with a main that runs the test named by its first argument. a main of its own is renamed, so a
+// program can keep its tests next to it. nothing moves, so errors keep their lines
+func test_source(source: &String, names: &Vec[String]) -> String {
+    mut text = String.new();
+    mut rest = source.clone();
+    if rest.starts_with("func main(") {
+        text.push("func nili_test_main(");
+        rest = rest.slice(10, len(rest));
+    }
+    match rest.find("\nfunc main(") {
+        Some(at) => {
+            text.push(rest.slice(0, at));
+            text.push("\nfunc nili_test_main(");
+            text.push(rest.slice(at + 11, len(rest)));
+        }
+        None => {
+            text.push(rest);
+        }
+    }
+    text.push("\nfunc main() -> int {\n    name = arg(1);\n");
+    for name in names {
+        text.push("    if name == \"");
+        text.push(name);
+        text.push("\" {\n        ");
+        text.push(name);
+        text.push("();\n        return 0;\n    }\n");
+    }
+    text.push("    return 2;\n}\n");
+    return text;
+}
+
+// a line of output, each line of text after it indented
+func indented(text: &String) -> String {
+    mut out = String.new();
+    for line in text.trim().split("\n") {
+        out.push("    ");
+        out.push(line);
+        out.push("\n");
+    }
+    return out;
+}
+
+// nili test: each test runs as a program of its own, so a panic fails only that test. with as_json the report
+// is {"ok":..,"errors":[..],"tests":[{"name":..,"ok":..,"code":..,"stdout":..,"stderr":..}]}, else it is for people
+func run_tests(path: str, as_json: bool) -> Report {
+    mut source = String.new();
+    match read_file(path) {
+        Ok(text) => {
+            source = text;
+        }
+        Err(e) => {
+            return tests_failed(path, e, as_json);
+        }
+    }
+    names = test_names(&source);
+    if len(names) == 0 {
+        mut message = String.from(path);
+        message.push(": no tests, a test is a func test_name() with no parameters at the start of a line");
+        return tests_failed(path, message, as_json);
+    }
+
+    dir = platform.temp_dir();
+    exe = platform.create_new(&dir, platform.exe_suffix());
+    if exe == "" {
+        return tests_failed(path, "cannot make a file in the temp directory", as_json);
+    }
+    overlay_path = String.from(path);
+    overlay_text = test_source(&source, &names);
+    mut built = 0;
+    if as_json {
+        built = check_kept(path, "b", exe.clone());
+    } else {
+        built = check(path, "b", exe.clone());
+    }
+    overlay_path = String.new();
+    overlay_text = String.new();
+    if built != 0 {
+        platform.delete(&exe);
+        return tests_failed(path, "", as_json);
+    }
+
+    mut items = String.new();
+    mut human = String.new();
+    mut failed = 0;
+    for name in names {
+        mut argv: Vec[String] = Vec.new();
+        argv.push(exe.clone());
+        argv.push(name.clone());
+        done = platform.run_captured(&argv, &String.new());
+        ok = done.code == 0;
+        if len(items) > 0 {
+            items.push(",");
+        }
+        items.push("{\"name\":");
+        items.push(lsp.quote(name));
+        items.push(",\"ok\":");
+        items.push(json_bool(ok));
+        items.push(",\"code\":");
+        items.push(to_string(done.code));
+        items.push(",\"stdout\":");
+        items.push(lsp.quote(&done.out));
+        items.push(",\"stderr\":");
+        items.push(lsp.quote(&done.err));
+        items.push("}");
+        if ok {
+            human.push("ok   ");
+            human.push(name);
+            human.push("\n");
+        } else {
+            failed += 1;
+            human.push("FAIL ");
+            human.push(name);
+            human.push("\n");
+            human.push(indented(&done.out));
+            human.push(indented(&done.err));
+        }
+    }
+    platform.delete(&exe);
+    human.push(to_string(len(names) - failed));
+    human.push(" passed, ");
+    human.push(to_string(failed));
+    human.push(" failed\n");
+    mut status = 0;
+    if failed > 0 {
+        status = 1;
+    }
+    if !as_json {
+        return Report { status: status, text: human };
+    }
+    mut text = String.from("{\"ok\":");
+    text.push(json_bool(failed == 0));
+    text.push(",\"errors\":[],\"tests\":[");
+    text.push(items);
+    text.push("]}");
+    return Report { status: status, text: text };
+}
+
+// no test ran. message is why, empty when the build said it already
+func tests_failed(path: str, message: str, as_json: bool) -> Report {
+    if !as_json {
+        if message != "" {
+            complain(path, message);
+        }
+        return Report { status: 1, text: String.new() };
+    }
+    if message != "" {
+        collected = Vec.new();
+        collecting = true;
+        complain(path, message);
+        collecting = false;
+    }
+    mut text = String.from("{\"ok\":false,\"errors\":");
+    text.push(errors_json());
+    text.push(",\"tests\":[]}");
+    return Report { status: 1, text: text };
+}
+
+// builds a program and runs it with args and input, everything it does as json:
+// {"ok":true,"code":..,"stdout":..,"stderr":..}, or {"ok":false,"errors":[..]} when it does not build
+func run_json(path: str, args: &Vec[String], input: &String) -> String {
+    dir = platform.temp_dir();
+    exe = platform.create_new(&dir, platform.exe_suffix());
+    if exe == "" {
+        collected = Vec.new();
+        complain(path, "cannot make a file in the temp directory");
+        mut text = String.from("{\"ok\":false,\"errors\":");
+        text.push(errors_json());
+        text.push("}");
+        return text;
+    }
+    if check_kept(path, "b", exe.clone()) != 0 {
+        platform.delete(&exe);
+        mut text = String.from("{\"ok\":false,\"errors\":");
+        text.push(errors_json());
+        text.push("}");
+        return text;
+    }
+    mut argv: Vec[String] = Vec.new();
+    argv.push(exe.clone());
+    for a in args {
+        argv.push(a.clone());
+    }
+    done = platform.run_captured(&argv, input);
+    platform.delete(&exe);
+    mut text = String.from("{\"ok\":true,\"code\":");
+    text.push(to_string(done.code));
+    text.push(",\"stdout\":");
+    text.push(lsp.quote(&done.out));
+    text.push(",\"stderr\":");
+    text.push(lsp.quote(&done.err));
+    text.push("}");
+    return text;
+}
+
+// the guide to the language for agents, docs/llms.txt
+func docs() -> String {
+    return runtime_text.doc_source("llms.txt");
+}
+
+MCP_TOOLS = "{\"tools\":[{\"name\":\"nili_check\",\"description\":\"Type checks a Nili program without building it. Returns JSON: ok, and errors with file, line, column, message and help. Paths are relative to where the server runs.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"the main .nili file\"}},\"required\":[\"path\"]}},{\"name\":\"nili_run\",\"description\":\"Builds a Nili program and runs it. Returns JSON: ok, code, stdout and stderr, or the errors when it does not build. A program that never ends blocks the server.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"input\":{\"type\":\"string\",\"description\":\"stdin\"}},\"required\":[\"path\"]}},{\"name\":\"nili_test\",\"description\":\"Runs every func test_name() in a file, each as its own program, so a panic fails one test. Returns JSON: ok, build errors, and per test name, ok, code, stdout and stderr.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"nili_format\",\"description\":\"Formats a .nili file in place.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"nili_docs\",\"description\":\"The Nili language guide: syntax, ownership rules, the standard library and the errors people hit most. Read it before writing Nili.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}";
+
+// one tool call, the text it answers with. error is set when the call itself went wrong
+struct ToolAnswer {
+    text: String,
+    error: bool,
+}
+
+func call_tool(name: &String, args: &String) -> ToolAnswer {
+    path = lsp.as_string(&lsp.field(args, "path"));
+    if name == "nili_docs" {
+        return ToolAnswer { text: docs(), error: false };
+    }
+    if path == "" {
+        return ToolAnswer { text: String.from("path is missing"), error: true };
+    }
+    if name == "nili_check" {
+        report = check_json(path);
+        return ToolAnswer { text: report.text, error: false };
+    }
+    if name == "nili_test" {
+        report = run_tests(path, true);
+        return ToolAnswer { text: report.text, error: false };
+    }
+    if name == "nili_run" {
+        mut run_args: Vec[String] = Vec.new();
+        for raw in lsp.items(&lsp.field(args, "args")) {
+            run_args.push(lsp.as_string(raw));
+        }
+        input = lsp.as_string(&lsp.field(args, "input"));
+        return ToolAnswer { text: run_json(path, &run_args, &input), error: false };
+    }
+    if name == "nili_format" {
+        match read_file(path) {
+            Ok(source) => {
+                match fmt.format(source) {
+                    Ok(text) => {
+                        if text == source {
+                            return ToolAnswer { text: String.from("already formatted"), error: false };
+                        }
+                        match write_file(path, text) {
+                            Ok(n) => {
+                                return ToolAnswer { text: String.from("formatted"), error: false };
+                            }
+                            Err(e) => {
+                                return ToolAnswer { text: e, error: true };
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        return ToolAnswer { text: e, error: true };
+                    }
+                }
+            }
+            Err(e) => {
+                return ToolAnswer { text: e, error: true };
+            }
+        }
+    }
+    mut text = String.from("no tool named ");
+    text.push(name.clone());
+    return ToolAnswer { text: text, error: true };
+}
+
+// one json-rpc message per line, as mcp has it on stdin and stdout. print is flushed when read_line waits
+func mcp_answer(id: &String, result: &String) {
+    mut out = String.from("{\"jsonrpc\":\"2.0\",\"id\":");
+    out.push(id.clone());
+    out.push(",\"result\":");
+    out.push(result.clone());
+    out.push("}");
+    print(out);
+}
+
+func mcp_error(id: &String, code: int, message: str) {
+    mut out = String.from("{\"jsonrpc\":\"2.0\",\"id\":");
+    out.push(id.clone());
+    out.push(",\"error\":{\"code\":");
+    out.push(to_string(code));
+    out.push(",\"message\":");
+    out.push(lsp.quote(&String.from(message)));
+    out.push("}}");
+    print(out);
+}
+
+// nili mcp: a model context protocol server, so an agent can check, run and test nili and read its guide
+func mcp() -> int {
+    while true {
+        match read_line() {
+            Some(line) => {
+                id = lsp.field(&line, "id");
+                // a notification has no id and gets no answer
+                if len(id) == 0 {
+                    continue;
+                }
+                method = lsp.as_string(&lsp.field(&line, "method"));
+                params = lsp.field(&line, "params");
+                if method == "initialize" {
+                    mut version = lsp.field(&params, "protocolVersion");
+                    if len(version) == 0 {
+                        version = String.from("\"2025-06-18\"");
+                    }
+                    mut result = String.from("{\"protocolVersion\":");
+                    result.push(version);
+                    result.push(",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"nili\",\"version\":\"");
+                    result.push(VERSION);
+                    result.push("\"},\"instructions\":\"Nili is a small compiled language. Call nili_docs before writing Nili, then nili_check after every change and fix what it reports; its help lines say how.\"}");
+                    mcp_answer(&id, &result);
+                } else if method == "ping" {
+                    mcp_answer(&id, &String.from("{}"));
+                } else if method == "tools/list" {
+                    mcp_answer(&id, &String.from(MCP_TOOLS));
+                } else if method == "tools/call" {
+                    answer = call_tool(&lsp.as_string(&lsp.field(&params, "name")), &lsp.field(&params, "arguments"));
+                    mut result = String.from("{\"content\":[{\"type\":\"text\",\"text\":");
+                    result.push(lsp.quote(&answer.text));
+                    result.push("}],\"isError\":");
+                    result.push(json_bool(answer.error));
+                    result.push("}");
+                    mcp_answer(&id, &result);
+                } else {
+                    mcp_error(&id, -32601, "nili mcp does not do that");
+                }
+            }
+            None => {
+                return 0;
+            }
+        }
+    }
+    return 0;
+}
+
 func main() -> int {
     count = arg_count();
     mode = arg(1);
@@ -947,13 +1365,43 @@ func main() -> int {
     if count == 2 && mode == "lsp" {
         return serve();
     }
+    if count == 2 && mode == "mcp" {
+        return mcp();
+    }
+    if count == 2 && mode == "docs" {
+        put(1, docs());
+        return 0;
+    }
+    // check and test take --json first, then the file
+    as_json = count == 4 && arg(2) == "--json";
+    if (count == 3 || as_json) && mode == "check" {
+        if !as_json {
+            return check(arg(2), "c", "");
+        }
+        report = check_json(arg(3));
+        print(report.text);
+        return report.status;
+    }
+    if (count == 3 || as_json) && mode == "test" {
+        report = run_tests(arg(count - 1), as_json);
+        if as_json {
+            print(report.text);
+        } else {
+            put(1, report.text);
+        }
+        return report.status;
+    }
 
-    put(2, "usage: nili -t|-p|-c|-i|-l <file>\n");
+    put(2, "usage: nili check [--json] <file>, the errors without building\n");
+    put(2, "       nili test [--json] <file>, runs every func test_name() in it\n");
+    put(2, "       nili -t|-p|-c|-i|-l <file>\n");
     put(2, "       nili build <file> -o <out> [-O0..-O3] [-Ldir -lname -Wl,opt -static lib.a...]\n");
     put(2, "       nili build <file> -o <out.o> --freestanding [--target x86_64|aarch64|riscv64]\n");
     put(2, "       nili run <file> [args...]\n");
     put(2, "       nili fmt [--check] <file>...\n");
     put(2, "       nili lsp, a language server on stdin and stdout\n");
+    put(2, "       nili mcp, a model context protocol server on stdin and stdout, for coding agents\n");
+    put(2, "       nili docs, the language guide for agents\n");
     put(2, "       nili --version\n");
     return 1;
 }

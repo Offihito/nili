@@ -1,0 +1,2 @@
+{"ok":false,"errors":[],"tests":[{"name":"test_add","ok":true,"code":0,"stdout":"","stderr":""},{"name":"test_broken","ok":false,"code":101,"stdout":"about to fail\n","stderr":"panic at tests.nili:14:9: 1 + 1 is not 3\n"}]}
+exit 1

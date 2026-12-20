@@ -1,0 +1,21 @@
+func add(a: int, b: int) -> int {
+    return a + b;
+}
+
+func test_add() {
+    if add(2, 2) != 4 {
+        panic("2 + 2");
+    }
+}
+
+func test_broken() {
+    print("about to fail");
+    if add(1, 1) != 3 {
+        panic("1 + 1 is not 3");
+    }
+}
+
+func main() -> int {
+    print(add(1, 2));
+    return 0;
+}

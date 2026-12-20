@@ -1,0 +1,6 @@
+ok   test_add
+FAIL test_broken
+    about to fail
+    panic at tests.nili:14:9: 1 + 1 is not 3
+1 passed, 1 failed
+exit 1

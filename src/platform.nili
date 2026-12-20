@@ -216,6 +216,11 @@ pub func run(argv: &Vec[String]) -> int {
 
 // the same, with the exit code the program gave, 128 and the signal when one ended it
 pub ikwid func run_status(argv: &Vec[String]) -> int {
+    return exit_code(int(system(shell_line(argv, &Vec.new()))));
+}
+
+// the line the shell gets: every argument quoted, then the redirections, each to a file
+func shell_line(argv: &Vec[String], redirect: &Vec[String]) -> String {
     windows = is_windows();
     mut command = String.new();
     if windows {
@@ -226,22 +231,77 @@ pub ikwid func run_status(argv: &Vec[String]) -> int {
         if i > 0 {
             command.push(" ");
         }
-        if windows {
-            command.push(quote_windows(&argv[i]));
+        command.push(quote(&argv[i]));
+    }
+    // "<" then a path, ">" then a path and so on
+    for i in 0..len(redirect) {
+        if i % 2 == 0 {
+            command.push(" ");
+            command.push(redirect[i].clone());
         } else {
-            command.push(quote_posix(&argv[i]));
+            command.push(quote(&redirect[i]));
         }
     }
     if windows {
         command.push("\"");
     }
-    status = int(system(command));
-    // posix system gives a wait status, windows the exit code itself
-    if windows || status < 0 {
+    return command;
+}
+
+func quote(arg: &String) -> String {
+    if is_windows() {
+        return quote_windows(arg);
+    }
+    return quote_posix(arg);
+}
+
+// posix system gives a wait status, windows the exit code itself
+func exit_code(status: int) -> int {
+    if is_windows() || status < 0 {
         return status;
     }
     if status & 0x7f != 0 {
         return 128 + (status & 0x7f);
     }
     return (status >> 8) & 0xff;
+}
+
+// what a program run by run_captured did
+pub struct Captured {
+    code: int,
+    out: String,
+    err: String,
+}
+
+// runs a program with input on its stdin and keeps what it writes. code is -1 when it could not be started
+pub ikwid func run_captured(argv: &Vec[String], input: &String) -> Captured {
+    dir = temp_dir();
+    mut paths: Vec[String] = Vec.new();
+    for suffix in [".in", ".out", ".err"] {
+        paths.push(create_new(&dir, suffix));
+    }
+    mut done = Captured { code: -1, out: String.new(), err: String.from("cannot make a temp file") };
+    if paths[0] != "" && paths[1] != "" && paths[2] != "" {
+        match write_file(paths[0], input) {
+            Ok(n) => {
+                mut redirect: Vec[String] = Vec.new();
+                for i in 0..3 {
+                    redirect.push(String.from(["<", ">", "2>"][i]));
+                    redirect.push(paths[i].clone());
+                }
+                done.code = exit_code(int(system(shell_line(argv, &redirect))));
+                done.out = read_file(paths[1]).unwrap_or(String.new());
+                done.err = read_file(paths[2]).unwrap_or(String.new());
+            }
+            Err(e) => {
+                done.err = e;
+            }
+        }
+    }
+    for i in 0..3 {
+        if paths[i] != "" {
+            delete(&paths[i]);
+        }
+    }
+    return done;
 }

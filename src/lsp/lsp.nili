@@ -234,6 +234,30 @@ pub func first_item(json: &String) -> String {
     return piece(&cs, start, value_end(&cs, start));
 }
 
+// the raw json of each item of an array
+pub func items(json: &String) -> Vec[String] {
+    cs = json.chars();
+    mut out: Vec[String] = Vec.new();
+    mut i = skip_space(&cs, 0);
+    if i >= len(cs) || cs[i] != '[' {
+        return out;
+    }
+    i = skip_space(&cs, i + 1);
+    if i < len(cs) && cs[i] == ']' {
+        return out;
+    }
+    while i < len(cs) {
+        end = value_end(&cs, i);
+        out.push(piece(&cs, i, end));
+        i = skip_space(&cs, end);
+        if i >= len(cs) || cs[i] != ',' {
+            return out;
+        }
+        i = skip_space(&cs, i + 1);
+    }
+    return out;
+}
+
 func hex_value(c: char) -> u32 {
     if c >= '0' && c <= '9' {
         return u32(c) - u32('0');

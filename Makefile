@@ -63,11 +63,12 @@ STD_SRC = $(sort $(wildcard std/*.nili))
 RUNTIME_SRC = $(sort $(wildcard runtime/*.nili))
 
 # BUILD tells compilers apart, so one never links a runtime another one left in the cache
-$(RUNTIME_TEXT): $(COMPILER_SRC) $(RUNTIME_SRC) $(STD_SRC) runtime/text.sh
+$(RUNTIME_TEXT): $(COMPILER_SRC) $(RUNTIME_SRC) $(STD_SRC) docs/llms.txt runtime/text.sh
 	{ echo '// made by make from runtime/ and std/, edit those instead'; \
 	  echo "pub BUILD = \"$$(cat $(COMPILER_SRC) | cksum)\";"; \
 	  sh runtime/text.sh runtime_source $(RUNTIME_SRC); \
-	  sh runtime/text.sh std_source $(STD_SRC); } > $(RUNTIME_TEXT)
+	  sh runtime/text.sh std_source $(STD_SRC); \
+	  sh runtime/text.sh doc_source docs/llms.txt; } > $(RUNTIME_TEXT)
 
 # lld starts every cpu llvm knows, and llvm its plugin polly. nili has no use for those, so they get empty functions
 # and stay out of a static build
@@ -84,6 +85,7 @@ test: $(TARGET)
 	sh tests/golden.sh $(TARGET)
 	sh tests/run.sh $(TARGET)
 	sh tests/errors.sh $(TARGET)
+	sh tests/tools.sh $(TARGET)
 	sh tests/book.sh $(TARGET)
 	NM=$(LLVM_BIN)/llvm-nm READELF=$(LLVM_BIN)/llvm-readelf sh tests/freestanding.sh $(TARGET)
 	STRIP=$(LLVM_BIN)/llvm-strip sh tests/bootstrap.sh $(TARGET) $(NILI_LIBS)
