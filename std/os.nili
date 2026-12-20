@@ -20,12 +20,31 @@ pub ikwid func env(name: str) -> Option[String] {
     return Some(from_c(value));
 }
 
-// runs a command through the shell, its exit status
+// runs a command through the shell, its exit code. 128 and the signal when a signal ended it
 pub ikwid func shell(command: str) -> int {
-    return int(c.system(command));
+    return exit_code(int(c.system(command)));
+}
+
+pub func is_windows() -> bool {
+    match env("OS") {
+        Some(name) => { return name == "Windows_NT"; }
+        None => { return false; }
+    }
+}
+
+// posix system and pclose give a wait status, windows the exit code itself
+func exit_code(status: int) -> int {
+    if is_windows() || status < 0 {
+        return status;
+    }
+    if status & 0x7f != 0 {
+        return 128 + (status & 0x7f);
+    }
+    return (status >> 8) & 0xff;
 }
 
 // milliseconds since 1970-01-01 utc
 pub ikwid func now_ms() -> int {
     return int(c.nili_now_ms());
 }
+
