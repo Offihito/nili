@@ -298,18 +298,13 @@ extern func nili_write_file(file: *u8, line: u32, column: u32, out: *ResultInt, 
     }
 }
 
-// for std.os: the stdout of a command the shell runs, to read until it ends
-extern func nili_pipe_open(command: *u8) -> *u8 {
+// for std.os: runs a program with its three streams in files. on posix line goes to the shell and already names
+// the files, on windows it is only the program and its arguments. a wait status on posix, the exit code on windows
+extern func nili_run(line: *u8, input: *u8, output: *u8, errors: *u8) -> i32 {
     ikwid {
         fflush(standard_output());
-        return pipe_open(command);
-    }
-}
-
-// a wait status on posix, the exit code on windows
-extern func nili_pipe_close(file: *u8) -> i32 {
-    ikwid {
-        return pipe_close(file);
+        fflush(standard_error());
+        return run_line(line, input, output, errors);
     }
 }
 

@@ -1,5 +1,9 @@
-extern func _wpopen(command: *u16, mode: *u16) -> *u8;
-extern func _pclose(file: *u8) -> i32;
+extern func CreateFileW(path: *u16, access: u32, share: u32, security: *u64, how: u32, flags: u32, template: *u8) -> *u8;
+extern func CreateProcessW(program: *u16, line: *u16, process_security: *u8, thread_security: *u8, inherit: i32,
+                           flags: u32, environment: *u8, directory: *u16, startup: *u64, info: *u64) -> i32;
+extern func WaitForSingleObject(handle: *u8, ms: u32) -> u32;
+extern func GetExitCodeProcess(handle: *u8, code: *u32) -> i32;
+extern func CloseHandle(handle: *u8) -> i32;
 extern func _wremove(path: *u16) -> i32;
 
 extern func _wfopen(path: *u16, mode: *u16) -> *u8;
@@ -108,21 +112,61 @@ extern func nili_now_ms() -> int {
     return (int(now) - 116444736000000000) / 10000;
 }
 
-// cmd.exe runs the command, and the exit code comes back as it is
-ikwid func pipe_open(command: *u8) -> *u8 {
-    wide = wide_from_utf8(command);
-    mode = wide_from_utf8("rb\0".as_ptr());
-    mut file: *u8 = ptr_from(0);
-    if !is_null(wide) && !is_null(mode) {
-        file = _wpopen(wide, mode);
+// a file handle the started program inherits, null when the file can't be opened
+ikwid func inherited(path: *u8, writes: bool) -> *u8 {
+    // SECURITY_ATTRIBUTES: its size, no descriptor, and inherit
+    mut security: [u64; 3] = [24, 0, 1];
+    wide = wide_from_utf8(path);
+    if is_null(wide) {
+        return ptr_from(0);
     }
+    // GENERIC_READ and OPEN_EXISTING, or GENERIC_WRITE and CREATE_ALWAYS, both letting others read
+    mut access: u32 = 0x80000000;
+    mut how: u32 = 3;
+    if writes {
+        access = 0x40000000;
+        how = 2;
+    }
+    handle = CreateFileW(wide, access, 1, ptr_to(security[0]), how, 0x80, ptr_from(0));
     free(ptr_from(uint(wide)));
-    free(ptr_from(uint(mode)));
-    return file;
+    if uint(handle) == 0xFFFFFFFFFFFFFFFF {
+        return ptr_from(0);
+    }
+    return handle;
 }
 
-ikwid func pipe_close(file: *u8) -> i32 {
-    return _pclose(file);
+// windows starts the program itself, so no cmd.exe reads %names% in the arguments. line is the program and its
+// arguments quoted the way programs split them again. the exit code, -1 when it could not be started
+ikwid func run_line(line: *u8, input: *u8, output: *u8, errors: *u8) -> i32 {
+    handles = [inherited(input, false), inherited(output, true), inherited(errors, true)];
+    wide = wide_from_utf8(line);
+    mut code: u32 = 0xFFFFFFFF;
+    if !is_null(wide) && !is_null(handles[0]) && !is_null(handles[1]) && !is_null(handles[2]) {
+        // STARTUPINFOW, 104 bytes: cb, STARTF_USESTDHANDLES in dwFlags at 60, the three handles from 80 on
+        mut startup: [u64; 13] = [0; 13];
+        startup[0] = 104;
+        startup[7] = u64(0x100) << 32;
+        startup[10] = uint(handles[0]);
+        startup[11] = uint(handles[1]);
+        startup[12] = uint(handles[2]);
+        // PROCESS_INFORMATION: the process, its thread and their ids
+        mut info: [u64; 3] = [0; 3];
+        if CreateProcessW(ptr_from(0), wide, ptr_from(0), ptr_from(0), 1, 0, ptr_from(0), ptr_from(0),
+                          ptr_to(startup[0]), ptr_to(info[0])) != 0 {
+            process: *u8 = ptr_from(info[0]);
+            WaitForSingleObject(process, 0xFFFFFFFF);
+            GetExitCodeProcess(process, ptr_to(code));
+            CloseHandle(process);
+            CloseHandle(ptr_from(info[1]));
+        }
+    }
+    for i in 0..3 {
+        if !is_null(handles[i]) {
+            CloseHandle(handles[i]);
+        }
+    }
+    free(ptr_from(uint(wide)));
+    return i32(code);
 }
 
 // the temp directory of windows already belongs to the user alone

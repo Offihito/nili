@@ -32,7 +32,6 @@ pub extern func nili_now_ms() -> i64;
 pub extern func fread(data: *u8, size: uint, count: uint, file: *u8) -> uint;
 pub extern func fwrite(data: *u8, size: uint, count: uint, file: *u8) -> uint;
 pub extern func fclose(file: *u8) -> i32;
-pub extern func nili_pipe_open(command: str) -> *u8;
-pub extern func nili_pipe_close(file: *u8) -> i32;
+pub extern func nili_run(line: str, input: str, output: str, errors: str) -> i32;
 pub extern func nili_create_private(path: str) -> *u8;
 pub extern func nili_delete(path: str) -> i32;

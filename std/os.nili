@@ -32,7 +32,7 @@ pub func is_windows() -> bool {
     }
 }
 
-// posix system and pclose give a wait status, windows the exit code itself
+// posix system gives a wait status, windows the exit code itself
 func exit_code(status: int) -> int {
     if is_windows() || status < 0 {
         return status;
@@ -59,62 +59,41 @@ pub struct Output {
 // stderr comes back. code is its exit code, and a program that is not there gives one that is not 0, err says why
 pub ikwid func run(program: str, args: &Vec[String], input: str) -> Result[Output, String] {
     windows = is_windows();
-    in_path = temp_file(input);
-    err_path = temp_file("");
-    if in_path == "" || err_path == "" {
-        delete(&in_path);
-        delete(&err_path);
+    mut paths: Vec[String] = Vec.new();
+    paths.push(temp_file(input));
+    paths.push(temp_file(""));
+    paths.push(temp_file(""));
+    if paths[0] == "" || paths[1] == "" || paths[2] == "" {
+        for i in 0..3 {
+            delete(&paths[i]);
+        }
         return Err(String.from("cannot make a temp file"));
     }
-    mut command = String.new();
-    // cmd /c drops the first and the last quote of the whole line
-    if windows {
-        command.push("\"");
-    }
-    command.push(quote(program, windows));
+    mut line = quote(program, windows);
     for a in args {
-        command.push(" ");
-        command.push(quote(a, windows));
+        line.push(" ");
+        line.push(quote(a, windows));
     }
-    command.push(" <");
-    command.push(quote(&in_path, windows));
-    command.push(" 2>");
-    command.push(quote(&err_path, windows));
-    if windows {
-        command.push("\"");
+    // windows starts the program itself, a posix shell is told where the streams go
+    if !windows {
+        line.push(" <");
+        line.push(quote(&paths[0], false));
+        line.push(" >");
+        line.push(quote(&paths[1], false));
+        line.push(" 2>");
+        line.push(quote(&paths[2], false));
     }
-
-    pipe = c.nili_pipe_open(command);
-    if is_null(pipe) {
-        delete(&in_path);
-        delete(&err_path);
+    status = int(c.nili_run(line, paths[0], paths[1], paths[2]));
+    out = read_file(paths[1]).unwrap_or(String.new());
+    err = read_file(paths[2]).unwrap_or(String.new());
+    for i in 0..3 {
+        delete(&paths[i]);
+    }
+    if windows && status == -1 {
         mut message = String.from("cannot start ");
         message.push(program);
-        return Err(message);
+        return Ok(Output { code: -1, out: out, err: message });
     }
-    mut bytes: Vec[u8] = Vec.new();
-    mut chunk: Vec[u8] = Vec.new();
-    for i in 0..4096 {
-        chunk.push(0);
-    }
-    mut got: uint = 1;
-    while got > 0 {
-        got = c.fread(chunk.as_ptr(), 1, 4096, pipe);
-        for i in 0..int(got) {
-            bytes.push(chunk[i]);
-        }
-    }
-    status = int(c.nili_pipe_close(pipe));
-    // shortcut: stdout ends at its first zero byte, read it as bytes if a program ever needs those
-    bytes.push(0);
-    out = from_c(bytes.as_ptr());
-    mut err = String.new();
-    match read_file(err_path) {
-        Ok(text) => { err = text; }
-        Err(e) => {}
-    }
-    delete(&in_path);
-    delete(&err_path);
     return Ok(Output { code: exit_code(status), out: out, err: err });
 }
 

@@ -46,7 +46,7 @@ pub func request(method: str, url: str, headers: &Vec[String], body: str) -> Res
         Ok(done) => {
             if done.code != 0 {
                 mut message = String.new();
-                if done.code == 127 || done.code == 9009 || done.err.contains("not recognized") {
+                if done.code == 127 || done.code == -1 {
                     message = String.from("std.http needs the curl program, and it is not there: ");
                 }
                 message.push(done.err.trim());
