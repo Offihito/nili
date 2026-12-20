@@ -1,0 +1,592 @@
+// json in and out. parse gives a Json, write turns one back into text, and the *_at functions read a value
+// deep inside one by its path, like "content.0.text", without a match per level
+
+pub enum Json {
+    Null,
+    Bool(bool),
+    // shortcut: every number is a float, so integers past 2^53 lose digits. keep the text if one ever needs them
+    Number(float),
+    Text(String),
+    List(Vec[Json]),
+    Object(Map[String, Json]),
+}
+
+// nesting deeper than this is refused, so text from outside can't use up the stack
+MAX_DEPTH = 500;
+
+struct Reader {
+    cs: Vec[char],
+    pos: int,
+    depth: int,
+}
+
+impl Reader {
+    func peek(&self) -> char {
+        if self.pos < len(self.cs) {
+            return self.cs[self.pos];
+        }
+        return '\0';
+    }
+
+    func skip_space(mut self) {
+        while self.pos < len(self.cs) {
+            c = self.cs[self.pos];
+            if c != ' ' && c != '\n' && c != '\t' && c != '\r' {
+                return;
+            }
+            self.pos += 1;
+        }
+    }
+
+    func word(mut self, w: str) -> bool {
+        for c in w {
+            if self.peek() != c {
+                return false;
+            }
+            self.pos += 1;
+        }
+        return true;
+    }
+
+    // "what at line:column"
+    func fail(&self, what: str) -> String {
+        mut line = 1;
+        mut column = 1;
+        for i in 0..min(self.pos, len(self.cs)) {
+            if self.cs[i] == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
+        mut out = String.from(what);
+        out.push(" at ");
+        out.push(to_string(line));
+        out.push(":");
+        out.push(to_string(column));
+        return out;
+    }
+}
+
+// the json in text, or what is wrong with it and where
+pub func parse(text: str) -> Result[Json, String] {
+    mut r = Reader { cs: text.chars(), pos: 0, depth: 0 };
+    match value(&mut r) {
+        Ok(v) => {
+            r.skip_space();
+            if r.pos < len(r.cs) {
+                return Err(r.fail("more text after the value"));
+            }
+            return Ok(v);
+        }
+        Err(e) => {
+            return Err(e);
+        }
+    }
+}
+
+func hex_digit(c: char) -> int {
+    if c >= '0' && c <= '9' {
+        return int(c) - int('0');
+    }
+    if c >= 'a' && c <= 'f' {
+        return int(c) - int('a') + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return int(c) - int('A') + 10;
+    }
+    return -1;
+}
+
+// the four hex digits after \u, -1 when they are not there
+func hex4(r: &mut Reader) -> int {
+    mut n = 0;
+    for i in 0..4 {
+        d = hex_digit(r.peek());
+        if d < 0 {
+            return -1;
+        }
+        n = n * 16 + d;
+        r.pos += 1;
+    }
+    return n;
+}
+
+func text(r: &mut Reader) -> Result[String, String] {
+    r.pos += 1;
+    mut out = String.new();
+    while true {
+        if r.pos >= len(r.cs) {
+            return Err(r.fail("a text that never ends"));
+        }
+        c = r.cs[r.pos];
+        r.pos += 1;
+        if c == '"' {
+            return Ok(out);
+        }
+        if int(c) < 0x20 {
+            r.pos -= 1;
+            return Err(r.fail("a control character in a text"));
+        }
+        if c != '\\' {
+            out.push_char(c);
+            continue;
+        }
+        e = r.peek();
+        r.pos += 1;
+        if e == '"' || e == '\\' || e == '/' {
+            out.push_char(e);
+        } else if e == 'n' {
+            out.push_char('\n');
+        } else if e == 't' {
+            out.push_char('\t');
+        } else if e == 'r' {
+            out.push_char('\r');
+        } else if e == 'b' {
+            out.push_char('\u{8}');
+        } else if e == 'f' {
+            out.push_char('\u{c}');
+        } else if e == 'u' {
+            mut code = hex4(r);
+            if code < 0 {
+                return Err(r.fail("\\u without four hex digits"));
+            }
+            // a character past the first 65536 comes as two halves
+            if code >= 0xD800 && code < 0xDC00 && r.word("\\u") {
+                low = hex4(r);
+                if low >= 0xDC00 && low < 0xE000 {
+                    code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00);
+                } else {
+                    code = 0xFFFD;
+                }
+            } else if code >= 0xD800 && code < 0xE000 {
+                code = 0xFFFD;
+            }
+            out.push_char(char(code));
+        } else {
+            r.pos -= 1;
+            return Err(r.fail("an unknown escape"));
+        }
+    }
+    return Ok(out);
+}
+
+func digits(r: &mut Reader) -> int {
+    mut n = 0;
+    while r.peek() >= '0' && r.peek() <= '9' {
+        r.pos += 1;
+        n += 1;
+    }
+    return n;
+}
+
+// only what json allows: no +, no leading zeros, no . without digits, no inf
+func number(r: &mut Reader) -> Result[Json, String] {
+    start = r.pos;
+    if r.peek() == '-' {
+        r.pos += 1;
+    }
+    if r.peek() == '0' {
+        r.pos += 1;
+    } else if digits(r) == 0 {
+        return Err(r.fail("a number without digits"));
+    }
+    if r.peek() == '.' {
+        r.pos += 1;
+        if digits(r) == 0 {
+            return Err(r.fail("a number without digits after ."));
+        }
+    }
+    if r.peek() == 'e' || r.peek() == 'E' {
+        r.pos += 1;
+        if r.peek() == '+' || r.peek() == '-' {
+            r.pos += 1;
+        }
+        if digits(r) == 0 {
+            return Err(r.fail("a number without digits after e"));
+        }
+    }
+    mut s = String.new();
+    for i in start..r.pos {
+        s.push_char(r.cs[i]);
+    }
+    match parse_float(s) {
+        Some(n) => {
+            return Ok(Json.Number(n));
+        }
+        None => {
+            return Err(r.fail("a number out of range"));
+        }
+    }
+}
+
+func value(r: &mut Reader) -> Result[Json, String] {
+    r.skip_space();
+    c = r.peek();
+    if c == '"' {
+        match text(r) {
+            Ok(s) => {
+                return Ok(Json.Text(s));
+            }
+            Err(e) => {
+                return Err(e);
+            }
+        }
+    }
+    if c == '-' || (c >= '0' && c <= '9') {
+        return number(r);
+    }
+    if c == '[' || c == '{' {
+        if r.depth >= MAX_DEPTH {
+            return Err(r.fail("nesting too deep"));
+        }
+        r.depth += 1;
+        mut out: Result[Json, String] = Err(String.new());
+        if c == '[' {
+            out = list(r);
+        } else {
+            out = object(r);
+        }
+        r.depth -= 1;
+        return out;
+    }
+    if r.word("null") {
+        return Ok(Json.Null);
+    }
+    if r.word("true") {
+        return Ok(Json.Bool(true));
+    }
+    if r.word("false") {
+        return Ok(Json.Bool(false));
+    }
+    if c == '\0' {
+        return Err(r.fail("the end where a value should be"));
+    }
+    return Err(r.fail("not a json value"));
+}
+
+func list(r: &mut Reader) -> Result[Json, String] {
+    r.pos += 1;
+    mut items: Vec[Json] = Vec.new();
+    r.skip_space();
+    if r.peek() == ']' {
+        r.pos += 1;
+        return Ok(Json.List(items));
+    }
+    while true {
+        match value(r) {
+            Ok(v) => {
+                items.push(v);
+            }
+            Err(e) => {
+                return Err(e);
+            }
+        }
+        r.skip_space();
+        if r.peek() == ']' {
+            r.pos += 1;
+            return Ok(Json.List(items));
+        }
+        if r.peek() != ',' {
+            return Err(r.fail("expected , or ]"));
+        }
+        r.pos += 1;
+    }
+    return Ok(Json.List(items));
+}
+
+func object(r: &mut Reader) -> Result[Json, String] {
+    r.pos += 1;
+    mut fields: Map[String, Json] = Map.new();
+    r.skip_space();
+    if r.peek() == '}' {
+        r.pos += 1;
+        return Ok(Json.Object(fields));
+    }
+    while true {
+        r.skip_space();
+        if r.peek() != '"' {
+            return Err(r.fail("expected a key in quotes"));
+        }
+        mut key = String.new();
+        match text(r) {
+            Ok(k) => {
+                key = k;
+            }
+            Err(e) => {
+                return Err(e);
+            }
+        }
+        r.skip_space();
+        if r.peek() != ':' {
+            return Err(r.fail("expected :"));
+        }
+        r.pos += 1;
+        match value(r) {
+            Ok(v) => {
+                fields.insert(key, v);
+            }
+            Err(e) => {
+                return Err(e);
+            }
+        }
+        r.skip_space();
+        if r.peek() == '}' {
+            r.pos += 1;
+            return Ok(Json.Object(fields));
+        }
+        if r.peek() != ',' {
+            return Err(r.fail("expected , or }"));
+        }
+        r.pos += 1;
+    }
+    return Ok(Json.Object(fields));
+}
+
+// text as a json string, quotes included
+pub func quote(text: str) -> String {
+    mut out = String.new();
+    push_quoted(text, &mut out);
+    return out;
+}
+
+func push_quoted(text: str, out: &mut String) {
+    out.push_char('"');
+    for c in text.chars() {
+        if c == '"' {
+            out.push("\\\"");
+        } else if c == '\\' {
+            out.push("\\\\");
+        } else if c == '\n' {
+            out.push("\\n");
+        } else if c == '\r' {
+            out.push("\\r");
+        } else if c == '\t' {
+            out.push("\\t");
+        } else if int(c) < 0x20 {
+            out.push("\\u00");
+            out.push_char("0123456789abcdef".chars()[int(c) / 16]);
+            out.push_char("0123456789abcdef".chars()[int(c) % 16]);
+        } else {
+            out.push_char(c);
+        }
+    }
+    out.push_char('"');
+}
+
+// the json as compact text. the keys of an object come sorted, so the same value always gives the same text
+pub func write(v: &Json) -> String {
+    mut out = String.new();
+    write_to(v, &mut out);
+    return out;
+}
+
+func sort(names: &mut Vec[String]) {
+    for i in 1..len(names) {
+        mut j = i;
+        while j > 0 && names[j - 1] > names[j] {
+            names.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
+func write_number(n: float, out: &mut String) {
+    // json has no inf or nan
+    if n != n || n - n != 0.0 {
+        out.push("null");
+    } else if n == float(int(n)) && abs(n) < 1e15 {
+        out.push(to_string(int(n)));
+    } else {
+        out.push(to_string(n));
+    }
+}
+
+func write_to(v: &Json, out: &mut String) {
+    match v {
+        Json.Null => {
+            out.push("null");
+        }
+        Json.Bool(b) => {
+            if b {
+                out.push("true");
+            } else {
+                out.push("false");
+            }
+        }
+        Json.Number(n) => {
+            write_number(n, out);
+        }
+        Json.Text(s) => {
+            push_quoted(s, out);
+        }
+        Json.List(items) => {
+            out.push_char('[');
+            for i in 0..len(items) {
+                if i > 0 {
+                    out.push_char(',');
+                }
+                write_to(&items[i], out);
+            }
+            out.push_char(']');
+        }
+        Json.Object(fields) => {
+            mut keys = fields.keys();
+            sort(&mut keys);
+            out.push_char('{');
+            for i in 0..len(keys) {
+                if i > 0 {
+                    out.push_char(',');
+                }
+                push_quoted(keys[i], out);
+                out.push_char(':');
+                write_to(&fields[keys[i]], out);
+            }
+            out.push_char('}');
+        }
+    }
+}
+
+// ---- reading by path
+
+// what a path led to. kind is 0 when it led nowhere, else 1 + the variant's place in Json
+struct Found {
+    kind: int,
+    flag: bool,
+    number: float,
+    text: String,
+    count: int,
+    keys: Vec[String],
+    raw: String,
+}
+
+// a path is keys and list positions between dots: "" is v itself, "choices.0.message" goes three levels down
+func walk(v: &Json, parts: &Vec[String], at: int, raw: bool, found: &mut Found) {
+    if at == len(parts) {
+        if raw {
+            found.raw = write(v);
+        }
+        match v {
+            Json.Null => {
+                found.kind = 1;
+            }
+            Json.Bool(b) => {
+                found.kind = 2;
+                found.flag = b;
+            }
+            Json.Number(n) => {
+                found.kind = 3;
+                found.number = n;
+            }
+            Json.Text(s) => {
+                found.kind = 4;
+                found.text = s.clone();
+            }
+            Json.List(items) => {
+                found.kind = 5;
+                found.count = len(items);
+            }
+            Json.Object(fields) => {
+                found.kind = 6;
+                found.count = len(fields);
+                mut keys = fields.keys();
+                sort(&mut keys);
+                found.keys = keys;
+            }
+        }
+        return;
+    }
+    match v {
+        Json.List(items) => {
+            match parse_int(parts[at]) {
+                Some(i) => {
+                    if i >= 0 && i < len(items) {
+                        walk(&items[i], parts, at + 1, raw, found);
+                    }
+                }
+                None => {}
+            }
+        }
+        Json.Object(fields) => {
+            if fields.contains(&parts[at]) {
+                walk(&fields[parts[at]], parts, at + 1, raw, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+func find(v: &Json, path: str, raw: bool) -> Found {
+    mut parts: Vec[String] = Vec.new();
+    if path != "" {
+        parts = path.split(".");
+    }
+    mut found = Found { kind: 0, flag: false, number: 0.0, text: String.new(), count: 0, keys: Vec.new(),
+                        raw: String.new() };
+    walk(v, &parts, 0, raw, &mut found);
+    return found;
+}
+
+// whether the path leads to a value, null included
+pub func has(v: &Json, path: str) -> bool {
+    return find(v, path, false).kind != 0;
+}
+
+// the text at path, None when there is none or it is not a text
+pub func text_at(v: &Json, path: str) -> Option[String] {
+    f = find(v, path, false);
+    if f.kind == 4 {
+        return Some(f.text);
+    }
+    return None;
+}
+
+pub func number_at(v: &Json, path: str) -> Option[float] {
+    f = find(v, path, false);
+    if f.kind == 3 {
+        return Some(f.number);
+    }
+    return None;
+}
+
+// a number with nothing after the point
+pub func int_at(v: &Json, path: str) -> Option[int] {
+    f = find(v, path, false);
+    if f.kind == 3 && f.number == float(int(f.number)) {
+        return Some(int(f.number));
+    }
+    return None;
+}
+
+pub func bool_at(v: &Json, path: str) -> Option[bool] {
+    f = find(v, path, false);
+    if f.kind == 2 {
+        return Some(f.flag);
+    }
+    return None;
+}
+
+// how many items a list, or fields an object, has. None for anything else
+pub func count_at(v: &Json, path: str) -> Option[int] {
+    f = find(v, path, false);
+    if f.kind == 5 || f.kind == 6 {
+        return Some(f.count);
+    }
+    return None;
+}
+
+// the keys of an object, sorted. empty for anything else
+pub func keys_at(v: &Json, path: str) -> Vec[String] {
+    f = find(v, path, false);
+    return f.keys;
+}
+
+// the value at path written as json, to keep or to parse again
+pub func write_at(v: &Json, path: str) -> Option[String] {
+    f = find(v, path, true);
+    if f.kind != 0 {
+        return Some(f.raw);
+    }
+    return None;
+}

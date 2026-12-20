@@ -1,0 +1,37 @@
+import std.json;
+
+func show(text: str) {
+    match json.parse(text) {
+        Ok(v) => { print(json.write(&v)); }
+        Err(e) => { print("error:", e); }
+    }
+}
+
+func main() -> int {
+    show("{\"b\": [1, 2.5, -0, 1e3, true, null], \"a\": \"x\\n\\u00e9\\ud83d\\ude00\\\"\"}");
+    show("[1, 2,]");
+    show("01");
+    show("{\"a\" 1}");
+    show("\"abc");
+    show("[1] x");
+    show("  ");
+    show("[1e400]");
+    mut deep = String.new();
+    for i in 0..1000 { deep.push("["); }
+    show(deep);
+    match json.parse("{\"choices\": [{\"message\": {\"content\": \"hi\", \"n\": 3, \"ok\": false}}], \"e\": {}}") {
+        Ok(v) => {
+            print(json.text_at(&v, "choices.0.message.content").unwrap_or(String.from("?")));
+            print(json.int_at(&v, "choices.0.message.n").unwrap_or(-1), json.bool_at(&v, "choices.0.message.ok").unwrap_or(true));
+            print(json.count_at(&v, "choices").unwrap_or(-1), json.count_at(&v, "e").unwrap_or(-1), json.has(&v, "choices.1"), json.has(&v, "x.y"));
+            print(json.text_at(&v, "choices.0.message.n").is_none(), json.keys_at(&v, "choices.0.message")[1]);
+            print(json.write_at(&v, "choices.0").unwrap_or(String.from("?")));
+        }
+        Err(e) => { print("error:", e); }
+    }
+    mut m: Map[String, json.Json] = Map.new();
+    m.insert(String.from("model"), json.Json.Text(String.from("tab\there")));
+    m.insert(String.from("max"), json.Json.Number(1024.0));
+    print(json.write(&json.Json.Object(m)), json.quote("\u{1}"));
+    return 0;
+}

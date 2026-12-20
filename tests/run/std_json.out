@@ -1,0 +1,16 @@
+{"a":"x\né😀\"","b":[1,2.5,0,1000,true,null]}
+error: not a json value at 1:7
+error: more text after the value at 1:2
+error: expected : at 1:6
+error: a text that never ends at 1:5
+error: more text after the value at 1:5
+error: the end where a value should be at 1:3
+error: a number out of range at 1:7
+error: nesting too deep at 1:501
+hi
+3 false
+1 0 false false
+true n
+{"message":{"content":"hi","n":3,"ok":false}}
+{"max":1024,"model":"tab\there"} "\u0001"
+exit 0
