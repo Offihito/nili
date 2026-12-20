@@ -1,0 +1,5 @@
+tests/errors/help_move_item.nili:4:18: error: cannot move String out of here, it owns memory
+ 4 |     first = names[0];
+   |                  ^
+   = help: take the item out with remove(i) or pop(), or keep a copy with .clone()
+exit 1

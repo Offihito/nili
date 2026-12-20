@@ -761,6 +761,83 @@ impl Sema {
         return self.help(f1("did you mean '", self.types.infos[a].field_names[best[0]], "'?"));
     }
 
+    // the word of names, split by spaces, closest to name, empty when none is. names other languages use for
+    // these methods count too, and len, which is a builtin that people often call as a method
+    func closest_word(&self, name: int, names: str) -> String {
+        asked = self.text(name);
+        if asked == "len" || asked == "length" || asked == "size" || asked == "count" {
+            return String.from("len");
+        }
+        words = String.from(names).split(" ");
+        aliases = "append:push add:push push_back:push push_str:push put:insert set:insert has:contains includes:contains delete:remove erase:remove strip:trim".split(" ");
+        for i in 0..len(aliases) {
+            pair = aliases[i].split(":");
+            if pair[0] == asked && words.contains(&pair[1]) {
+                return pair[1].clone();
+            }
+        }
+        mut best: Vec[int] = Vec.new();
+        best.push(-1);
+        best.push(3);
+        for i in 0..len(words) {
+            self.consider(name, words[i], &mut best, i);
+        }
+        if best[0] < 0 {
+            return String.new();
+        }
+        return words[best[0]].clone();
+    }
+
+    func suggest_word(mut self, name: int, names: str) -> bool {
+        word = self.closest_word(name, names);
+        if word == "" {
+            return false;
+        }
+        if word == "len" {
+            return self.help(String.from("len is not a method, write len(x)"));
+        }
+        return self.help(f1("did you mean '", word, "'?"));
+    }
+
+    // the method of owner closest to name
+    func suggest_method(mut self, owner: int, name: int) -> bool {
+        mut names = String.new();
+        for i in 0..len(self.symbols) {
+            if self.symbols[i].owner == owner && self.symbols[i].name >= 0 {
+                names.push(" ");
+                names.push(self.tree.toks[self.symbols[i].name].text);
+            }
+        }
+        return self.suggest_word(name, names.trim());
+    }
+
+    // how to get from the type found to the one wanted, when it is one of the usual slips
+    func mismatch_help(mut self, want: int, found: int) -> bool {
+        if is_numeric(want) && is_numeric(found) {
+            return self.help(f2("numbers never convert by themselves, write ", self.tname(want), "(...) around the ",
+                                self.tname(found), ""));
+        }
+        if want == type.STRING && found == type.STR {
+            return self.help(String.from("make a String of it with String.from(...)"));
+        }
+        if (want == type.STRING || want == type.STR) && (is_numeric(found) || found == type.CHAR || found == type.BOOL) {
+            return self.help(String.from("to_string(...) turns it into a String"));
+        }
+        if self.generic_of(found) == type.Generic.Option && self.generic_of(want) != type.Generic.Option {
+            return self.help(String.from("it may be None: match it, or take the value out with ? or unwrap_or(...)"));
+        }
+        if self.generic_of(found) == type.Generic.Result && self.generic_of(want) != type.Generic.Result {
+            return self.help(String.from("it may be an Err: match it, or pass the error on with ?"));
+        }
+        if self.kind(found) == type.Kind.Ref && self.elem(found) == want {
+            return self.help(String.from("this takes the value itself, drop the &"));
+        }
+        if self.kind(want) == type.Kind.Ref && self.elem(want) == found {
+            return self.help(String.from("lend it with & in front, or &mut when the function changes it"));
+        }
+        return false;
+    }
+
     // the items of a for loop are lent to its variable, changing them would pull them out from under it
     func not_looped(mut self, sym: int, name: int) -> bool {
         if sym < 0 || self.symbols[sym].looped == 0 {
@@ -2607,7 +2684,8 @@ impl Sema {
         // String and str compare by their bytes either way round
         is_text = (l == type.STR || l == type.STRING) && (r == type.STR || r == type.STRING);
         if l != r && !is_text {
-            return self.fail_expr(e, f2("mismatched types ", self.tname(l), " and ", self.tname(r), ""));
+            self.fail_expr(e, f2("mismatched types ", self.tname(l), " and ", self.tname(r), ""));
+            return self.mismatch_help(l, r);
         }
 
         is_equality = op == token.Kind.EqualEqual || op == token.Kind.BangEqual;
@@ -2646,7 +2724,11 @@ impl Sema {
             }
         }
         if !allowed {
-            return self.fail_expr(e, f1("operator not supported for ", self.tname(l), ""));
+            self.fail_expr(e, f1("operator not supported for ", self.tname(l), ""));
+            if l == type.STRING || l == type.STR {
+                return self.help(String.from("text has no +, put it together with f\"{a}{b}\" or push onto a mut String"));
+            }
+            return false;
         }
         if is_arithmetic {
             self.notes[e].ty = l;
@@ -2845,7 +2927,15 @@ impl Sema {
             self.notes[call].helper = Helper.Unwrap;
         }
         if wanted < 0 {
-            return self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(self.ty(base)), ""));
+            self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(self.ty(base)), ""));
+            mut names = "is_ok is_err unwrap unwrap_or";
+            if is_option {
+                names = "is_some is_none unwrap unwrap_or";
+            }
+            if self.closest_word(name, names) != "" {
+                return self.suggest_word(name, names);
+            }
+            return self.help(String.from("match it to get at the value inside, or take it out with ? or unwrap_or(...)"));
         }
         if len(args) != wanted {
             return self.fail_expr(call, f2("expected ", to_string(wanted), " arguments, got ", to_string(len(args)), ""));
@@ -2939,7 +3029,8 @@ impl Sema {
         counts.push(2);
         wanted = self.method_args(name, &names, &counts);
         if wanted < 0 {
-            return self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(vec), ""));
+            self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(vec), ""));
+            return self.suggest_word(name, "push pop insert remove clear contains clone as_ptr swap");
         }
         if len(args) != wanted {
             return self.fail_expr(call, f2("expected ", to_string(wanted), " arguments, got ", to_string(len(args)), ""));
@@ -3074,7 +3165,8 @@ impl Sema {
         counts.push(0);
         wanted = self.method_args(name, &names, &counts);
         if wanted < 0 {
-            return self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(map), ""));
+            self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(map), ""));
+            return self.suggest_word(name, "insert get contains remove keys clear");
         }
         if len(args) != wanted {
             return self.fail_expr(call, f2("expected ", to_string(wanted), " arguments, got ", to_string(len(args)), ""));
@@ -3123,7 +3215,8 @@ impl Sema {
         }
         args = self.call_args(call);
         if wanted == 2 {
-            return self.fail_tok(name, f1("no method '", self.text(name), "' in Vec"));
+            self.fail_tok(name, f1("no method '", self.text(name), "' in Vec"));
+            return self.suggest_word(name, "new from");
         }
         if len(args) != wanted {
             return self.fail_expr(call, f2("expected ", to_string(wanted), " arguments, got ", to_string(len(args)), ""));
@@ -3363,6 +3456,11 @@ impl Sema {
         }
         if method < 0 {
             self.fail_tok(name, f2("no method '", self.text(name), "' in ", self.tname(owner), ""));
+            if is_text {
+                self.suggest_method(type.STRING, name);
+            } else {
+                self.suggest_method(owner, name);
+            }
             return FAIL;
         }
         if is_static && self.symbols[method].has_self {
@@ -3411,7 +3509,8 @@ impl Sema {
             return true;
         }
         if expected != type.UNKNOWN && self.ty(e) != expected {
-            return self.fail_expr(e, f2("expected ", self.tname(expected), ", found ", self.tname(self.ty(e)), ""));
+            self.fail_expr(e, f2("expected ", self.tname(expected), ", found ", self.tname(self.ty(e)), ""));
+            return self.mismatch_help(expected, self.ty(e));
         }
         return self.ty(e) == type.STR || self.take(scope, e);
     }
@@ -3864,7 +3963,8 @@ impl Sema {
         }
         t = self.ty(value);
         if t != expected && t != type.UNKNOWN {
-            return self.fail_expr(value, f2("expected ", self.tname(expected), ", found ", self.tname(t), ""));
+            self.fail_expr(value, f2("expected ", self.tname(expected), ", found ", self.tname(t), ""));
+            return self.mismatch_help(expected, t);
         }
         return self.take(scope, value);
     }
@@ -4351,7 +4451,8 @@ impl Sema {
                     continue;
                 }
                 if at != expected_arg {
-                    return self.fail_expr(arg, f2("expected ", self.tname(expected_arg), ", found ", self.tname(at), ""));
+                    self.fail_expr(arg, f2("expected ", self.tname(expected_arg), ", found ", self.tname(at), ""));
+                    return self.mismatch_help(expected_arg, at);
                 }
                 if !self.take(scope, arg) {
                     return false;
@@ -5062,7 +5163,16 @@ impl Sema {
         }
         // shortcut: moving out of a field, element or box would leave a hole behind, so it is not allowed yet
         self.fail_expr(value, f1("cannot move ", self.tname(self.ty(value)), " out of here, it owns memory"));
-        return self.help(String.from("only a whole variable can be moved, take this part out with remove or pop instead"));
+        match self.tree.exprs[value] {
+            ast.Expr.Index(base, index) => {
+                return self.help(String.from("take the item out with remove(i) or pop(), or keep a copy with .clone()"));
+            }
+            ast.Expr.Field(base, name) => {
+                return self.help(String.from("put the whole value in a variable first and move the field from there, or keep a copy with .clone()"));
+            }
+            _ => {}
+        }
+        return self.help(String.from("only a whole variable can be moved, keep a copy with .clone() instead"));
     }
 
     // arrays and options can be built around a reference, structs never hold one
@@ -5239,7 +5349,8 @@ impl Sema {
         }
         t = self.ty(value);
         if t != expected && t != type.UNKNOWN && expected != type.UNKNOWN {
-            return self.fail_expr(value, f2("expected ", self.tname(expected), ", found ", self.tname(t), ""));
+            self.fail_expr(value, f2("expected ", self.tname(expected), ", found ", self.tname(t), ""));
+            return self.mismatch_help(expected, t);
         }
         return self.take(scope, value);
     }
@@ -5560,7 +5671,11 @@ impl Sema {
             allowed = type.is_integer(self.ty(target));
         }
         if op != token.Kind.Equal && !allowed {
-            return self.fail_stmt(s, f1("operator not supported for ", self.tname(self.ty(target)), ""));
+            self.fail_stmt(s, f1("operator not supported for ", self.tname(self.ty(target)), ""));
+            if self.ty(target) == type.STRING {
+                return self.help(String.from("text has no +=, write x.push(more) instead"));
+            }
+            return false;
         }
         if !self.check_value(scope, value, self.ty(target)) {
             return false;
@@ -7525,7 +7640,16 @@ impl Sema {
     }
 
     func show_help(mut self, t: int) -> bool {
+        if self.generic_of(t) == type.Generic.Option {
+            return self.help(String.from("match it, or print x.unwrap_or(...)"));
+        }
+        if self.generic_of(t) == type.Generic.Result {
+            return self.help(String.from("match it, and print the value or the error"));
+        }
         k = self.kind(t);
+        if k == type.Kind.Vec {
+            return self.help(String.from("print the items one at a time in a for loop"));
+        }
         if k == type.Kind.Struct || k == type.Kind.Enum {
             return self.help(f1("add impl Show for ", self.tname(t), " { func show(&self) -> String { ... } }"));
         }

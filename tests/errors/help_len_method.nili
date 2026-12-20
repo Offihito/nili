@@ -1,0 +1,4 @@
+func main() -> int {
+    s = String.from("abc");
+    return s.len();
+}

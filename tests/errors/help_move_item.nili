@@ -1,0 +1,6 @@
+func main() -> int {
+    mut names: Vec[String] = Vec.new();
+    names.push(String.from("a"));
+    first = names[0];
+    return 0;
+}

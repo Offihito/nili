@@ -1,0 +1,6 @@
+func main() -> int {
+    total = 2.5;
+    count = 2;
+    print(total / count);
+    return 0;
+}

@@ -1,0 +1,5 @@
+func main() -> int {
+    mut names: Vec[String] = Vec.new();
+    names.append(String.from("a"));
+    return 0;
+}

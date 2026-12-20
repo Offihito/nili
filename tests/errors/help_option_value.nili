@@ -1,0 +1,4 @@
+func main() -> int {
+    n: int = parse_int("12");
+    return n;
+}

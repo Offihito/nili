@@ -138,6 +138,7 @@ exit 1
 tests/check/error_035.nili:1:10: error: expected int, found uint
  1 | n: int = size_of(int);
    |          ^
+   = help: numbers never convert by themselves, write int(...) around the uint
 exit 1
 == tests/check/error_038.nili
 tests/check/error_038.nili:1:8: error: a packed struct cannot be generic
@@ -278,6 +279,7 @@ exit 1
 tests/check/error_070.nili:1:31: error: expected int, found float
  1 | func f(p: *u8) { q = p.offset(1.5); }
    |                               ^
+   = help: numbers never convert by themselves, write int(...) around the float
 exit 1
 == tests/check/error_071.nili
 tests/check/error_071.nili:1:13: error: ptr_from has to know which pointer to make
@@ -385,16 +387,19 @@ exit 1
 tests/check/error_110.nili:1:12: error: expected float, found int
  1 | x: float = 1;
    |            ^
+   = help: numbers never convert by themselves, write float(...) around the int
 exit 1
 == tests/check/error_111.nili
 tests/check/error_111.nili:1:7: error: mismatched types int and float
  1 | x = 1 + 2.0;
    |       ^
+   = help: numbers never convert by themselves, write int(...) around the float
 exit 1
 == tests/check/error_112.nili
 tests/check/error_112.nili:1:27: error: mismatched types int and uint
  1 | a = 1; b: uint = 2; c = a + b;
    |                           ^
+   = help: numbers never convert by themselves, write int(...) around the uint
 exit 1
 == tests/check/error_113.nili
 tests/check/error_113.nili:1:9: error: operator not supported for str
@@ -452,6 +457,7 @@ exit 1
 tests/check/error_124.nili:1:27: error: expected str, found int
  1 | func f(a: int) { b: str = a; }
    |                           ^
+   = help: to_string(...) turns it into a String
 exit 1
 == tests/check/error_125.nili
 tests/check/error_125.nili:1:10: error: cannot assign void value
@@ -482,6 +488,7 @@ exit 1
 tests/check/error_130.nili:1:63: error: expected str, found int
  1 | func add(a: int, b: int) -> int { return a + b; } s: str = add(1, 2);
    |                                                               ^
+   = help: to_string(...) turns it into a String
 exit 1
 == tests/check/error_131.nili
 tests/check/error_131.nili:1:1: error: return outside function
@@ -585,6 +592,7 @@ exit 1
 tests/check/error_158.nili:1:30: error: mismatched types u8 and u32
  1 | a: u8 = 1; b: u32 = 2; c = a << b;
    |                              ^
+   = help: numbers never convert by themselves, write u8(...) around the u32
 exit 1
 == tests/check/error_159.nili
 tests/check/error_159.nili:1:14: error: operator not supported for float
@@ -621,6 +629,7 @@ exit 1
 tests/check/error_168.nili:1:17: error: expected int, found float
  1 | mut x = 1; x += 1.5;
    |                 ^
+   = help: numbers never convert by themselves, write int(...) around the float
 exit 1
 == tests/check/error_169.nili
 tests/check/error_169.nili:1:14: error: cannot assign to function 'f'
@@ -686,6 +695,7 @@ exit 1
 tests/check/error_188.nili:1:10: error: expected int, found float
  1 | x: int = float(1);
    |          ^
+   = help: numbers never convert by themselves, write int(...) around the float
 exit 1
 == tests/check/error_192.nili
 tests/check/error_192.nili:1:5: error: integer literal out of range for int
@@ -737,6 +747,7 @@ exit 1
 tests/check/error_204.nili:1:39: error: expected int, found uint
  1 | func f(u: uint, n: int) { for i in n..u { } }
    |                                       ^
+   = help: numbers never convert by themselves, write int(...) around the uint
 exit 1
 == tests/check/error_205.nili
 tests/check/error_205.nili:1:24: error: for range needs int or uint, found str
@@ -747,6 +758,7 @@ exit 1
 tests/check/error_210.nili:1:18: error: expected str, found int
  1 | func f() { panic(1); }
    |                  ^
+   = help: to_string(...) turns it into a String
 exit 1
 == tests/check/error_211.nili
 tests/check/error_211.nili:1:17: error: expected 1 arguments, got 0
@@ -798,6 +810,7 @@ exit 1
 tests/check/error_225.nili:1:16: error: expected int, found float
  1 | x: [int; 2] = [1.0, 2.0];
    |                ^
+   = help: numbers never convert by themselves, write int(...) around the float
 exit 1
 == tests/check/error_226.nili
 tests/check/error_226.nili:1:13: error: cannot index int
@@ -997,6 +1010,7 @@ exit 1
 tests/check/error_279.nili:1:27: error: expected str, found int
  1 | a: Result[int, str] = Err(1);
    |                           ^
+   = help: to_string(...) turns it into a String
 exit 1
 == tests/check/error_280.nili
 tests/check/error_280.nili:1:45: error: expected Option[uint], found Option[int]
@@ -1069,13 +1083,13 @@ exit 1
 tests/check/error_300.nili:1:22: error: cannot move Box[int] out of here, it owns memory
  1 | bs = [box(1)]; c = bs[0];
    |                      ^
-   = help: only a whole variable can be moved, take this part out with remove or pop instead
+   = help: take the item out with remove(i) or pop(), or keep a copy with .clone()
 exit 1
 == tests/check/error_301.nili
 tests/check/error_301.nili:1:22: error: cannot move Box[int] out of here, it owns memory
  1 | b = box(box(1)); c = *b;
    |                      ^
-   = help: only a whole variable can be moved, take this part out with remove or pop instead
+   = help: only a whole variable can be moved, keep a copy with .clone() instead
 exit 1
 == tests/check/error_302.nili
 tests/check/error_302.nili:1:28: error: cannot move out of global 'g'
@@ -1193,7 +1207,7 @@ exit 1
 tests/check/error_326.nili:1:28: error: cannot move Box[int] out of here, it owns memory
  1 | func f(b: &Box[int]) { c = *b; }
    |                            ^
-   = help: only a whole variable can be moved, take this part out with remove or pop instead
+   = help: only a whole variable can be moved, keep a copy with .clone() instead
 exit 1
 == tests/check/error_331.nili
 tests/check/error_331.nili:1:66: error: cannot borrow 'x' as mutable while it is also borrowed
@@ -1277,6 +1291,7 @@ exit 1
 tests/check/error_352.nili:1:28: error: expected str, found int
  1 | func f() { s = String.from(1); }
    |                            ^
+   = help: to_string(...) turns it into a String
 exit 1
 == tests/check/error_353.nili
 tests/check/error_353.nili:1:32: error: no method 'nope' in String
@@ -1378,7 +1393,7 @@ exit 1
 tests/check/error_381.nili:1:47: error: cannot move String out of here, it owns memory
  1 | func f() { v = Vec.from([String.new()]); s = v[0]; }
    |                                               ^
-   = help: only a whole variable can be moved, take this part out with remove or pop instead
+   = help: take the item out with remove(i) or pop(), or keep a copy with .clone()
 exit 1
 == tests/check/error_382.nili
 tests/check/error_382.nili:1:48: error: cannot clone Vec[String] yet, its items own memory
@@ -1436,6 +1451,7 @@ exit 1
 tests/check/error_393.nili:1:32: error: mismatched types i32 and int
  1 | func f(a: i32, b: int) { c = a + b; }
    |                                ^
+   = help: numbers never convert by themselves, write i32(...) around the int
 exit 1
 == tests/check/error_394.nili
 tests/check/error_394.nili:1:22: error: cannot negate u16
@@ -1446,6 +1462,7 @@ exit 1
 tests/check/error_395.nili:1:29: error: expected float, found f32
  1 | func f(a: f32) { b: float = a; }
    |                             ^
+   = help: numbers never convert by themselves, write float(...) around the f32
 exit 1
 == tests/check/error_397.nili
 tests/check/error_397.nili:1:35: error: cannot pass P to c, use numbers, bool, char, str or pointers
@@ -1493,6 +1510,7 @@ exit 1
 tests/check/error_409.nili:1:20: error: no method 'push' in str
  1 | func f(s: str) { s.push("a"); }
    |                    ^
+   = help: did you mean 'push'?
 exit 1
 == tests/check/error_411.nili
 tests/check/error_411.nili:1:54: error: operator not supported for S
@@ -1561,12 +1579,13 @@ exit 1
 tests/check/error_430.nili:1:58: error: expected String, found str
  1 | func f() { mut m: Map[String, int] = Map.new(); m.insert("a", 1); }
    |                                                          ^
+   = help: make a String of it with String.from(...)
 exit 1
 == tests/check/error_431.nili
 tests/check/error_431.nili:1:39: error: cannot move String out of here, it owns memory
  1 | func f(m: Map[String, String]) { s = m["a"]; }
    |                                       ^
-   = help: only a whole variable can be moved, take this part out with remove or pop instead
+   = help: take the item out with remove(i) or pop(), or keep a copy with .clone()
 exit 1
 == tests/check/error_432.nili
 tests/check/error_432.nili:1:30: error: no method 'nope' in Map[int, int]
@@ -1577,11 +1596,13 @@ exit 1
 tests/check/error_435.nili:1:26: error: expected str, found int
  1 | func f() { r = read_file(1); }
    |                          ^
+   = help: to_string(...) turns it into a String
 exit 1
 == tests/check/error_436.nili
 tests/check/error_436.nili:1:33: error: expected String, found Option[String]
  1 | func f() { s: String = read_line(); }
    |                                 ^
+   = help: it may be None: match it, or take the value out with ? or unwrap_or(...)
 exit 1
 == tests/check/error_437.nili
 tests/check/error_437.nili:1:20: error: expected int, found str
@@ -1592,11 +1613,13 @@ exit 1
 tests/check/error_441.nili:1:32: error: no method 'is_ok' in Option[int]
  1 | func f(o: Option[int]) { b = o.is_ok(); }
    |                                ^
+   = help: match it to get at the value inside, or take it out with ? or unwrap_or(...)
 exit 1
 == tests/check/error_442.nili
 tests/check/error_442.nili:1:37: error: no method 'is_some' in Result[int, int]
  1 | func f(r: Result[int, int]) { b = r.is_some(); }
    |                                     ^
+   = help: match it to get at the value inside, or take it out with ? or unwrap_or(...)
 exit 1
 == tests/check/error_443.nili
 tests/check/error_443.nili:1:51: error: use of moved value 'o'
@@ -1623,6 +1646,7 @@ exit 1
 tests/check/error_447.nili:1:12: error: expected int, found float
  1 | a = min(1, 2.0);
    |            ^
+   = help: numbers never convert by themselves, write int(...) around the float
 exit 1
 == tests/check/error_448.nili
 tests/check/error_448.nili:1:8: error: expected 2 arguments, got 1

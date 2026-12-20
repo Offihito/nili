@@ -1,0 +1,5 @@
+tests/errors/help_option_value.nili:2:23: error: expected int, found Option[int]
+ 2 |     n: int = parse_int("12");
+   |                       ^
+   = help: it may be None: match it, or take the value out with ? or unwrap_or(...)
+exit 1
