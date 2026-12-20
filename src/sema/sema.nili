@@ -2685,6 +2685,10 @@ impl Sema {
         is_text = (l == type.STR || l == type.STRING) && (r == type.STR || r == type.STRING);
         if l != r && !is_text {
             self.fail_expr(e, f2("mismatched types ", self.tname(l), " and ", self.tname(r), ""));
+            // either side may change here, and turning the float into an int would lose its fraction
+            if (r == type.FLOAT || r == type.F32) && l != type.FLOAT && l != type.F32 {
+                return self.mismatch_help(r, l);
+            }
             return self.mismatch_help(l, r);
         }
 

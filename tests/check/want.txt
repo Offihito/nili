@@ -393,7 +393,7 @@ exit 1
 tests/check/error_111.nili:1:7: error: mismatched types int and float
  1 | x = 1 + 2.0;
    |       ^
-   = help: numbers never convert by themselves, write int(...) around the float
+   = help: numbers never convert by themselves, write float(...) around the int
 exit 1
 == tests/check/error_112.nili
 tests/check/error_112.nili:1:27: error: mismatched types int and uint
@@ -405,6 +405,7 @@ exit 1
 tests/check/error_113.nili:1:9: error: operator not supported for str
  1 | x = "a" + "b";
    |         ^
+   = help: text has no +, put it together with f"{a}{b}" or push onto a mut String
 exit 1
 == tests/check/error_114.nili
 tests/check/error_114.nili:1:10: error: operator not supported for bool
