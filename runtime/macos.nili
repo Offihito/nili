@@ -1,3 +1,8 @@
+extern func popen(command: *u8, mode: *u8) -> *u8;
+extern func pclose(file: *u8) -> i32;
+extern func fileno(file: *u8) -> i32;
+extern func fchmod(fd: i32, mode: u32) -> i32;
+extern func remove(path: *u8) -> i32;
 
 extern func fopen(path: *u8, mode: *u8) -> *u8;
 extern func __error() -> *i32;
@@ -36,4 +41,22 @@ extern func nili_now_ms() -> int {
         }
     }
     return now.seconds * 1000 + now.nanoseconds / 1000000;
+}
+
+ikwid func pipe_open(command: *u8) -> *u8 {
+    return popen(command, "r\0".as_ptr());
+}
+
+// a wait status
+ikwid func pipe_close(file: *u8) -> i32 {
+    return pclose(file);
+}
+
+// before anything is written, so a secret in it is never readable by others
+ikwid func make_private(file: *u8) -> bool {
+    return fchmod(fileno(file), 0o600) == 0;
+}
+
+ikwid func delete_file(path: *u8) -> i32 {
+    return remove(path);
 }

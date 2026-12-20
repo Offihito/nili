@@ -1,3 +1,6 @@
+extern func _wpopen(command: *u16, mode: *u16) -> *u8;
+extern func _pclose(file: *u8) -> i32;
+extern func _wremove(path: *u16) -> i32;
 
 extern func _wfopen(path: *u16, mode: *u16) -> *u8;
 extern func _errno() -> *i32;
@@ -103,4 +106,36 @@ extern func nili_now_ms() -> int {
         GetSystemTimeAsFileTime(ptr_to(now));
     }
     return (int(now) - 116444736000000000) / 10000;
+}
+
+// cmd.exe runs the command, and the exit code comes back as it is
+ikwid func pipe_open(command: *u8) -> *u8 {
+    wide = wide_from_utf8(command);
+    mode = wide_from_utf8("rb\0".as_ptr());
+    mut file: *u8 = ptr_from(0);
+    if !is_null(wide) && !is_null(mode) {
+        file = _wpopen(wide, mode);
+    }
+    free(ptr_from(uint(wide)));
+    free(ptr_from(uint(mode)));
+    return file;
+}
+
+ikwid func pipe_close(file: *u8) -> i32 {
+    return _pclose(file);
+}
+
+// the temp directory of windows already belongs to the user alone
+ikwid func make_private(file: *u8) -> bool {
+    return true;
+}
+
+ikwid func delete_file(path: *u8) -> i32 {
+    wide = wide_from_utf8(path);
+    mut status: i32 = -1;
+    if !is_null(wide) {
+        status = _wremove(wide);
+    }
+    free(ptr_from(uint(wide)));
+    return status;
 }

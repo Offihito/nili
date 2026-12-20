@@ -1,0 +1,5 @@
+7
+child got line one and a "quoted" 'arg' $HOME %PATH% \
+to stderr
+3
+exit 0

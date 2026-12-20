@@ -297,3 +297,37 @@ extern func nili_write_file(file: *u8, line: u32, column: u32, out: *ResultInt, 
         free(path);
     }
 }
+
+// for std.os: the stdout of a command the shell runs, to read until it ends
+extern func nili_pipe_open(command: *u8) -> *u8 {
+    ikwid {
+        fflush(standard_output());
+        return pipe_open(command);
+    }
+}
+
+// a wait status on posix, the exit code on windows
+extern func nili_pipe_close(file: *u8) -> i32 {
+    ikwid {
+        return pipe_close(file);
+    }
+}
+
+// a new file only this user can read, null when the name is taken
+extern func nili_create_private(path: *u8) -> *u8 {
+    ikwid {
+        file = open_file(path, "wbx\0".as_ptr());
+        if !is_null(file) && !make_private(file) {
+            fclose(file);
+            delete_file(path);
+            return ptr_from(0);
+        }
+        return file;
+    }
+}
+
+extern func nili_delete(path: *u8) -> i32 {
+    ikwid {
+        return delete_file(path);
+    }
+}

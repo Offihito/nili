@@ -1,0 +1,25 @@
+import std.os;
+
+// runs itself: with an argument it is the child, which echoes its stdin and argument and fails on purpose
+func main() -> int {
+    if arg_count() > 1 {
+        line = read_line().unwrap_or(String.new());
+        print("child got", line, "and", arg(1));
+        os.eprint("to stderr");
+        return 7;
+    }
+    mut args: Vec[String] = Vec.new();
+    args.push(String.from("a \"quoted\" 'arg' $HOME %PATH% \\"));
+    match os.run(arg(0), &args, "line one\n") {
+        Ok(done) => {
+            print(done.code);
+            print(done.out.trim());
+            print(done.err.trim());
+        }
+        Err(e) => {
+            print("error", e);
+        }
+    }
+    print(os.shell("exit 3"));
+    return 0;
+}

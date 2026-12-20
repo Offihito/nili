@@ -48,3 +48,175 @@ pub ikwid func now_ms() -> int {
     return int(c.nili_now_ms());
 }
 
+// what a program run by run did
+pub struct Output {
+    code: int,
+    out: String,
+    err: String,
+}
+
+// runs a program with its arguments, each reaches it as it is. input is its stdin, what it writes to stdout and
+// stderr comes back. code is its exit code, and a program that is not there gives one that is not 0, err says why
+pub ikwid func run(program: str, args: &Vec[String], input: str) -> Result[Output, String] {
+    windows = is_windows();
+    in_path = temp_file(input);
+    err_path = temp_file("");
+    if in_path == "" || err_path == "" {
+        delete(&in_path);
+        delete(&err_path);
+        return Err(String.from("cannot make a temp file"));
+    }
+    mut command = String.new();
+    // cmd /c drops the first and the last quote of the whole line
+    if windows {
+        command.push("\"");
+    }
+    command.push(quote(program, windows));
+    for a in args {
+        command.push(" ");
+        command.push(quote(a, windows));
+    }
+    command.push(" <");
+    command.push(quote(&in_path, windows));
+    command.push(" 2>");
+    command.push(quote(&err_path, windows));
+    if windows {
+        command.push("\"");
+    }
+
+    pipe = c.nili_pipe_open(command);
+    if is_null(pipe) {
+        delete(&in_path);
+        delete(&err_path);
+        mut message = String.from("cannot start ");
+        message.push(program);
+        return Err(message);
+    }
+    mut bytes: Vec[u8] = Vec.new();
+    mut chunk: Vec[u8] = Vec.new();
+    for i in 0..4096 {
+        chunk.push(0);
+    }
+    mut got: uint = 1;
+    while got > 0 {
+        got = c.fread(chunk.as_ptr(), 1, 4096, pipe);
+        for i in 0..int(got) {
+            bytes.push(chunk[i]);
+        }
+    }
+    status = int(c.nili_pipe_close(pipe));
+    // shortcut: stdout ends at its first zero byte, read it as bytes if a program ever needs those
+    bytes.push(0);
+    out = from_c(bytes.as_ptr());
+    mut err = String.new();
+    match read_file(err_path) {
+        Ok(text) => { err = text; }
+        Err(e) => {}
+    }
+    delete(&in_path);
+    delete(&err_path);
+    return Ok(Output { code: exit_code(status), out: out, err: err });
+}
+
+ikwid func delete(path: &String) {
+    if len(path) > 0 {
+        c.nili_delete(path);
+    }
+}
+
+func temp_dir() -> String {
+    for name in ["TMPDIR", "TEMP", "TMP"] {
+        match env(name) {
+            Some(dir) => {
+                if dir != "" {
+                    return dir;
+                }
+            }
+            None => {}
+        }
+    }
+    if is_windows() {
+        return String.from(".");
+    }
+    return String.from("/tmp");
+}
+
+mut temp_count: u64 = 0;
+
+// a new temp file that only this user can read, with text in it. its path, empty when none could be made
+ikwid func temp_file(text: str) -> String {
+    dir = temp_dir();
+    // the address of a fresh allocation differs from run to run where the os randomizes them
+    mut spot: Vec[u8] = Vec.new();
+    spot.push(0);
+    seed = u64(c.nili_now_ms()) ^ uint(spot.as_ptr());
+    for tries in 0..100 {
+        temp_count += 1;
+        mut path = dir.clone();
+        path.push("/nili-");
+        path.push(to_string(wrapping_add(seed, wrapping_mul(temp_count, 2654435761))));
+        file = c.nili_create_private(path);
+        if !is_null(file) {
+            bytes = text.bytes();
+            mut ok = true;
+            if len(bytes) > 0 {
+                ok = c.fwrite(bytes.as_ptr(), 1, uint(len(bytes)), file) == uint(len(bytes));
+            }
+            if c.fclose(file) != 0 || !ok {
+                c.nili_delete(path);
+                return String.new();
+            }
+            return path;
+        }
+    }
+    return String.new();
+}
+
+// one argument for the shell, which reads it back as it was
+func quote(arg: str, windows: bool) -> String {
+    if windows {
+        return quote_windows(arg);
+    }
+    // posix shells take anything between single quotes, a quote itself ends them for a moment
+    mut out = String.from("'");
+    for ch in arg.chars() {
+        if ch == '\'' {
+            out.push("'\\''");
+        } else {
+            out.push_char(ch);
+        }
+    }
+    out.push("'");
+    return out;
+}
+
+// the way windows programs split their command line again, backslashes are doubled only in front of a quote
+func quote_windows(arg: str) -> String {
+    cs = arg.chars();
+    mut out = String.from("\"");
+    mut i = 0;
+    while true {
+        mut backslashes = 0;
+        while i < len(cs) && cs[i] == '\\' {
+            backslashes += 1;
+            i += 1;
+        }
+        mut copies = backslashes;
+        if i == len(cs) || cs[i] == '"' {
+            copies = backslashes * 2;
+        }
+        for k in 0..copies {
+            out.push("\\");
+        }
+        if i == len(cs) {
+            break;
+        }
+        if cs[i] == '"' {
+            out.push("\\");
+        }
+        out.push_char(cs[i]);
+        i += 1;
+    }
+    out.push("\"");
+    return out;
+}
