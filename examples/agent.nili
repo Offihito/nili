@@ -1,0 +1,178 @@
+// a small agent on the claude api: it reads nili files and runs nili check on them until it can say why a
+// program does not build. usage: nili run examples/agent.nili "why does app.nili not build?"
+// it needs ANTHROPIC_API_KEY, or ANTHROPIC_AUTH_TOKEN, and curl. it only reads, it never changes a file
+import std.http;
+import std.json;
+import std.os;
+
+MODEL = "claude-opus-5-5";
+MAX_TURNS = 20;
+
+TOOLS = "[{\"name\":\"read_file\",\"description\":\"The text of a file.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"nili_check\",\"description\":\"Type checks a Nili program and gives its errors as JSON, each with file, line, column, message and help.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]";
+
+// what a tool gives back, and whether it failed
+struct Answer {
+    text: String,
+    failed: bool,
+}
+
+func run_tool(name: str, path: str) -> Answer {
+    if name == "read_file" {
+        match read_file(path) {
+            Ok(text) => {
+                return Answer { text: text, failed: false };
+            }
+            Err(e) => {
+                return Answer { text: e, failed: true };
+            }
+        }
+    }
+    if name == "nili_check" {
+        mut args: Vec[String] = Vec.new();
+        args.push(String.from("check"));
+        args.push(String.from("--json"));
+        args.push(String.from(path));
+        match os.run("nili", &args, "") {
+            Ok(done) => {
+                text = f"{done.out}{done.err}";
+                return Answer { text: text, failed: false };
+            }
+            Err(e) => {
+                return Answer { text: e, failed: true };
+            }
+        }
+    }
+    return Answer { text: f"no tool named {name}", failed: true };
+}
+
+// the headers of every request, the key comes from the environment
+func headers() -> Result[Vec[String], String] {
+    mut out: Vec[String] = Vec.new();
+    out.push(String.from("content-type: application/json"));
+    out.push(String.from("anthropic-version: 2026-10-21"));
+    // when a safety classifier declines, the api runs the request again on a fallback model
+    out.push(String.from("anthropic-beta: server-side-fallback-2026-07-01"));
+    match os.env("ANTHROPIC_API_KEY") {
+        Some(key) => {
+            if key != "" {
+                out.push(f"x-api-key: {key}");
+                return Ok(out);
+            }
+        }
+        None => {}
+    }
+    match os.env("ANTHROPIC_AUTH_TOKEN") {
+        Some(token) => {
+            if token != "" {
+                out.push(f"authorization: Bearer {token}");
+                return Ok(out);
+            }
+        }
+        None => {}
+    }
+    return Err(String.from("set ANTHROPIC_API_KEY, or sign in with ant auth login and set ANTHROPIC_AUTH_TOKEN"));
+}
+
+func main() -> int {
+    if arg_count() < 2 {
+        os.eprint("usage: agent \"question about some .nili files\"");
+        return 2;
+    }
+    mut sent: Vec[String] = Vec.new();
+    match headers() {
+        Ok(h) => {
+            sent = h;
+        }
+        Err(e) => {
+            os.eprint(e);
+            return 1;
+        }
+    }
+    base = os.env("ANTHROPIC_BASE_URL").unwrap_or(String.from("https://api.anthropic.com"));
+    url = f"{base}/v1/messages";
+
+    // the conversation as json, one message an item. what the model said goes back exactly as it came
+    mut messages: Vec[String] = Vec.new();
+    question = json.quote(arg(1));
+    messages.push(f"{{\"role\":\"user\",\"content\":{question}}}");
+
+    for turn in 0..MAX_TURNS {
+        mut body = String.from("{\"model\":\"");
+        body.push(MODEL);
+        body.push("\",\"max_tokens\":16000,\"fallbacks\":\"default\",\"tools\":");
+        body.push(TOOLS);
+        body.push(",\"messages\":[");
+        for i in 0..len(messages) {
+            if i > 0 {
+                body.push(",");
+            }
+            body.push(messages[i].clone());
+        }
+        body.push("]}");
+
+        mut reply = json.Json.Null;
+        match http.post(url, &sent, body) {
+            Ok(r) => {
+                if r.status != 200 {
+                    os.eprint(f"the api said {r.status}: {r.body}");
+                    return 1;
+                }
+                match json.parse(r.body) {
+                    Ok(v) => {
+                        reply = v;
+                    }
+                    Err(e) => {
+                        os.eprint(f"the api sent bad json: {e}");
+                        return 1;
+                    }
+                }
+            }
+            Err(e) => {
+                os.eprint(e);
+                return 1;
+            }
+        }
+
+        stop = json.text_at(&reply, "stop_reason").unwrap_or(String.new());
+        if stop == "refusal" {
+            os.eprint("the model declined to answer");
+            return 1;
+        }
+        content = json.write_at(&reply, "content").unwrap_or(String.from("[]"));
+        messages.push(f"{{\"role\":\"assistant\",\"content\":{content}}}");
+
+        // every tool call of this turn is answered in one message
+        mut results = String.new();
+        count = json.count_at(&reply, "content").unwrap_or(0);
+        for i in 0..count {
+            kind = json.text_at(&reply, f"content.{i}.type").unwrap_or(String.new());
+            if kind == "text" {
+                print(json.text_at(&reply, f"content.{i}.text").unwrap_or(String.new()));
+            } else if kind == "tool_use" {
+                id = json.text_at(&reply, f"content.{i}.id").unwrap_or(String.new());
+                name = json.text_at(&reply, f"content.{i}.name").unwrap_or(String.new());
+                path = json.text_at(&reply, f"content.{i}.input.path").unwrap_or(String.new());
+                os.eprint(f"[{name} {path}]");
+                answer = run_tool(name, path);
+                if len(results) > 0 {
+                    results.push(",");
+                }
+                results.push(f"{{\"type\":\"tool_result\",\"tool_use_id\":{json.quote(id)},\"content\":{json.quote(answer.text)}");
+                if answer.failed {
+                    results.push(",\"is_error\":true");
+                }
+                results.push("}");
+            }
+        }
+        if stop != "tool_use" {
+            if stop == "max_tokens" {
+                os.eprint("the answer was cut off at max_tokens");
+                return 1;
+            }
+            return 0;
+        }
+        messages.push(f"{{\"role\":\"user\",\"content\":[{results}]}}");
+    }
+    os.eprint("stopped after too many turns");
+    return 1;
+}
