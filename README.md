@@ -34,6 +34,11 @@ The rest of the design follows from that one rule:
 - **Kernels.** `nili build --freestanding` makes an object with no libc for x86_64, aarch64 or riscv64.
   `String`, `Vec` and `Map` still work there. Raw pointers, bit operators, packed structs, aligned variables,
   inline assembly and `extern func` entry points are there for the code that talks to hardware.
+- **Coding agents.** `nili check --json` and `nili test --json` give results a program can read, `nili mcp` is a
+  [Model Context Protocol](https://modelcontextprotocol.io) server that checks, runs and tests Nili, and
+  [docs/llms.txt](docs/llms.txt), also printed by `nili docs`, is the language on a few pages. With Claude Code:
+  `claude mcp add nili -- nili mcp`. `std.json`, `std.http` and `os.run` are there for writing agents in Nili,
+  like [examples/agent.nili](examples/agent.nili).
 
 [The Nili book](docs/book/README.md) teaches the language step by step, [docs/why.md](docs/why.md) explains the
 ideas, and [docs/language.md](docs/language.md) is the full language.

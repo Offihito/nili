@@ -453,8 +453,25 @@ own imports can use.
   - `eprint(text)`, a line on stderr
   - `exit(code)`, which ends the program at once and drops nothing
   - `env(name) -> Option[String]`
-  - `shell(command) -> int`
+  - `shell(command) -> int`, the exit code of the command, run by the shell
+  - `run(program, &args, input) -> Result[Output, String]` runs a program without a shell reading its arguments,
+    with `input` on its stdin. `Output` has `code`, `out` and `err`. A program that is not there gives a
+    `code` that is not 0, and `err` says why
+  - `is_windows()`
   - `now_ms() -> int`, milliseconds since 1970
+- `std.json`:
+  - `parse(text) -> Result[Json, String]`, the error with a line and column
+  - `write(&v) -> String`, compact with the keys of each object sorted, and `quote(text)`, a json string
+  - `Json` is `Null`, `Bool(bool)`, `Number(float)`, `Text(String)`, `List(Vec[Json])` or
+    `Object(Map[String, Json])`. Every number is a `float`, so integers past 2^53 lose digits
+  - reading by a path of keys and positions between dots, like `"choices.0.message"`: `text_at`, `number_at`,
+    `int_at` and `bool_at` give an `Option`, `count_at` how many items or fields, `keys_at` the sorted keys,
+    `has` whether the path leads anywhere, and `write_at` the value there as json
+- `std.http`, through the `curl` program, which Linux, macOS and Windows 10 and later have:
+  - `get(url, &headers)`, `post(url, &headers, body)` and `request(method, url, &headers, body)`, each
+    `-> Result[Response, String]`. A `Response` has `status` and `body`. A header is `"Name: value"`
+  - The url, headers and body go to curl on its stdin, so a key never shows on a command line. `Err` means there
+    was no answer at all, a 404 is a `Response`
 - `std.random`, a seeded generator that is not for secrets:
   - `random.new(seed)` or `random.from_time()`, then `r.next() -> u64`
   - `r.below(n)`, from 0 up to `n`; `r.between(low, high)`, `high` included
@@ -642,10 +659,13 @@ nili build app.nili -o app [-O0..-O3] [-Ldir -lname -Wl,opt -static lib.a...]
 nili build k.nili -o k.o --freestanding [--target cpu]
                                            build an object for a kernel
 nili run app.nili [args...]                build it, run it with the args and give back its exit code
-nili -c app.nili                           only check it
+nili check [--json] app.nili               only check it, -c does the same
+nili test [--json] app.nili                run every func test_name() in it
 nili -t | -p | -i | -l app.nili            show the tokens, the tree, the ir or the llvm ir
 nili fmt [--check] files...                lay the files out, or only say which ones are not
 nili lsp                                   a language server for editors, on stdin and stdout
+nili mcp                                   a model context protocol server for coding agents
+nili docs                                  the language guide for agents, docs/llms.txt
 nili --version
 ```
 
@@ -656,6 +676,18 @@ and kept in `$XDG_CACHE_HOME/nili` (or `~/.cache/nili`, and `%LOCALAPPDATA%` on 
 
 Errors show the line with a caret under the problem. Most of them also have a `help:` line that says how to fix
 it.
+
+`nili check --json` prints `{"ok":false,"errors":[{"file":..,"line":..,"column":..,"message":..,"help":..}]}`,
+with line 0 for an error that is not at a place in a file, like a file that can't be read.
+
+`nili test` builds the file with a `main` of its own and runs each `func test_name()` that starts a line, every
+one in a program of its own, so a panic fails only that test. A `main` the file has is kept under another name.
+It prints `ok` or `FAIL` for each test, with the output of the ones that failed, and exits with 1 when one did.
+`--json` gives `{"ok":..,"errors":[..],"tests":[{"name":..,"ok":..,"code":..,"stdout":..,"stderr":..}]}`.
+
+`nili mcp` speaks the Model Context Protocol on stdin and stdout, one JSON message a line. Its tools are
+`nili_check`, `nili_run` (with `args` and `input`), `nili_test`, `nili_format` and `nili_docs`, and paths are
+relative to the directory it runs in. A program that never ends blocks it.
 
 `nili fmt` puts each line inside braces at four spaces a brace and one space between tokens where it reads
 well, like `x = a + -b;` and `f(a, b)`. It keeps the line breaks, comments, one blank line of a run, and how
